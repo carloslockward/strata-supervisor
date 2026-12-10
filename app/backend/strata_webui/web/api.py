@@ -141,7 +141,7 @@ class AppState:
         """A finished `strata launch` may have downloaded the model and written Strata's run settings again, which
         is what Strata's "installed" follows: Strata's list and the trained contexts are read again at the next use.
         Runs in the same status read that first reports the launch as ended, so the page's reload of /api/models
-        after that change gets the new list (FUTURE-IMPL bug "not downloaded yet", 2026-12-06)."""
+        after that change gets the new list (bug "not downloaded yet", 2026-12-06)."""
         last = self.launcher.last_launch()
         if last is None or last[2] or self._catalog_after_launch == last[1]:
             return
