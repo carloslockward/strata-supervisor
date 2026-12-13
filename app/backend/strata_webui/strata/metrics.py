@@ -15,11 +15,15 @@ import json
 
 TIMEOUT_S = 2.0
 
-ENGINE_KEYS = ("model", "max_context", "parallel", "kv_dtype", "drafting", "engine")
+# Drafter and expert figures (dashboard tiles Drafter and Experts, 2026-12-13): which engine fills which is up to the
+# engine (Strata's server.py reads them from its INFO expert_slots= and DONE lines); keys it does not fill stay None.
+ENGINE_KEYS = ("model", "max_context", "parallel", "kv_dtype", "drafting", "drafting_note", "engine",
+               "expert_slots", "experts", "expert_cache_mib")
 LIVE_KEYS = ("state", "phase", "queued", "waiting", "running", "parallel", "prompt_tokens", "prompt_read",
              "prompt_total", "generated", "max_tokens", "elapsed_s", "tok_s", "tok_s_mean", "prefill_tok_s_mean", "reused")
-LAST_KEYS = ("time", "duration_s", "finish", "prompt_tokens", "reused", "output_tokens", "decode_tok_s", "prompt_ms")
-TOTAL_KEYS = ("since", "requests", "prompt_tokens", "output_tokens")
+LAST_KEYS = ("time", "duration_s", "finish", "prompt_tokens", "reused", "output_tokens", "decode_tok_s", "prompt_ms",
+             "drafts_offered", "drafts_accepted", "hit_rate", "pcie_share", "ram_blobs", "file_blobs", "file_mb")
+TOTAL_KEYS = ("since", "requests", "prompt_tokens", "output_tokens", "drafts_offered", "drafts_accepted")
 
 
 class MetricsError(RuntimeError):
