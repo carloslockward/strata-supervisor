@@ -6,6 +6,7 @@ import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, freeSpace, offeredBadge, loadButton } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
+import { parseDraftingNote, probeLine } from "../drafter.js";
 
 // The live card, and below it every config with its model: Strata's build (on disk when its files are in Strata's
 // models folder) or the own GGUF folder in /models (GET /api/model-files).
@@ -148,7 +149,8 @@ export function dashboardPage() {
     let phase;
     if (l.state === "reading") {
       phase = tile("Phase", [badge("reading the prompt", "phase-read")],
-        l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt.",
+        (l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt") +
+        (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : "") + (l.prompt_total ? "" : "."),
         share(l.prompt_read, l.prompt_total, "phase-read"));
     } else if (l.state === "generating") {
       phase = tile("Phase", [badge(l.phase || "generating", "phase-write")],
@@ -164,10 +166,20 @@ export function dashboardPage() {
       phase = tile("Phase", [badge(l.state || "unknown", "phase-error")], "Waiting for a request.", null);
     }
     const busy = l.state === "generating" || l.state === "reading";
+    // the last request's read speed: the prompt tokens not taken from the cache over the read time (the desktop app's
+    // way, native-monitor.ts)
+    const lastRead = last && typeof last.prompt_ms === "number" && last.prompt_ms > 0 && typeof last.prompt_tokens === "number"
+      ? Math.max(0, last.prompt_tokens - (last.reused || 0)) / (last.prompt_ms / 1000) : null;
     const lastText = () => `Last request: ${num(last.output_tokens)} token${last.output_tokens === 1 ? "" : "s"} in `
-      + `${typeof last.duration_s === "number" ? last.duration_s.toFixed(1) : "–"} s.`;
-    const speed = tile("Speed", [badge(busy && typeof l.tok_s === "number" ? rate(l.tok_s) : last ? rate(last.decode_tok_s) : "–", "plain")],
-      busy ? `Writing now; mean of this request ${rate(l.tok_s_mean)}, prompt ${rate(l.prefill_tok_s_mean)}.`
+      + `${typeof last.duration_s === "number" ? last.duration_s.toFixed(1) : "–"} s`
+      + (lastRead !== null ? `; prompt read at ${rate(lastRead)}` : "") + ".";
+    // while reading, the badge is the read speed (tok_s exists only while writing). Workaround for a Strata bug
+    // (AI/BUGS.md, 2026-12-13): prefill_tok_s_mean holds the previous request's figure until the engine's first
+    // progress line (so only once prompt_read is there) and is not this request's read speed while writing (left out)
+    const speedNow = l.state === "reading" ? (l.prompt_read ? l.prefill_tok_s_mean : null) : l.tok_s;
+    const speed = tile("Speed", [badge(busy && typeof speedNow === "number" ? rate(speedNow) : !busy && last ? rate(last.decode_tok_s) : "–", "plain")],
+      l.state === "reading" ? "Reading the prompt now."
+        : busy ? `Writing now; mean of this request ${rate(l.tok_s_mean)}.`
         : last ? lastText() : "No request yet.", null);
     const queueCount = (l.queued || 0) + (l.waiting || 0);
     const queue = tile("Queue", [badge(queueCount ? `${queueCount} waiting` : "empty", queueCount ? "warn" : "")],
@@ -184,7 +196,79 @@ export function dashboardPage() {
     // bottom right, under the Context tile: the config's test chat (user, 2026-12-04) and its logs
     const chat = el("button", { onclick: () => go(`#/configs/${live.name}/chat`) }, icon("chat"), "Test chat");
     return el("div", { class: "stack" }, el("div", { class: "tiles four" }, phase, speed, queue, context),
+      expertTiles(m),
       el("div", { class: "line" }, totals, el("div", { class: "grow" }), chat, logsButton(live.name)));
+  }
+
+  // Drafter and Experts (user, 2026-12-13): one tile each, only with what the loaded model's engine reports
+  // (strata/metrics.py passes the keys on; which engine fills which is up to it). Both tiles always show; without
+  // figures they say why (user, 2026-12-13). Lines are grouped with a label column (".who"): a label, its lines beside it.
+  function expertTiles(m) {
+    const e = m.engine, last = m.last || {}, t = m.totals || {};
+    const has = (x) => typeof x === "number";
+    const num = (x) => x.toLocaleString("en");
+    const pct = (a, b) => Math.round((100 * a) / b);
+    const group = (label, rows) => {
+      rows = rows.filter(Boolean);
+      return rows.length ? [el("b", {}, label), el("span", {}, ...rows.flatMap((r, i) => (i ? [el("br"), r] : [r])))] : [];
+    };
+
+    // Drafter, always shown (user, 2026-12-13): Strata's note (Inkling's probe sentence as its figures, any other
+    // sentence as it is; js/drafter.js), then how many drafted tokens the model kept, in the last request and since the
+    // load. A line without figures says why: drafting off, no drafted tokens yet (Strata's own warm-up request after the
+    // load drafts nothing), no measurement (only Inkling's probe writes one), or no values from Strata at all.
+    const note = typeof e.drafting_note === "string" && e.drafting_note.trim() ? e.drafting_note.trim() : null;
+    const probe = parseDraftingNote(note);
+    const offered = has(last.drafts_offered) && last.drafts_offered > 0 ? last.drafts_offered : null;
+    const tOffered = has(t.drafts_offered) && t.drafts_offered > 0 ? t.drafts_offered : null;
+    const share = offered ? pct(last.drafts_accepted || 0, offered) : null;
+    const kind = typeof e.drafting === "string" && e.drafting ? e.drafting : null;
+    const off = probe ? !probe.on : kind === "off";
+    // all three lines always (user, 2026-12-13); a line without figures says why
+    const none = off ? "none, drafting is off" : kind ? "no drafted tokens yet" : "no values delivered by Strata";
+    const draftRows = [
+      ...(probe ? group("Strata measured:", [probeLine(probe)])
+        : note ? group("Strata:", [note]) : group("Strata measured:", ["no measurement"])),
+      ...group("Last request:", [offered ? `${num(last.drafts_accepted || 0)} of ${num(offered)} drafted tokens kept (${share} %)` : none]),
+      ...group("Since the load:", [tOffered ? `${num(t.drafts_accepted || 0)} of ${num(tOffered)} (${pct(t.drafts_accepted || 0, tOffered)} %)` : none]),
+    ];
+    const drafter = tile("Drafter", [
+      !off && kind ? badge(kind, "plain") : null,
+      off ? badge("off", "plain") : share !== null ? badge(`${share} % kept`, "plain") : null,
+    ], el("span", { class: "who" }, ...draftRows),
+    share !== null ? meter(share, "drafter") : null);
+
+    // Experts, grouped by who computes them (Strata's server.py, docs/DETAILS.md "--pcie-frac", HOW_IT_WORKS.md): the
+    // GPU computes the experts in VRAM (hit_rate: the VRAM share of the experts looked up) and those sent over PCIe from
+    // RAM (pcie_share, of all routed experts); the CPU computes the others in place, from RAM (ram_blobs) or read from
+    // disk (file_blobs, file_mb; low-RAM modes). Shares and counts as Strata gives them.
+    const slots = has(e.expert_slots) ? e.expert_slots : null, total = has(e.experts) ? e.experts : null;
+    const mib = has(e.expert_cache_mib) ? e.expert_cache_mib : null;
+    const hit = has(last.hit_rate) ? last.hit_rate : null, pcie = has(last.pcie_share) ? last.pcie_share : null;
+    const ram = has(last.ram_blobs) ? last.ram_blobs : null, disk = has(last.file_blobs) ? last.file_blobs : null;
+    const diskMb = has(last.file_mb) ? last.file_mb : null;
+    let experts = null;
+    if (slots !== null || hit !== null || pcie !== null || ram !== null || disk !== null) {
+      const gpu = [
+        slots !== null ? `${num(slots)}${total ? ` of ${num(total)}` : ""} experts ${mib ? `(${(mib / 1024).toFixed(1)} GB in VRAM)` : "in VRAM"}` : null,
+        hit !== null || pcie ? "last request: " + [
+          hit !== null ? `${(100 * hit).toFixed(1)} % found in VRAM` : null,
+          pcie ? `${(100 * pcie).toFixed(1)} % over PCIe from RAM` : null,
+        ].filter(Boolean).join(", ") : null,
+      ];
+      const cpu = [
+        ram !== null ? `${num(ram)} from RAM` : null,
+        disk !== null ? `${num(disk)} from disk${diskMb ? ` (${(diskMb / 1024).toFixed(1)} GB)` : ""}` : null,
+      ];
+      experts = tile("Experts", [hit !== null ? badge(`${(100 * hit).toFixed(1)} % from VRAM`, "plain") : null],
+        el("span", { class: "who" }, ...group("GPU:", gpu), ...group("CPU:", cpu)),
+        hit !== null ? meter(100 * hit, "experts") : null);
+    } else {
+      // the tile stays when the engine reports none of these (Inkling, Qwen4's own builds), so it is clear that Strata
+      // sent nothing, not that the page left something out (user, 2026-12-13)
+      experts = tile("Experts", [], "No values delivered by Strata for this model.", null);
+    }
+    return el("div", { class: "tiles two" }, drafter, experts);
   }
 
   // Memory in one line (user, 2026-12-05): each card's VRAM, RAM and swap, the same figures as the Hardware page,

@@ -42,6 +42,24 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(s["context_used"], 28 + 181)
         self.assertEqual(s["live"]["phase"], "answering")
 
+    def test_drafter_and_expert_figures(self) -> None:
+        # keys as Strata 0.2.29 sent them for Inkling (drafts, note) and as server.py names the expert ones
+        data = {**IDLE,
+                "engine": {**IDLE["engine"], "drafting": "dflash2", "expert_slots": 2048, "expert_cache_mib": 8090,
+                           "drafting_note": "Drafting on: a 128-token probe on this card measured 1.25x with drafting"
+                                            " (code 1.60x, chat 0.97x) (plain decoding 92 tok/s); it needs 1.10x."},
+                "requests": [{**IDLE["requests"][0], "drafts_offered": 128, "drafts_accepted": 57, "hit_rate": 0.964,
+                              "pcie_share": 0.021, "ram_blobs": 312, "file_blobs": 18, "file_mb": 1230.0}],
+                "totals": {**IDLE["totals"], "drafts_offered": 1840, "drafts_accepted": 802}}
+        s = metrics.summary(data)
+        self.assertEqual((s["last"]["drafts_offered"], s["last"]["drafts_accepted"]), (128, 57))
+        self.assertEqual((s["last"]["hit_rate"], s["last"]["pcie_share"]), (0.964, 0.021))
+        self.assertEqual((s["last"]["ram_blobs"], s["last"]["file_blobs"], s["last"]["file_mb"]), (312, 18, 1230.0))
+        self.assertEqual((s["engine"]["expert_slots"], s["engine"]["expert_cache_mib"]), (2048, 8090))
+        self.assertIsNone(s["engine"]["experts"])
+        self.assertTrue(s["engine"]["drafting_note"].startswith("Drafting on:"))
+        self.assertEqual((s["totals"]["drafts_offered"], s["totals"]["drafts_accepted"]), (1840, 802))
+
     def test_missing_parts_stay_none(self) -> None:
         s = metrics.summary({"live": "nonsense"})
         self.assertIsNone(s["live"]["state"])

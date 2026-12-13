@@ -157,6 +157,8 @@ label.tile { cursor: pointer; position: relative; }
 .tile.on { border-color: var(--accent); background: var(--accent-bg); }
 .tile .h { display: flex; align-items: center; gap: 8px; font-weight: 650; flex-wrap: wrap; }
 .tile p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.tile .who { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; }
+.tile .who b { font-weight: 600; }
 .tile input[type=radio] { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; appearance: none; pointer-events: none; }
 .radio { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--idle); flex: none; }
 .on .radio { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }

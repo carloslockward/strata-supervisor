@@ -14,10 +14,13 @@ options and building are in the [README](../README.md).
 - A model's files are **downloaded on its first load**. After that they stay in `/data` and later loads take
   seconds to a minute.
 - The web UI opens on the **Dashboard**. At the top, **Loaded model** shows live what the loaded model does:
-  phase (reading the prompt, thinking, answering), speed in tokens per second, queue, and how much of the context
-  the current or last request uses. Under it, **Load** shows how busy each graphics card and the CPU are (the CPU
-  figure is the whole server, all cores, not only this container), and **Memory** the VRAM, RAM and swap
-  in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
+  phase (reading the prompt, thinking, answering), speed in tokens per second (while reading the prompt its read
+  speed), queue, and how much of the context the current or last request uses. Below, **Drafter** (how many of the
+  drafted tokens the model kept, and what Strata measured at the first start) and
+  **Experts** (how many experts sit in VRAM and whether the GPU or the CPU computed the last request's; some models
+  report nothing in these two tiles, then they say so). Under it,
+  **Load** shows how busy each graphics card and the CPU are (the CPU figure is the whole server, all cores, not only
+  this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
   A click on a config opens it.
 
 ## 2. Install on Unraid
@@ -81,7 +84,8 @@ Other Docker hosts: see the `docker run` example in the README.
    settings, one is made on the first start and kept in `/data/state/api-key`. It stays the same for every
    model and every restart.
 4. At the bottom of the sidebar are the versions. A click on the **Supervisor version** shows the changelog of
-   this web UI. **Strata** links to Strata's GitHub page, the **Strata version** to that release's notes there.
+   this web UI, **Supervisor** links to this project's GitHub page. **Strata** links to Strata's GitHub page, the
+   **Strata version** to that release's notes there.
    After an update the web UI shows once what is new (in whichever browser opens it first); it remembers the
    version it showed in `/config/last-seen-version`.
 

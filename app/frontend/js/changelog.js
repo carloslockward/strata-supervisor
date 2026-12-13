@@ -3,18 +3,20 @@ import { api } from "./api.js";
 import { $, el, badge, external } from "./dom.js";
 
 const STRATA_REPO = "https://github.com/Niko1221/Strata";
+const SUPERVISOR_REPO = "https://github.com/sognix/strata-supervisor";
 
 // Bottom of the sidebar: the Strata base and this web UI (web/api.py, versions()). Fixed per image, so set once.
 export function renderVersions(v) {
   const box = $("versions");
   if (!v || box.childElementCount) return;
-  // Strata links to its repository, its version to that release's notes; the Supervisor version opens our changelog.
+  // Strata links to its repository, its version to that release's notes; "Supervisor" links to this project's
+  // repository (user, 2026-12-13), its version opens our changelog.
   const strataVersion = /^[0-9]+(\.[0-9]+)*$/.test(v.strata)
     ? external(`${STRATA_REPO}/releases/tag/v${v.strata}`, v.strata) : v.strata;
   box.replaceChildren(
     el("span", {}, external(STRATA_REPO, "Strata"), " version"),
     el("span", { class: "mono", title: v.flavor ? `Strata image flavor: ${v.flavor}` : null }, strataVersion),
-    el("span", {}, "Supervisor version"),
+    el("span", {}, external(SUPERVISOR_REPO, "Supervisor"), " version"),
     el("span", { class: "mono" }, el("a", { href: "#", title: "Show the changelog",
       onclick: (e) => { e.preventDefault(); showChangelog(false); } }, v.supervisor)));
   showChangelog(true);
