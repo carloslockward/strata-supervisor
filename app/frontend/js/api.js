@@ -20,8 +20,9 @@ export async function api(path, body) {
   return data;
 }
 
-export async function refreshModels() {
-  try { state.models = await api("/api/models"); } catch (e) { console.error(e); }
+/** Configs and Strata's list. `fresh`: ask Strata again first (the views that show what is on disk, main.js route()). */
+export async function refreshModels(fresh) {
+  try { state.models = await api(fresh ? "/api/models?fresh=1" : "/api/models"); } catch (e) { console.error(e); }
 }
 
 // The API key for the test chat, read once per page load.

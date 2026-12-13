@@ -49,6 +49,16 @@ except Exception:
 # 0.2.26). own_families() marks them with that key. Every build of such a family lives in one folder,
 # models/<family> (Catalog.model_folder, strata_mcp.expected_files).
 NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4")
+def loadable(size, fam):
+    if size.get("offered", True) is not False:
+        return True
+    try:
+        cat.resolve(str(size.get("model")), fam.get("family"))
+        return True
+    except ValueError:
+        return False
+    except Exception:
+        return None
 def native_kind(family):
     entry = own.get(family) or {}
     return next((k for k in NATIVE_KINDS if entry.get(k)), None)
@@ -208,6 +218,10 @@ for fam in cat.strata.model_table(hw):
             # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
+            # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a
+            # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
+            # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
+            "loadable": loadable(size, fam),
             "manual_download": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "gguf_made": gguf_made(kind, size.get("model")),

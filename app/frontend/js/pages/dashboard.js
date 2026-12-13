@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile } from "../dom.js";
 import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, loadButton } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, freeSpace, offeredBadge, loadButton } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 
 // The live card, and below it every config with its model: Strata's build (on disk when its files are in Strata's
@@ -65,7 +65,7 @@ export function dashboardPage() {
       // The files only: Strata's "installed" follows its run settings, which can be gone while the files are there
       // (removed at an image update, host/startup.py) and stays old in the catalog cache until it is read again.
       onDiskNow = files && row ? onDisk(row) : null;
-      if (row && !row.offered) extra = badge("no longer offered by Strata", "warn");
+      extra = offeredBadge(row);
     }
     const st = modelState(c.name);
     return el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}` },
@@ -109,12 +109,13 @@ export function dashboardPage() {
     if (st === "loading") {
       // the same progress line and bar as the config page's header (progressOf: Strata's download line), and right of
       // it the loading config's Logs tab, to watch Strata's output (user, 2026-12-05)
-      const prog = progressOf(state.activeLaunch), own = ownDownload();
+      const prog = progressOf(state.activeLaunch), own = ownDownload(), free = freeSpace();
       show(el("div", { class: "line" },
         el("div", { class: "grow col-6" },
           el("div", { class: "small muted" }, prog ? prog.text : "Live figures show up when the model is ready."),
           prog && prog.pct !== null ? meter(prog.pct, "progress:strata") : null,
-          own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null),
+          own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null,
+          free ? el("div", { class: "small muted" }, free) : null),
         logsButton(name)));
       return;
     }
@@ -211,8 +212,8 @@ export function dashboardPage() {
   }
 
   // How busy the chips are, above the memory line and in its grid (user, 2026-12-10): card N's load stands over its
-  // VRAM, the container's CPU over RAM. Cards from status.gpus (load_pct: nvidia-smi utilization.gpu, AMD
-  // gpu_busy_percent), CPU from status.cpu_load (this container's CPU time, host/cpu.py).
+  // VRAM, the server's CPU over RAM. Cards from status.gpus (load_pct: nvidia-smi utilization.gpu, AMD
+  // gpu_busy_percent), CPU from status.cpu_load (the server's CPU load, all cores, host/cpu.py).
   function renderLoad() {
     const status = state.status;
     if (!status) { loadBox.replaceChildren(); return; }
@@ -226,7 +227,7 @@ export function dashboardPage() {
       ...status.gpus.map((g) => g.load_pct === null || g.load_pct === undefined
         ? plain(`${g.index} · ${g.name}`, "load unknown")
         : item(`${g.index} · ${g.name}`, g.load_pct, `${g.index} · ${g.name}: ${g.load_pct} % busy`)),
-      item("CPU", cpu.pct, `CPU time of this container (Strata, its engine and the Supervisor)${cpu.cpus ? ` out of ${cpu.cpus} CPUs` : ""}`),
+      item("CPU", cpu.pct, `CPU load of the whole server${cpu.cpus ? `, ${cpu.cpus} cores` : ""}`),
     ];
     loadBox.replaceChildren(el("section", { class: "card" },
       el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Load"),
