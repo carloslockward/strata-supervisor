@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,7 +107,7 @@ class AppState:
 
     def __post_init__(self) -> None:
         self._gpu_cache = commands.Cached(self._query_gpus, STATUS_CACHE_S)  # one nvidia-smi run per 2 s, not per tab
-        self._cpu_load = CpuLoad(self.cgroup_dir)  # the dashboard's Load line: this container's CPU time
+        self._cpu_load = CpuLoad()  # the dashboard's Load line: the host's CPU load from /proc/stat
         self._status_cache = commands.Cached(self._model_state, STATUS_CACHE_S)
         self._models_cache = commands.Cached(lambda: catalog.installed_models(self.strata_bin, self.runner), 30)
         self._trained_cache = commands.Cached(
@@ -115,7 +116,10 @@ class AppState:
         self._catalog_after_install: float | None = None
         self._catalog_after_launch: float | None = None
         self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
-        self._catalog_cache = commands.Cached(lambda: catalog.model_catalog(self.python_bin, self.strata_bin, self.runner), 600)
+        # Strata's list is read again only on events, no timer (user, 2026-12-13; IMPLEMENTATION.md section 7):
+        # container start, after a launch, an update or a delete, and when the page opens the Models page, the config
+        # list or a config form (models(fresh=True)). A failed read is retried after commands.ERROR_TTL_S.
+        self._catalog_cache = commands.Cached(lambda: catalog.model_catalog(self.python_bin, self.strata_bin, self.runner), float("inf"))
 
     # ---- read
 
@@ -125,8 +129,11 @@ class AppState:
         state: dict = {"active": active, "launch_running": self.launcher.launch_running(), "busy": self.launcher.busy}
         if active:
             status = self.launcher.status(active)
-            # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py)
-            state.update(state=status.state, error=maybe(strata_error, status.error, "model-state"),
+            # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py). During our own
+            # unload Strata answers for a moment "The helper program … stopped by itself" (exit 3) while the engine
+            # ends: expected, so it is logged but not shown (user, 2026-12-13).
+            error = maybe(strata_error, status.error, "model-state")
+            state.update(state=status.state, error=None if self.launcher.busy else error,
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")
@@ -135,7 +142,19 @@ class AppState:
         else:
             state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_info=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
+        if state["download"] is not None:
+            # read along with the download bar, not on its own (user, 2026-12-13): no polling of the disk otherwise
+            state["download"]["free_bytes"] = self._free_bytes()
         return state
+
+    def _free_bytes(self) -> int | None:
+        """Free space where Strata puts its downloads."""
+        if self.strata_models_dir is None:
+            return None
+        try:
+            return shutil.disk_usage(self.strata_models_dir).free
+        except OSError:
+            return None
 
     def _after_launch(self) -> None:
         """A finished `strata launch` may have downloaded the model and written Strata's run settings again, which
@@ -215,8 +234,13 @@ class AppState:
         every second after a launch, so it notices at once when the model is gone; while Strata serves the model that
         bind fails as it should, and was logged as "Strata Supervisor error: Port … is busy" after every load
         (2026-12-10). Strata's own state says whether its server runs (`ready`); in any other state a busy port is
-        reported (another program, or a server that did not go away)."""
-        if model.get("active") and model.get("state") == "ready":
+        reported (another program, or a server that did not go away). Not during an unload either: the engine lets
+        the port go only as it ends, and the unload takes the port back when it is done; a port still busy after it
+        is reported (user, 2026-12-13). The same while a load runs (`strata launch` running, or Strata's state
+        `starting`, about a second after it exits): the engine takes the port; a port still busy after a load that
+        did not reach `ready` is reported."""
+        if model.get("active") and (model.get("state") in ("ready", "starting") or model.get("busy")
+                                    or model.get("launch_running")):
             return None
         return self.placeholder.error
 
@@ -261,7 +285,11 @@ class AppState:
         maybe(supervisor_error, None, "live-metrics")
         return {"name": name, "metrics": metrics.summary(data), "error": None}
 
-    def models(self) -> dict:
+    def models(self, fresh: bool = False) -> dict:
+        """The configs and Strata's list. `fresh`: the page opened a view that shows what is on disk (Models page,
+        config list, a config form): ask Strata again first."""
+        if fresh:
+            self._catalog_cache.invalidate()
         configs = []
         for name in self.store.names():
             try:

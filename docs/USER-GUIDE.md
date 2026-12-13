@@ -16,7 +16,7 @@ options and building are in the [README](../README.md).
 - The web UI opens on the **Dashboard**. At the top, **Loaded model** shows live what the loaded model does:
   phase (reading the prompt, thinking, answering), speed in tokens per second, queue, and how much of the context
   the current or last request uses. Under it, **Load** shows how busy each graphics card and the CPU are (the CPU
-  figure counts this container only: Strata, its engine and the Supervisor), and **Memory** the VRAM, RAM and swap
+  figure is the whole server, all cores, not only this container), and **Memory** the VRAM, RAM and swap
   in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
   A click on a config opens it.
 
@@ -209,9 +209,10 @@ The form adapts when you pick one:
   the SSD.
 - **Inkling-2-Mini** (`SQ-10`, `SQ-15`, `SQ-20`, 10 to 19 GB) fits on one 24 GB card. Two GGUF builds are the same
   model in GGUF form: `GSQ-RCO-IQ3_S` (11.4 GB) and Unsloth's `UD-Q4_K_XL` (17.6 GB). Up to 64 parallel requests.
-  Since Strata 0.2.23 the other Unsloth builds (`UD-IQ1_S` to `UD-Q8_K_XL`) are no longer offered: one that is
-  already downloaded keeps working and shows "no longer offered" in the model list, but it cannot be downloaded
-  again. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
+  Since Strata 0.2.23 the other Unsloth builds (`UD-IQ1_S` to `UD-Q8_K_XL`) are no longer offered and cannot be
+  downloaded again. A yellow "no longer offered" means a downloaded build still loads; a red "cannot be loaded" means
+  Strata refuses to load it although its files are on disk (Strata 0.2.29 does that for these builds): pick another
+  version for that config. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
   available": Strata has a newer file, the old one keeps working. Click it: on the Models page the old file has a
   green download arrow. It runs Strata's setup for that model again, which downloads the newer file (and the
   DFlash 2 drafter if it is missing); the old file stays until you delete it. Messages from Strata start with

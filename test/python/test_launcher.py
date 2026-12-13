@@ -292,6 +292,15 @@ class ParseRuntimeStatusTest(unittest.TestCase):
         self.assertEqual((status.state, status.error), ("stale", "owner_host_lost"))
         self.assertFalse(status.unloaded)
 
+    def test_failed_status_passes_stratas_message(self) -> None:
+        # Strata 0.2.29 while an unload ends the engine (exit 3), seen 2026-12-13
+        text = json.dumps({"schema_version": 1, "ok": False, "error": {"code": 3, "message":
+                           "The helper program that runs this model stopped by itself, or does not answer."}})
+        status = launcher.parse_runtime_status(text)
+        self.assertEqual((status.state, status.error),
+                         ("unknown", "The helper program that runs this model stopped by itself, or does not answer."))
+        self.assertFalse(status.unloaded)
+
     def test_garbage_is_unknown_not_stopped(self) -> None:
         for text in ("", "launch-a: stopped", '{"ok": true}', "[]"):
             status = launcher.parse_runtime_status(text)

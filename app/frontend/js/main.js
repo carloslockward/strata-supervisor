@@ -16,8 +16,18 @@ import { newConfigPage } from "./settings/form.js";
 
 // ---- router and polling
 
-function route() {
+// Views that show what is on disk (Models page, config list, a new or saved config's form) ask Strata for its list
+// again when opened; there is no timer for it (user, 2026-12-13, web/api.py _catalog_cache).
+const FRESH_VIEWS = (parts) => parts[0] === "models" || parts[0] === "new" || (parts[0] === "configs" && (!parts[1] || parts[2] === "settings"));
+let routeSeq = 0;
+
+async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (FRESH_VIEWS(parts)) {
+    const seq = ++routeSeq;
+    await refreshModels(true);
+    if (seq !== routeSeq) return;   // another hash change came meanwhile: that one renders
+  } else routeSeq++;
   if (parts[0] === "configs" && parts[1]) state.view = configPage(decodeURIComponent(parts[1]), parts[2]);
   else if (parts[0] === "models") state.view = modelFilesPage();
   else if (parts[0] === "new") state.view = newConfigPage();

@@ -4,6 +4,22 @@ import { api } from "./api.js";
 import { el, icon, badge, meter } from "./dom.js";
 import { seesPictures, configEntry } from "./catalog.js";
 
+/** A build Strata no longer offers: red when Strata's launch refuses it (catalog.py `loadable`, e.g. old Inkling
+ * builds in Strata 0.2.29), yellow when it still loads. `short` for the form's model picker. Null for an offered build. */
+export function offeredBadge(row, short) {
+  if (!row || row.offered !== false) return null;
+  if (row.loadable === false) return badge(short ? "cannot be loaded" : "no longer offered, Strata cannot load it", "bad");
+  return badge(short ? "no longer offered" : "no longer offered by Strata", "warn");
+}
+
+/** Free space where Strata downloads, read with the download bar (status.model.download.free_bytes). Shown while a
+ * download runs and, like ownDownload(), up to 15 s after the folder last grew, so it does not flicker between polls. */
+export function freeSpace() {
+  const d = state.status && state.status.model.download;
+  if (!d || typeof d.free_bytes !== "number" || !(downloading() || Date.now() - lastGrowth <= GROWTH_WINDOW_MS)) return null;
+  return `Strata Supervisor info: ${(d.free_bytes / 1e9).toFixed(1)} GB free on the data disk`;
+}
+
 export function modelState(name) {
   const status = state.status;
   if (!status) return "stopped";
@@ -103,7 +119,9 @@ export function loadButton(name, withText) {
 /** Strata's progress line of a running launch, with a bar when it gives figures, and below it the Supervisor's own
  * count of the build's files when that adds something (ownDownload()). Either may be null. */
 export function progressBlock(prog, own) {
+  const free = freeSpace();
   return el("div", { class: "col-6" },
     prog ? el("div", { class: "small muted" }, prog.text) : null, prog && prog.pct !== null ? meter(prog.pct, "progress:strata") : null,
-    own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null);
+    own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null,
+    free ? el("div", { class: "small muted" }, free) : null);
 }

@@ -5,6 +5,7 @@ supervisor repeats the steps it needs (IMPLEMENTATION.md, section 4):
 
 1. create the folders under /data
 2. drop run settings (/data/install/strata-*.json) that name a missing engine folder
+   (not from the entrypoint) clear what a hard stop left of a loaded model, with `strata runtime cleanup`
 3. require `"usable": true` from `strata components engine --output json`
 4. require the device files of the card's backend in the container
 
@@ -25,10 +26,14 @@ from typing import Callable, Iterator
 
 from ..core.ownership import Owner, make_dirs, owner_from_env
 from ..core.commands import run_command
+from ..core.messages import STRATA, SUPERVISOR_INFO
 
 # Engine folders inside the image; run settings that point below here must exist.
 COMPONENTS_PREFIX = "/opt/strata/components/"
 ENGINE_CHECK_TIMEOUT_S = 60
+RUNTIME_CLEANUP_TIMEOUT_S = 60   # Strata waits up to 20 s for a recorded engine to go (runtime.py, _recover_stale)
+# Strata's state file of a running profile: launch-<config>.json (its .ready/.child files have a dot more)
+RUNTIME_STATE = re.compile(r"launch-[a-z][a-z0-9_-]*\.json")
 MIN_API_KEY_LENGTH = 16
 DEFAULT_PORT = 8080
 DEFAULT_UI_PORT = 8081
@@ -53,6 +58,11 @@ class Paths:
     @property
     def models_config(self) -> Path:
         return self.config / "models"
+
+    @property
+    def runtime(self) -> Path:
+        # Strata's runtime state (strata_control/runtime.py, runtime_dir(): state base + "runtime")
+        return self.data / "state" / "strata" / "runtime"
 
     @property
     def key_file(self) -> Path:
@@ -98,6 +108,7 @@ def run_checks(paths: Paths, env: dict[str, str], runner: Runner = run_command) 
     else:
         _prepare_config(paths, owner, report)
     _drop_stale_run_configs(paths, report)
+    _clear_lost_runtimes(paths, runner, report)
     _check_engine(paths, runner, report)
     if report.engine_usable:
         _check_devices(paths, report)
@@ -180,6 +191,43 @@ def _drop_stale_run_configs(paths: Paths, report: Report) -> None:
             f"Removed the run settings {run_config.name}: they name {missing}, which this image does not have "
             "(made by an image for another card or engine version). Strata writes them again; the model files are kept."
         )
+
+
+def _clear_lost_runtimes(paths: Paths, runner: Runner, report: Report) -> None:
+    """A model that was loaded when the container was killed (power loss, crash, `docker kill`) leaves Strata's
+    runtime state behind; `strata runtime status` then says `stale` / `owner_host_lost` until its next load. Nothing
+    runs at container start (no model is ever loaded on its own), so every state file left is such a rest: let
+    Strata's own `runtime cleanup --profile` clear it (it checks that owner and engine are gone first; user,
+    2026-12-13). The supervisor deletes nothing itself."""
+    try:
+        names = sorted(p.stem for p in paths.runtime.iterdir() if RUNTIME_STATE.fullmatch(p.name))
+    except OSError:
+        return                                            # no runtime folder yet: nothing was ever loaded
+    for profile in names:
+        runner([str(paths.strata_bin), "runtime", "cleanup", "--profile", profile, "--output", "json"],
+               RUNTIME_CLEANUP_TIMEOUT_S)
+        code, stdout = runner([str(paths.strata_bin), "runtime", "status", "--profile", profile, "--output", "json"],
+                              ENGINE_CHECK_TIMEOUT_S)
+        status = _json_line(stdout)
+        config = profile.removeprefix("launch-")
+        if status.get("state") == "stopped":
+            report.notes.append(f"{SUPERVISOR_INFO} Cleared what a hard stop left of the model config {config} "
+                                "(`strata runtime cleanup`); it loads as usual.")
+            continue
+        error = status.get("error")
+        text = error.get("message") if isinstance(error, dict) else error
+        detail = " ".join(str(x) for x in (text, status.get("next_action")) if x) or f"exit code {code}"
+        report.warnings.append(f"{STRATA} {detail} (model config {config}, state {status.get('state', 'unknown')}, "
+                               "after `strata runtime cleanup` at container start)")
+
+
+def _json_line(stdout: str) -> dict:
+    line = next((line for line in stdout.splitlines() if line.strip()), "")
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def missing_component_path(run_config: Path) -> str | None:

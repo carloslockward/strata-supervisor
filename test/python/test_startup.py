@@ -45,6 +45,23 @@ class FakeRunner:
         return self.code, self.stdout
 
 
+class RuntimeRunner(FakeRunner):
+    """The engine check as usual; `runtime status` answers from `states` (profile -> answer after cleanup)."""
+
+    def __init__(self, states: dict[str, dict]) -> None:
+        super().__init__()
+        self.states = states
+
+    def __call__(self, args: list[str], timeout_s: int) -> tuple[int, str]:
+        self.calls.append(args)
+        if args[1:3] == ["runtime", "cleanup"]:
+            return 0, json.dumps({"ok": True, "state": "cleaned", "exit_code": 0})
+        if args[1:3] == ["runtime", "status"]:
+            answer = self.states[args[4]]
+            return answer.get("exit_code", 0), json.dumps(answer)
+        return self.code, self.stdout
+
+
 class StartupTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -76,6 +93,31 @@ class StartupTest(unittest.TestCase):
 
     def run_checks(self, runner: FakeRunner | None = None, env: dict[str, str] | None = None) -> startup.Report:
         return startup.run_checks(self.paths, env if env is not None else self.env, runner or FakeRunner())
+
+    def test_lost_runtime_is_cleared_with_stratas_cleanup(self) -> None:
+        # a hard stop left launch-a's state (plus its .ready/.child files and logs); nothing else is touched
+        runtime = self.paths.runtime
+        runtime.mkdir(parents=True)
+        for name in ("launch-a.json", "launch-a-abc.ready.json", "launch-a-def.child.json", "launch-a.server.log",
+                     "launch-b.json"):
+            (runtime / name).write_text("{}")
+        lost = {"ok": False, "profile": "launch-b", "state": "stale", "error": "owner_host_lost",
+                "next_action": "runtime start will recover after the owned child exits", "exit_code": 6}
+        runner = RuntimeRunner({"launch-a": {"ok": True, "profile": "launch-a", "state": "stopped"}, "launch-b": lost})
+        report = self.run_checks(runner)
+        strata = str(self.paths.strata_bin)
+        self.assertEqual([c for c in runner.calls if c[1] == "runtime"], [
+            [strata, "runtime", "cleanup", "--profile", "launch-a", "--output", "json"],
+            [strata, "runtime", "status", "--profile", "launch-a", "--output", "json"],
+            [strata, "runtime", "cleanup", "--profile", "launch-b", "--output", "json"],
+            [strata, "runtime", "status", "--profile", "launch-b", "--output", "json"],
+        ])
+        self.assertIn("Strata Supervisor info: Cleared what a hard stop left of the model config a "
+                      "(`strata runtime cleanup`); it loads as usual.", report.notes)
+        self.assertEqual(report.warnings, [
+            "Strata error: owner_host_lost runtime start will recover after the owned child exits "
+            "(model config b, state stale, after `strata runtime cleanup` at container start)"])
+        self.assertTrue(report.can_load)                  # a rest that stays does not block loading
 
     def test_happy_path(self) -> None:
         runner = FakeRunner()

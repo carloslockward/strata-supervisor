@@ -5,6 +5,7 @@ import { el, icon, badge, cardHead } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, nativeKind, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
+import { offeredBadge } from "../model-state.js";
 
 const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
 
@@ -215,7 +216,7 @@ export function modelFilesPage() {
         el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
         upd ? updateInfo(upd) : null),
       own.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
-      !row.offered ? badge("no longer offered by Strata", "warn") : null,
+      offeredBadge(row),
       used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
       badge(gib(sizeOf(own) / GIB), "plain"),
       upd ? updateButton(upd, blocked) : null,

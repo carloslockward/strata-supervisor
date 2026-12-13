@@ -15,7 +15,7 @@ import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from ..core.messages import supervisor_error
 from ..strata import model_config as mc
@@ -148,7 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/status":
                 self._send_json(200, self.app.status())
             elif path == "/api/models":
-                self._send_json(200, self.app.models())
+                fresh = parse_qs(urlsplit(self.path).query).get("fresh") == ["1"]
+                self._send_json(200, self.app.models(fresh=fresh))
             elif path == "/api/model-files":
                 self._send_json(200, self.app.model_files())
             elif path == "/api/own-models":

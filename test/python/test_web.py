@@ -47,6 +47,21 @@ class CachedTest(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
 
+    def test_without_expiry(self) -> None:
+        # Strata's list has no timer (2026-12-13): computed once, again only after invalidate() or fresh=True
+        from strata_webui.core import commands
+        calls = []
+        cache = commands.Cached(lambda: calls.append(1) or {"error": None}, ttl_s=float("inf"))
+        cache.get()
+        cache._at -= 10 ** 9
+        cache.get()
+        self.assertEqual(len(calls), 1)
+        cache.invalidate()
+        cache.get()
+        cache.get(fresh=True)
+        self.assertEqual(len(calls), 3)
+
+
 class VersionsTest(unittest.TestCase):
     def test_release_build(self) -> None:
         v = api.versions({"SUPERVISOR_VERSION": "0.1.0", "SUPERVISOR_COMMIT": "f01ec60",
@@ -260,9 +275,52 @@ class WebTest(unittest.TestCase):
         # it, so the failed bind is expected and not an error (2026-12-10). In any other state it is reported.
         self.placeholder.error = f"Port {self.report.port} is busy (Address already in use)."
         self.assertIsNone(self.app._placeholder_error({"active": "m1", "state": "ready"}))
+        self.assertIsNone(self.app._placeholder_error({"active": "m1", "state": "unknown", "busy": True}))  # unloading
+        self.assertIsNone(self.app._placeholder_error({"active": "m1", "state": "stopped", "launch_running": True}))  # loading
+        self.assertIsNone(self.app._placeholder_error({"active": "m1", "state": "starting"}))  # launch ended, not ready yet
         for model in ({"active": None, "state": "stopped"}, {"active": "m1", "state": "stopped"},
-                      {"active": "m1", "state": "stale"}):
+                      {"active": "m1", "state": "stale"}, {"active": "m1", "state": "failed", "launch_running": False},
+                      {"active": None, "state": "stopped", "busy": False}):
             self.assertEqual(self.app._placeholder_error(model), self.placeholder.error, model)
+
+    def test_models_fresh_reads_stratas_list_again(self) -> None:
+        reads = []
+        self.app._catalog_cache = __import__("strata_webui.core.commands", fromlist=["Cached"]).Cached(
+            lambda: reads.append(1) or {"rows": [], "error": None}, float("inf"))
+        self.call("GET", "/api/models")
+        self.call("GET", "/api/models")
+        self.assertEqual(len(reads), 1)                    # no timer: the same list
+        self.call("GET", "/api/models?fresh=1")             # a view that shows what is on disk was opened
+        self.assertEqual(len(reads), 2)
+
+    def test_free_space_only_with_the_download_bar(self) -> None:
+        self.app._download_size = lambda name: {"bytes": 1, "total_bytes": 2}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.app.strata_models_dir = Path(tmp.name)
+        self.app.launcher._active = "m1"
+        self.app.launcher.launch_running = lambda: True
+        try:
+            self.assertIsInstance(self.app._model_state()["download"]["free_bytes"], int)
+            self.app.launcher.launch_running = lambda: False
+            self.assertIsNone(self.app._model_state()["download"])
+        finally:
+            del self.app.launcher.launch_running
+            self.app.launcher._active = None
+
+    def test_status_error_hidden_only_while_unloading(self) -> None:
+        # Strata's exit-3 answer while an unload ends the engine is expected: logged, not shown (2026-12-13)
+        from strata_webui.strata.launcher import RuntimeStatus
+        text = "The helper program that runs this model stopped by itself, or does not answer."
+        self.app.launcher.status = lambda name: RuntimeStatus("unknown", {}, text)
+        self.app.launcher._active = "m1"
+        try:
+            self.app.launcher._busy = True
+            self.assertIsNone(self.app._model_state()["error"])
+            self.app.launcher._busy = False
+            self.assertEqual(self.app._model_state()["error"], "Strata error: " + text)
+        finally:
+            self.app.launcher._busy, self.app.launcher._active = False, None
 
     def test_key_is_hidden_in_logs(self) -> None:
         self.app.launcher._outputs["m1"] = __import__("collections").deque(
