@@ -3,6 +3,23 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.15] - 2026-12-13
+
+Built on Strata `0.2.29`.
+
+- The dashboard now shows a Drafter tile with Strata's drafting measurement and how many drafted tokens were kept.
+- The dashboard now shows an Experts tile with VRAM, PCIe, RAM, and disk expert figures when the loaded model's engine reports them.
+- The dashboard's reading phase now shows elapsed seconds.
+- During a model download, the progress area now shows free space on the data disk.
+- Fixed an issue where the Dashboard Speed tile shows false values.
+- Fixed an issue where CPU load wasn't shown at all. Shows now whole server's CPU load.
+- Fixed an issue where a false "Port is busy" error could appear while a model was loading or unloading.
+- Fixed an issue where an expected error message could appear while unloading a model.
+- Fixed an issue where a model that was loaded when the container was killed could stay in a stale state and block the next load.
+- Builds that Strata no longer offers are now marked more clearly: red if Strata cannot load them, yellow if they still load.
+- The Models page, config list, and config forms now refresh Strata's model list when opened.
+- The Supervisor version in the sidebar now links to the Supervisor repository.
+
 ## [v1.0.14] - 2026-12-10
 
 Built on Strata `0.2.29`.

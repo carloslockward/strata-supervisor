@@ -22,7 +22,22 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.14&#xD;
+  <Changes>### v1.0.15&#xD;
+- The dashboard now shows a Drafter tile with Strata's drafting measurement and how many drafted tokens were kept.&#xD;
+- The dashboard now shows an Experts tile with VRAM, PCIe, RAM, and disk expert figures when the loaded model's engine reports them.&#xD;
+- The dashboard's reading phase now shows elapsed seconds.&#xD;
+- During a model download, the progress area now shows free space on the data disk.&#xD;
+- Fixed an issue where the Dashboard Speed tile shows false values.&#xD;
+- Fixed an issue where CPU load wasn't shown at all. Shows now whole server's CPU load.&#xD;
+- Fixed an issue where a false "Port is busy" error could appear while a model was loading or unloading.&#xD;
+- Fixed an issue where an expected error message could appear while unloading a model.&#xD;
+- Fixed an issue where a model that was loaded when the container was killed could stay in a stale state and block the next load.&#xD;
+- Builds that Strata no longer offers are now marked more clearly: red if Strata cannot load them, yellow if they still load.&#xD;
+- The Models page, config list, and config forms now refresh Strata's model list when opened.&#xD;
+- The Supervisor version in the sidebar now links to the Supervisor repository.&#xD;
+- Built on Strata 0.2.29.&#xD;
+&#xD;
+### v1.0.14&#xD;
 - The dashboard now shows a Load line with the current GPU and CPU usage of the container.&#xD;
 - The dashboard's live model card now uses color-coded badges and progress bars for the model's phase (same colors as strate-desktop-app).&#xD;
 - The dashboard's progress bar now includes a second bar showing the total download size of all files in the build, which is useful when Strata's own progress line does not cover all files.&#xD;
