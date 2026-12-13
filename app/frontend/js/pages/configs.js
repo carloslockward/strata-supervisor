@@ -1,8 +1,8 @@
 // The Model configs page: every saved config in one list.
 import { state } from "../state.js";
 import { el, icon, go, badge, banner, cardHead, meter } from "../dom.js";
-import { titleOf, ramModeLabel } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, loadButton, unloadActive } from "../model-state.js";
+import { titleOf, ramModeLabel, catalogRow } from "../catalog.js";
+import { modelState, stateBadge, picturesBadge, progressOf, offeredBadge, loadButton, unloadActive } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 
 export function configsPage() {
@@ -22,6 +22,7 @@ export function configsPage() {
       prog ? el("div", { class: "row-progress" },
         el("div", { class: "progress", title: prog.text }, prog.text),
         prog.pct !== null ? meter(prog.pct, "progress:strata") : null) : null,
+      c.config && !c.config.model_path ? offeredBadge(catalogRow(c.config)) : null,
       picturesBadge(c.config),
       stateBadge(st),
       el("button", { class: "icon", title: "Open", onclick: (e) => { e.stopPropagation(); go(`#/configs/${c.name}`); } }, icon("open")),

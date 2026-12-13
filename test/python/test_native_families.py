@@ -302,6 +302,11 @@ class Catalog:
                      "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
+    def resolve(self, model, family=None):
+        # like Strata 0.2.29: a build it no longer offers is unknown to the launch's name lookup
+        if model == "UD-IQ1_S":
+            raise ValueError("There is no model called 'UD-IQ1_S'.")
+        return family, model
     def contexts_for(self, family, model=None):
         return [8192, 32768, 65536, 131072] if family == "hy4-flash" else self.contexts()
 """
@@ -414,6 +419,9 @@ class ProbeTest(unittest.TestCase):
         # Strata 0.2.23: what is no longer offered, what has a newer file, and the names an older Strata wrote
         self.assertFalse(ink["UD-IQ1_S"]["offered"])
         self.assertTrue(ink["SQ-10"]["offered"])
+        # Strata's launch refuses it (resolve), so the page marks it red (2026-12-13); offered builds are not asked
+        self.assertIs(ink["UD-IQ1_S"]["loadable"], False)
+        self.assertIs(ink["SQ-10"]["loadable"], True)
         self.assertTrue(ink["SQ-20"]["update"])
         self.assertFalse(ink["SQ-10"]["update"])
         self.assertEqual(ink["SQ-20"]["old_files"], ["Inkling-2-Mini-Vision.strata", "Inkling-2-Mini-SQ-20.strata"])

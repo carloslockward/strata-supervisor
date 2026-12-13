@@ -6,6 +6,7 @@ import { el, go, badge, card, chips, field } from "../dom.js";
 import { NAME_PATTERN, STRATA_MODELS_DIR, VERSION_LABELS, catalogGroups, catalogRow, downloadGb, readsPictures, rowTitle,
   suggestName, versionLabel } from "../catalog.js";
 import { fitOf } from "../estimate.js";
+import { offeredBadge } from "../model-state.js";
 import { input } from "./fields.js";
 
 // Strata 0.2.23: a version it no longer offers is listed only while installed (offered false); it keeps running but
@@ -13,6 +14,10 @@ import { input } from "./fields.js";
 // the 0.2.22 SQ-20 or picture reader, inkling_family.has_newer_file), also on a version no longer offered.
 const OLD_VERSION_TEXT = "Strata Supervisor info: Strata no longer offers this version. The files on disk keep working, "
   + "but they cannot be downloaded again.";
+// A version Strata still lists but its launch refuses (catalog.py `loadable`; old Inkling-2-Mini builds in Strata 0.2.29)
+const NOT_LOADABLE_TEXT = "Strata Supervisor info: Strata no longer offers this version and its launch refuses it, "
+  + "although the files are on disk. Pick another version.";
+const oldText = (r) => (r.loadable === false ? NOT_LOADABLE_TEXT : OLD_VERSION_TEXT);
 // Hy4-Flash's GGUF builds (catalog.py manual_download): `strata launch` refuses to download them.
 const MANUAL_TEXT = "Strata Supervisor info: Strata's launch cannot download this version. Download its files by hand into "
   + "a folder under /models and choose that folder under \"GGUF file\".";
@@ -205,7 +210,7 @@ export function modelSection(ctx) {
   function lifecycleBadges(r) {
     // "update available" leads to the Models page, where the old file has the update button (DESIGN.md, section 1)
     const toModels = (e) => { e.stopPropagation(); go("#/models"); };
-    return [r.offered === false ? badge("no longer offered", "warn") : null,
+    return [offeredBadge(r, true),
       r.update ? el("a", { href: "#/models", title: UPDATE_TEXT, onclick: toModels }, badge("update available", "acc")) : null];
   }
 
@@ -213,7 +218,7 @@ export function modelSection(ctx) {
     if (r.installed) {
       return [badge("on disk", "ok"), ...lifecycleBadges(r).filter(Boolean),
         el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR),
-          r.offered === false ? ". " + OLD_VERSION_TEXT : "", r.update ? (r.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
+          r.offered === false ? ". " + oldText(r) : "", r.update ? (r.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
     }
     const dl = downloadGb(r, ctx.formConfig());
     const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";
@@ -240,7 +245,7 @@ export function modelSection(ctx) {
     const dl = downloadGb(r, settings);
     return el("div", {
       class: "item" + (r === current ? " on" : "") + (fit ? " fit-" + fit.level : ""), onclick: () => pick(r),
-      title: [fit ? fit.text : "", r.offered === false ? OLD_VERSION_TEXT : "", r.update ? UPDATE_TEXT : ""].filter(Boolean).join("\n") || null },
+      title: [fit ? fit.text : "", r.offered === false ? oldText(r) : "", r.update ? UPDATE_TEXT : ""].filter(Boolean).join("\n") || null },
     el("div", { class: "grow" }, el("div", {}, el("b", {}, versionLabel(r)), " ", el("span", { class: "mono muted small" }, `${r.family} ${r.model}`)),
       r.about ? el("div", { class: "about" }, r.about) : null),
     r.experimental ? badge("experimental", "warn") : null,

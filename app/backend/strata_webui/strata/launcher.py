@@ -100,8 +100,14 @@ def parse_runtime_status(stdout: str) -> RuntimeStatus:
         data = json.loads(line)
     except ValueError:
         return RuntimeStatus("unknown", {}, f"unreadable status output: {stdout.strip()[:200]!r}")
-    if not isinstance(data, dict) or not isinstance(data.get("state"), str):
-        return RuntimeStatus("unknown", data if isinstance(data, dict) else {}, "status output has no state")
+    if not isinstance(data, dict):
+        return RuntimeStatus("unknown", {}, "status output has no state")
+    if not isinstance(data.get("state"), str):
+        # Strata's failed status (e.g. exit 3 while an unload ends the engine) is {"ok": false, "error": {"code",
+        # "message"}} without a state: pass its message on unchanged (CLAUDE.md, "Error and info messages")
+        error = data.get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+        return RuntimeStatus("unknown", data, message if isinstance(message, str) and message else "status output has no state")
     return RuntimeStatus(data["state"], data, data.get("error") if isinstance(data.get("error"), str) else None)
 
 
@@ -228,7 +234,7 @@ class Launcher:
         args = [self._strata, "runtime", "status", "--profile", profile_of(name), "--output", "json"]
         code, stdout = self._runner(args, STATUS_TIMEOUT_S)
         status = parse_runtime_status(stdout)
-        if status.state == "unknown" and code != 0:
+        if status.state == "unknown" and code != 0 and status.error == "status output has no state":
             return RuntimeStatus("unknown", status.raw, f"exit code {code}: {status.error}")
         return status
 

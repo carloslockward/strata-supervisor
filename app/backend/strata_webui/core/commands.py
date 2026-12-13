@@ -69,7 +69,8 @@ class Cached:
 
     def get(self, fresh: bool = False) -> object:
         with self._lock:
-            if fresh or time.monotonic() - self._at > self._valid_for:
+            # -inf: never computed or invalidated (a ttl of infinity then still computes once)
+            if fresh or self._at == float("-inf") or time.monotonic() - self._at > self._valid_for:
                 self._value = self._compute()
                 self._at = time.monotonic()
                 failed = isinstance(self._value, dict) and bool(self._value.get("error"))
