@@ -284,11 +284,13 @@ class _Strata:
                 {"model": "Q4_K_M_MTP_Q8_0", "download_gb": 165.0}]},
             {"family": "ling-3.2-air", "title": "inclusionAI Ling-3.2-Air", "sizes": [{"model": "SQ-96",
                 "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
-            {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact",
+            {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact", "installed": True, "update_available": True,
                 "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5,
+                          "update_hint": "v3 may run slower on this PC.",
                           "dflash2_ready": True, "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
                                     "Qwen4-35B-A3B-MTP.strata"]}},
-                {"model": "UD-IQ3_XXS", "download_gb": 30.6}, {"model": "UD-Q4_K_XL"}, {"model": "GSQ-RCO-IQ2_S"}]},
+                {"model": "UD-IQ3_XXS", "download_gb": 30.6}, {"model": "UD-Q4_K_XL"}, {"model": "GSQ-RCO-IQ2_S"},
+                {"model": "UkisAI-GSQ-RCO-IQ2_S"}, {"model": "Balanced", "installed": True}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -363,10 +365,11 @@ PLE_FILES = {"Q4": "Qwen4-35B-A3B-PLE-Q4.gguf", "Q8": "Qwen4-35B-A3B-PLE-Q8_0.gg
 LOOP_FILE = "Qwen4-35B-A3B-Loop.safetensors"
 FILES = {"Qwen4-35B-A3B-PLE-Q8_0.gguf": (21, "h"), "Qwen4-35B-A3B-Loop.safetensors": (2, "i"), "Qwen4-35B-A3B-Compact.strata": (11, "a"), "Qwen4-35B-A3B-PLE-Q4.gguf": (12, "b"), "Qwen4-35B-A3B-Vision.strata": (1, "c"),
          "Qwen4-35B-A3B-MTP.strata": (3, "d")}
+MODEL_FILES = {"Compact": "Qwen4-35B-A3B-Compact.strata", "Balanced": "Qwen4-35B-A3B-Balanced.strata"}
 GGUF_MTP_RT = "mtp-rt"
 GGUF_PROFILE_FILE = "expert-profile-40x256.bin"
 def is_gguf_build(build):
-    return str(build).startswith(("UD-", "GSQ-RCO-"))
+    return str(build).startswith(("UD-", "GSQ-RCO-", "UkisAI-"))
 def gguf_trunk_view(build=None):
     return "trunk40.gguf" if build in (None, "UD-Q4_K_XL") else "trunk40-%s.gguf" % build
 def gguf_mtp_rt_name(build=None):
@@ -379,7 +382,8 @@ PARALLEL_MAX = 64
 def parallel_offered(build=None, backend=None):
     return not is_gguf_build(build)
 def gguf_files(build=None):
-    return {"shard1": ("Qwen4-35B-A3B-%s-00001-of-00002.gguf" % build, 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
+    shard1 = "Swift-Qwen4-35B-A3B-%s" % build[len("UkisAI-"):] if str(build).startswith("UkisAI-") else "Qwen4-35B-A3B-%s" % build
+    return {"shard1": (shard1 + "-00001-of-00002.gguf", 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
             "mmproj": ("mmproj-Qwen4-35B-A3B.gguf", 1, "g")}
 def gguf_files_of(vision=True, mtp=False, build=None):
     files = gguf_files(build)
@@ -474,6 +478,16 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(q4["GSQ-RCO-IQ2_S"]["gguf_made"],
                          {"trunk": "trunk40-GSQ-RCO-IQ2_S.gguf", "mtp_rt": "mtp-rt-blk40", "profile": "expert-profile-40x256.bin"})
         self.assertIsNone(rows["hy4-flash"]["gguf_made"])
+        # Strata 0.2.30: a Compact still on the v2 file has update_available; v3 has the same name, Strata's hint is kept
+        self.assertEqual(q4["Compact"]["tier_update"],
+                         {"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 11, "hint": "v3 may run slower on this PC."})
+        self.assertIsNone(q4["Balanced"]["tier_update"])        # installed, no update
+        self.assertIsNone(q4["UD-IQ3_XXS"]["tier_update"])
+        self.assertIsNone(rows["inkling-2-mini"]["tier_update"])
+        # Strata 0.2.31: UkisAI's shard does not carry the build id, so the probe names it
+        self.assertEqual(q4["UkisAI-GSQ-RCO-IQ2_S"]["build_files"], ["Swift-Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"])
+        self.assertEqual(q4["UD-IQ3_XXS"]["build_files"], ["Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"])
+        self.assertEqual(q4["Compact"]["build_files"], [])
         # Strata 0.2.29: DFlash2 offered per build and card; the fit row's own answer wins, else dflash2_ready
         self.assertFalse(q4["UD-IQ3_XXS"]["dflash2"])           # no fit row: no backend, the fake says no
         self.assertTrue(q4["Compact"]["dflash2"])               # the fit row says yes

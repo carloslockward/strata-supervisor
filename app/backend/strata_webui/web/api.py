@@ -114,6 +114,7 @@ class AppState:
             lambda: own_models.strata_contexts(self.strata_models_dir) if self.strata_models_dir else {}, 60)
         self._own_cache = commands.Cached(lambda: own_models.scan(self.models_root, self.strata_models_dir), 10)
         self._catalog_after_install: float | None = None
+        self._running_mark: dict | None = None   # the update mark of the entry whose update runs (model_files())
         self._catalog_after_launch: float | None = None
         self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
         # Strata's list is read again only on events, no timer (user, 2026-12-13; IMPLEMENTATION.md section 7):
@@ -319,6 +320,12 @@ class AppState:
             self._catalog_after_install = run["started"]
             self._catalog_cache.get(fresh=True)
         self._mark_updates(found["strata"])
+        if run["running"] and self._running_mark is not None:
+            # Strata drops the mark as soon as the newer file is on disk, while its setup still fetches the drafter or
+            # checks the files: the entry keeps it (and its bar) until the run ends
+            for entry in found["strata"]:
+                if entry["name"] == run["label"] and not entry.get("update"):
+                    entry["update"] = self._running_mark
         found["update_run"] = run
         return found
 
@@ -327,9 +334,12 @@ class AppState:
         output is not shown on the page (user, 2026-12-02); Strata's [X] line is the error, logged once."""
         run = self.launcher.install_state()
         out = {k: run[k] for k in ("label", "started", "running", "exit_code")}
+        out["progress"] = run.get("progress") if run["running"] else None
         out["error"] = maybe(strata_error, run["error"], "install")
         if run["label"] and not run["running"] and run["exit_code"] == 0:
-            supervisor_info(f"Strata's setup finished: the newer file for {run['label']} is downloaded.", key=f"install-done-{run['started']}")
+            done = (f"Strata's update finished: {run['label']} is the v3 file now." if run.get("what") == "tier"
+                    else f"Strata's setup finished: the newer file for {run['label']} is downloaded.")
+            supervisor_info(done, key=f"install-done-{run['started']}")
         return out
 
     def _mark_updates(self, entries: list[dict]) -> None:
@@ -345,6 +355,17 @@ class AppState:
         for entry in entries:
             folder, _, file = entry["name"].partition("/")
             if not file:
+                continue
+            tier = next((r for r in rows if isinstance(r.get("tier_update"), dict) and r["tier_update"].get("file") == file
+                         and str(r.get("folder") or "").lower() == folder.lower()), None)
+            if tier is not None and entry["kind"] != "partial":
+                # Qwen4 Compact / Balanced on the v2 file: same name as v3, so the file itself gets the arrow
+                info = tier["tier_update"]
+                text = model_files.STRATA_TIER_UPDATE_TEXT.format(gb=f"{info['new_bytes'] / 1e9:.1f}")
+                entry["update"] = {
+                    "family": tier["family"], "model": tier["model"], "vision": False, "tier": True,
+                    "strata": strata_info(f"{text} {info['hint']}" if info.get("hint") else text, key=f"update-{entry['name']}"),
+                    "supervisor": supervisor_info(model_files.SUPERVISOR_TIER_UPDATE_TEXT, key=f"update-run-{entry['name']}")}
                 continue
             for row in rows:
                 if str(row.get("folder") or "").lower() != folder.lower() or file not in (row.get("old_files") or []):
@@ -366,6 +387,11 @@ class AppState:
         if entry is None or not entry.get("update"):
             raise mc.ConfigError("This entry has no newer file (any more). Reload the page.")
         up = entry["update"]
+        self._running_mark = up
+        if up.get("tier"):
+            self.launcher.tier_update(entry["name"], up["family"], up["model"])
+            supervisor_info(f"Running Strata's strata models update for {up['family']} {up['model']} to get the v3 file.")
+            return {"updating": entry["name"]}
         folder = entry["name"].partition("/")[0]
         vision = up["vision"] or any(e["name"].startswith(folder + "/") and "vision" in e["name"].lower() for e in found["strata"])
         self.launcher.install(entry["name"], up["family"], up["model"], vision)

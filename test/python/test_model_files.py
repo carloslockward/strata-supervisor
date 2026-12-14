@@ -138,5 +138,26 @@ class ModelFilesTest(unittest.TestCase):
             model_files.delete(str(self.own / "mine"), self.data, self.own)
 
 
+class TierUpdateMarkTest(unittest.TestCase):
+    """Strata 0.2.30: a Qwen4 Compact still on the v2 file gets the update arrow on its own file (same name as v3)."""
+
+    def test_v2_file_is_marked_for_strata_models_update(self) -> None:
+        from types import SimpleNamespace
+        from strata_webui.web.api import AppState
+        rows = [{"family": "qwen4-35b-a3b", "model": "Compact", "folder": "qwen4-35b-a3b", "installed": True, "update": True,
+                 "tier_update": {"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 15_262_613_504,
+                                 "hint": "v3 may run slower on this PC."}, "old_files": [], "files": []}]
+        stub = SimpleNamespace(_catalog_cache=SimpleNamespace(get=lambda: {"rows": rows}))
+        entries = [{"name": "qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "kind": "file"},
+                   {"name": "qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q4.gguf", "kind": "file"}]
+        AppState._mark_updates(stub, entries)
+        up = entries[0]["update"]
+        self.assertEqual((up["family"], up["model"], up["tier"]), ("qwen4-35b-a3b", "Compact", True))
+        self.assertTrue(up["strata"].startswith("Strata info: Update available: v3 (15.3 GB)."))
+        self.assertTrue(up["strata"].endswith(" v3 may run slower on this PC."))
+        self.assertIn("strata models update", up["supervisor"])
+        self.assertNotIn("update", entries[1])
+
+
 if __name__ == "__main__":
     unittest.main()

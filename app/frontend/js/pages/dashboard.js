@@ -8,6 +8,32 @@ import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, freeSpa
 import { setCrumb, showView } from "../shell.js";
 import { parseDraftingNote, probeLine } from "../drafter.js";
 
+// What each tile of the loaded model's card means, shown on hover (user, 2026-12-14). Every tile there needs one:
+// liveTile() reports a missing text in the console, so a new tile does not go without it.
+export const TILE_HELP = {
+  Phase: "What the model is doing now: reading the prompt (blue), thinking or answering (green), idle (green) or "
+    + "requests waiting (yellow); red is a state the page does not know. The bar shows how much of the prompt is read, "
+    + "or how many tokens are written of the request's maximum.",
+  Speed: "Tokens per second. While reading: how fast the prompt is read. While writing: how fast the answer is written "
+    + "right now, with this request's mean below. When idle: the last request's writing speed and how fast its prompt was read.",
+  Queue: "Requests that wait because every slot is busy. A slot is one request the model works on at the same time "
+    + "(\u201cParallel requests\u201d in the config); \u201crunning\u201d counts the busy ones.",
+  Context: "How much of the context window the current or last request fills: prompt, earlier messages and answer, "
+    + "in tokens, against the most the model can see at once. Tokens \u201cfrom the cache\u201d were kept from an "
+    + "earlier request and not read again.",
+  Drafter: "Speculative decoding: a small drafter (or the model's own MTP layer) guesses the next tokens and the model "
+    + "checks several at once. \u201cKept\u201d are guesses the model accepted; the more it keeps, the faster it writes. "
+    + "\u201cStrata measured\u201d is Strata's own test on this PC whether drafting pays off.",
+  Experts: "A mixture-of-experts model uses only a few of its many expert blocks for each token. Experts in VRAM are "
+    + "the fastest; the GPU also computes experts sent over PCIe from RAM, the CPU those it keeps in RAM or, in low-RAM "
+    + "modes, reads from disk. The more are found in VRAM, the faster the answers.",
+};
+
+function liveTile(title, badges, text, bar) {
+  if (!TILE_HELP[title]) console.error(`Strata Supervisor: the dashboard tile "${title}" has no explanation (TILE_HELP).`);
+  return tile(title, badges, text, bar, TILE_HELP[title]);
+}
+
 // The live card, and below it every config with its model: Strata's build (on disk when its files are in Strata's
 // models folder) or the own GGUF folder in /models (GET /api/model-files).
 export function dashboardPage() {
@@ -148,22 +174,22 @@ export function dashboardPage() {
     // answering green (the app calls both "Generating"), idle green too, queued yellow, anything else red.
     let phase;
     if (l.state === "reading") {
-      phase = tile("Phase", [badge("reading the prompt", "phase-read")],
+      phase = liveTile("Phase", [badge("reading the prompt", "phase-read")],
         (l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt") +
         (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : "") + (l.prompt_total ? "" : "."),
         share(l.prompt_read, l.prompt_total, "phase-read"));
     } else if (l.state === "generating") {
-      phase = tile("Phase", [badge(l.phase || "generating", "phase-write")],
+      phase = liveTile("Phase", [badge(l.phase || "generating", "phase-write")],
         `${num(l.generated)}${l.max_tokens ? ` of at most ${num(l.max_tokens)}` : ""} tokens written` +
         (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : ""), share(l.generated, l.max_tokens, "phase-write"));
     } else if (l.state === "idle" && l.queued > 0) {
       ["phase:reading", "phase:generating"].forEach(forgetMeter);
-      phase = tile("Phase", [badge(`queued (${num(l.queued)})`, "phase-wait")], "Requests wait for a free slot.", null);
+      phase = liveTile("Phase", [badge(`queued (${num(l.queued)})`, "phase-wait")], "Requests wait for a free slot.", null);
     } else if (l.state === "idle") {
       ["phase:reading", "phase:generating"].forEach(forgetMeter);
-      phase = tile("Phase", [badge("idle", "phase-write")], "Waiting for a request.", null);
+      phase = liveTile("Phase", [badge("idle", "phase-write")], "Waiting for a request.", null);
     } else {
-      phase = tile("Phase", [badge(l.state || "unknown", "phase-error")], "Waiting for a request.", null);
+      phase = liveTile("Phase", [badge(l.state || "unknown", "phase-error")], "Waiting for a request.", null);
     }
     const busy = l.state === "generating" || l.state === "reading";
     // the last request's read speed: the prompt tokens not taken from the cache over the read time (the desktop app's
@@ -177,16 +203,16 @@ export function dashboardPage() {
     // (AI/BUGS.md, 2026-12-13): prefill_tok_s_mean holds the previous request's figure until the engine's first
     // progress line (so only once prompt_read is there) and is not this request's read speed while writing (left out)
     const speedNow = l.state === "reading" ? (l.prompt_read ? l.prefill_tok_s_mean : null) : l.tok_s;
-    const speed = tile("Speed", [badge(busy && typeof speedNow === "number" ? rate(speedNow) : !busy && last ? rate(last.decode_tok_s) : "–", "plain")],
+    const speed = liveTile("Speed", [badge(busy && typeof speedNow === "number" ? rate(speedNow) : !busy && last ? rate(last.decode_tok_s) : "–", "plain")],
       l.state === "reading" ? "Reading the prompt now."
         : busy ? `Writing now; mean of this request ${rate(l.tok_s_mean)}.`
         : last ? lastText() : "No request yet.", null);
     const queueCount = (l.queued || 0) + (l.waiting || 0);
-    const queue = tile("Queue", [badge(queueCount ? `${queueCount} waiting` : "empty", queueCount ? "warn" : "")],
+    const queue = liveTile("Queue", [badge(queueCount ? `${queueCount} waiting` : "empty", queueCount ? "warn" : "")],
       `${num(l.running || 0)} running` + (l.parallel ? ` of ${num(l.parallel)} at once` : "") +
         (e.parallel && e.parallel !== l.parallel ? ` (up to ${num(e.parallel)})` : "") + ".", null);
     const ctx = e.max_context ? (100 * m.context_used) / e.max_context : null;
-    const context = tile("Context", [badge(ctx !== null ? `${ctx.toFixed(ctx < 10 ? 1 : 0)} %` : "–", "plain")],
+    const context = liveTile("Context", [badge(ctx !== null ? `${ctx.toFixed(ctx < 10 ? 1 : 0)} %` : "–", "plain")],
       `${num(m.context_used)} of ${num(e.max_context)} tokens ${busy ? "in this request" : last ? "in the last request" : "used"}` +
         (typeof l.reused === "number" && l.reused && busy ? `, ${num(l.reused)} from the cache` : "") + ".",
       ctx !== null ? meter(ctx, "context") : null);
@@ -232,7 +258,7 @@ export function dashboardPage() {
       ...group("Last request:", [offered ? `${num(last.drafts_accepted || 0)} of ${num(offered)} drafted tokens kept (${share} %)` : none]),
       ...group("Since the load:", [tOffered ? `${num(t.drafts_accepted || 0)} of ${num(tOffered)} (${pct(t.drafts_accepted || 0, tOffered)} %)` : none]),
     ];
-    const drafter = tile("Drafter", [
+    const drafter = liveTile("Drafter", [
       !off && kind ? badge(kind, "plain") : null,
       off ? badge("off", "plain") : share !== null ? badge(`${share} % kept`, "plain") : null,
     ], el("span", { class: "who" }, ...draftRows),
@@ -260,13 +286,13 @@ export function dashboardPage() {
         ram !== null ? `${num(ram)} from RAM` : null,
         disk !== null ? `${num(disk)} from disk${diskMb ? ` (${(diskMb / 1024).toFixed(1)} GB)` : ""}` : null,
       ];
-      experts = tile("Experts", [hit !== null ? badge(`${(100 * hit).toFixed(1)} % from VRAM`, "plain") : null],
+      experts = liveTile("Experts", [hit !== null ? badge(`${(100 * hit).toFixed(1)} % from VRAM`, "plain") : null],
         el("span", { class: "who" }, ...group("GPU:", gpu), ...group("CPU:", cpu)),
         hit !== null ? meter(100 * hit, "experts") : null);
     } else {
       // the tile stays when the engine reports none of these (Inkling, Qwen4's own builds), so it is clear that Strata
       // sent nothing, not that the page left something out (user, 2026-12-13)
-      experts = tile("Experts", [], "No values delivered by Strata for this model.", null);
+      experts = liveTile("Experts", [], "No values delivered by Strata for this model.", null);
     }
     return el("div", { class: "tiles two" }, drafter, experts);
   }

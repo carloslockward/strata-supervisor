@@ -18,7 +18,8 @@ options and building are in the [README](../README.md).
   speed), queue, and how much of the context the current or last request uses. Below, **Drafter** (how many of the
   drafted tokens the model kept, and what Strata measured at the first start) and
   **Experts** (how many experts sit in VRAM and whether the GPU or the CPU computed the last request's; some models
-  report nothing in these two tiles, then they say so). Under it,
+  report nothing in these two tiles, then they say so). Click the small "?" after a tile's name for a short
+  explanation of what it shows; the x or a click elsewhere closes it. Under it,
   **Load** shows how busy each graphics card and the CPU are (the CPU figure is the whole server, all cores, not only
   this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
   A click on a config opens it.
@@ -219,7 +220,8 @@ The form adapts when you pick one:
   version for that config. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
   available": Strata has a newer file, the old one keeps working. Click it: on the Models page the old file has a
   green download arrow. It runs Strata's setup for that model again, which downloads the newer file (and the
-  DFlash 2 drafter if it is missing); the old file stays until you delete it. Messages from Strata start with
+  DFlash 2 drafter if it is missing); the old file stays until you delete it. A bar under the file shows the
+  download. Messages from Strata start with
   "Strata info:" or "Strata error:", messages of this web UI with "Strata Supervisor info:" or "Strata Supervisor error:".
 - All builds of one model are in one folder (`/data/Strata-data/models/hy4-flash` or `.../inkling-2-mini`). The
   Models page lists its files one by one, so you can delete one build. Some files are shared by all builds:
@@ -260,9 +262,11 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
   joins, nothing comes over the network, and it needs room for both for a while.
 - **Qwen4-35B-A3B**: Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
-  Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`, and
-  ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S` (16.6 GB; NVIDIA
-  and AMD only, with the draft layer inside the model file), all
+  Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_M`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`,
+  ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-Q2_K_XL`, `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S`
+  (16.6 GB; NVIDIA and AMD only, with the draft layer inside the model file), SC117's `GSQ-RCO-IQ2_S-abliterated` and
+  `GSQ-RCO-IQ3_XXS-abliterated` (fewer refusals) and UkisAI's Swift fine-tune `UkisAI-GSQ-RCO-IQ2_S`, `-Q2_K_XL`,
+  `-IQ3_XXS` and `-IQ3_S` (its model file is named `Swift-Qwen4-35B-A3B-…`), all
   up to 1M context. KV format: `int8` (Strata's default), `fp16`, `k8v4`, `q4_0`, and on NVIDIA `fp8`. All builds read
   pictures. Strata's own builds answer several requests at once (up to 64; with "Parallel requests" at 0 Strata fits the
   number to the card on NVIDIA and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer one at a time.
@@ -273,6 +277,12 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   files of its own after the download (`trunk40-<version>.gguf`, about as big as the model file, `trunk40.gguf` for
   `UD-Q4_K_XL`; the folder `mtp-rt`, `mtp-rt-blk40` for the `GSQ-RCO` builds; and `expert-profile-….bin`); the Models page shows them as used by your config. The first load of a GGUF build
   takes several minutes.
+- **Qwen4-35B-A3B v3** (Strata 0.2.30): `Compact` and `Balanced` have a newer file, v3 (Compact 15.3 GB, Balanced
+  24.9 GB). A v2 file you downloaded earlier keeps working; its config then shows "update available". On the Models page
+  the v2 file has the green download arrow: it runs Strata's own update (`strata models update`), which updates the
+  Qwen4 engine first when needed, downloads v3 next to v2, checks it, puts it in place and deletes v2 last. If anything
+  fails, v2 keeps working. A bar under the file shows the download and then the check. On AMD cards where v3 no longer
+  fits the card, Strata adds "v3 may run slower on this PC."; then it is your choice.
 
 ## 7. Loading, unloading, switching
 
@@ -289,12 +299,16 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
 ## 8. Using the model from other programs
 
 - For a quick test without another program: open the loaded config and its **Chat** tab. Type a message and press
-  Enter (Shift+Enter for a new line). The answer streams in; a model's thinking shows as a folded "Thinking" part,
-  and below each answer are the token counts and the speed. **Stop** ends an answer, **New chat** starts over.
+  Enter (Shift+Enter for a new line). The answer streams in, formatted (headings, lists, code, tables); **Source**
+  below an answer shows it as the model wrote it, for copying, and **Formatted** switches back. A model's thinking
+  shows as a folded "Thinking" part, and below each answer are the token counts and the speed. You can write the
+  next message while an answer runs: it waits as "queued" (the bin removes it) and goes out when the answer is done.
+  **Stop** ends an answer and holds the queue; **Send** sends it on. **New chat** starts over.
   The chat is not saved: it stays while the page is open and is gone after a reload. It works only for the loaded
   config; for any other one the tab says so.
 - Pictures: when the config has **Pictures (vision)** on, the Chat tab has a **Picture** button; you can also paste a
-  picture into the message field. The picture goes along with the next message and is not stored anywhere.
+  picture into the message field or drop it on the chat. The picture goes along with the next message and is not
+  stored anywhere. Click a picture to see it bigger; Esc or a click beside it closes it.
 - OpenAI-compatible apps: base URL `http://<server>:8081/v1`, API key from the "API key" button. The model
   name comes from `GET /v1/models`.
 - Anthropic-compatible apps (for example Claude Code): base URL `http://<server>:8081`, same key.

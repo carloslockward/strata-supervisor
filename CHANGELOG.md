@@ -3,6 +3,21 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.16] - 2026-12-14
+
+Built on Strata `0.2.31`.
+
+- [BUG] Fixed an issue where an update arrow or progress bar could disappear before the update finished.
+- [NEW] Qwen4-35B-A3B Compact and Balanced can now be updated from the v2 file to the v3 file from the Models page.
+- [NEW] Model updates now show a progress bar with the current downloaded or checked size.
+- [NEW] The Models page now lists Qwen4 Swift GGUF files under their build.
+- [NEW] Dashboard tiles now have a "?" button that explains what the tile means.
+- [NEW] Chat answers are now formatted as Markdown, with a Source button to show the raw text.
+- [NEW] Chat can queue messages while an answer is running, and queued messages can be removed.
+- [NEW] Stop now pauses queued chat messages until Send is pressed.
+- [NEW] Chat pictures can be enlarged by clicking them.
+- [NEW] Pictures can be dragged into the chat card.
+
 ## [v1.0.15] - 2026-12-13
 
 Built on Strata `0.2.29`.

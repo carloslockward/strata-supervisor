@@ -30,6 +30,12 @@ from .model_config import NATIVE_FAMILIES
 # check it after every Strata update (IMPLEMENTATION.md, section 15).
 STRATA_UPDATE_TEXT = "A newer file of this model is available (re-run setup for it); the one you have keeps working and is not deleted."
 SUPERVISOR_UPDATE_TEXT = "Update will re-run the setup for it."
+# The same for a Qwen4-35B-A3B Compact or Balanced still on the .strata v2 file (screens.py, Strata 0.2.31,
+# `if r.update and r.family == "qwen4-35b-a3b"`), without the Terminal's "Press u to update."; {gb} is the v3 file's
+# size. Strata adds its hint for AMD and Intel ("v3 may run slower on this PC.") after it.
+STRATA_TIER_UPDATE_TEXT = ("Update available: v3 ({gb} GB). The v2 file you have keeps working until the new one is "
+                           "downloaded and checked; it is deleted last.")
+SUPERVISOR_TIER_UPDATE_TEXT = "Update runs Strata's command strata models update for it."
 
 
 class FileError(ValueError):

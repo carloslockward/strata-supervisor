@@ -1,7 +1,7 @@
 // The Models page: the files on disk, Strata's downloads and the own GGUF folders, with update and delete.
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
-import { el, icon, badge, cardHead } from "../dom.js";
+import { el, icon, badge, cardHead, meter } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, nativeKind, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
@@ -47,6 +47,15 @@ export function modelFilesPage() {
     return busy ? "Unload the model first." : readOnly || (updateRunning() ? "Strata's setup is updating model files." : "");
   }
 
+  /** The bar of the running update under its entry: Strata's figures ("x of y GB"), as for a download. */
+  function updateProgress(entry) {
+    const p = updatingNow(entry) ? data.update_run.progress : null;
+    if (!p || !p.total) return null;
+    return el("div", { class: "update-progress" },
+      el("div", { class: "small muted" }, `${p.label}: ${(p.done / 1e9).toFixed(2)} of ${(p.total / 1e9).toFixed(2)} GB`),
+      meter((100 * p.done) / p.total, `update:${entry.name}:${p.label}`));
+  }
+
   /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs). */
   function updateButton(entry, blocked) {
     if (updatingNow(entry)) {
@@ -58,8 +67,11 @@ export function modelFilesPage() {
 
   async function update(entry) {
     const u = entry.update;
-    const text = `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
-      + `file; ${entry.name} stays until you delete it.`;
+    const text = u.tier
+      ? `${u.strata}\n\n${u.supervisor}\n\nUpdate ${u.family} ${u.model} to the v3 file now? Strata updates its Qwen4 engine first `
+        + `when needed, downloads v3 next to ${entry.name}, checks it and puts it in place; the v2 file is deleted last.`
+      : `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
+        + `file; ${entry.name} stays until you delete it.`;
     if (!confirm(text)) return;
     try { await api("/api/model-files/update", { path: entry.path }); await load(); } catch (e) { alert(e.message); }
   }
@@ -148,7 +160,8 @@ export function modelFilesPage() {
           el("div", { class: "title mono" }, e.name),
           el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
           // A file an older Strata wrote that a build still uses: Strata's own words, then what the button does.
-          e.update ? updateInfo(e) : null),
+          e.update ? updateInfo(e) : null,
+          e.update ? updateProgress(e) : null),
         used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
         !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
         e.kind === "partial" ? badge("download not finished", "warn") : null,
@@ -177,7 +190,7 @@ export function modelFilesPage() {
       const listedBy = filesListedBy(builds);
       for (const row of builds) {
         const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
-          .filter((n) => n.includes(row.model) && listedBy.get(n) === 1);
+          .filter((n) => (n.includes(row.model) || (row.build_files || []).includes(n)) && listedBy.get(n) === 1);
         // Qwen4-35B-A3B's GGUF builds: setup makes the build's trunk view beside the download (trunk40.gguf for
         // UD-Q4_K_XL, trunk40-<build>.gguf for the others), so it goes with the build; the expert profile and the
         // draft layer folder are used by several builds and stay shared.
@@ -214,7 +227,8 @@ export function modelFilesPage() {
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
         el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
-        upd ? updateInfo(upd) : null),
+        upd ? updateInfo(upd) : null,
+        upd ? updateProgress(upd) : null),
       own.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
       offeredBadge(row),
       used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,

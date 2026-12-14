@@ -159,6 +159,18 @@ label.tile { cursor: pointer; position: relative; }
 .tile p { margin: 0; color: var(--muted); font-size: 12.5px; }
 .tile .who { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; }
 .tile .who b { font-weight: 600; }
+/* a tile's explanation (dom.js tile(help)): a "?" button after the title; a click opens one box in <body> below the tile
+   (above it near the window's bottom), closed by its x, Esc or a click outside it */
+.tile .help-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; cursor: pointer; }
+.tile .help-mark:hover { color: var(--text); border-color: var(--muted); filter: none; }
+.tile .help-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tile-help { position: fixed; z-index: 50; box-sizing: border-box; padding: 9px 34px 9px 11px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 12.5px; line-height: 1.45;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .18); display: none; }
+.tile-help.on { display: block; }
+.tile-help .close { position: absolute; top: 4px; right: 4px; padding: 3px; }
+.tile-help .close svg { width: 14px; height: 14px; }
 .tile input[type=radio] { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; appearance: none; pointer-events: none; }
 .radio { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--idle); flex: none; }
 .on .radio { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
@@ -243,6 +255,7 @@ dialog.changelog::backdrop { background: rgba(0, 0, 0, .45); }
 .versions a:hover { color: var(--accent); }
 /* Models page: Strata's setup for a newer file (DESIGN.md, section 1) */
 .info-box { margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); font-size: 12.5px; display: grid; gap: 10px; }
+.update-progress { margin-top: 8px; display: grid; gap: 4px; max-width: 520px; }
 .spin { display: inline-flex; animation: spin 1s linear infinite; }
 button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -260,6 +273,35 @@ button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
 .thumb { position: relative; }
 .thumb img { height: 64px; border-radius: 6px; border: 1px solid var(--line); display: block; }
 .thumb button { position: absolute; top: 2px; right: 2px; background: var(--card); padding: 2px; border-radius: 6px; }
+img.zoom { cursor: zoom-in; }
+.msg.queued { opacity: .7; border: 1px dashed var(--line); }
+.msg .queued-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.msg .source { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+button.link { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; }
+/* the answer as Markdown (js/markdown.js): normal white space, compact blocks */
+.msg .md { white-space: normal; }
+.msg .md > :first-child { margin-top: 0; }
+.msg .md > :last-child { margin-bottom: 0; }
+.msg .md p, .msg .md ul, .msg .md ol, .msg .md pre, .msg .md blockquote, .msg .md table { margin: 6px 0; }
+.msg .md h1, .msg .md h2, .msg .md h3, .msg .md h4 { margin: 10px 0 4px; font-size: 1.05em; }
+.msg .md h1 { font-size: 1.2em; }
+.msg .md ul, .msg .md ol { padding-left: 22px; }
+.msg .md code { font-family: var(--mono, ui-monospace, monospace); font-size: .92em; background: var(--soft); padding: 1px 4px; border-radius: 4px; }
+.msg .md pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+.msg .md pre code { background: none; padding: 0; }
+.msg .md blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+.msg .md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.msg .md th, .msg .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+.msg .md a { color: var(--accent); }
+.msg .md hr { border: 0; border-top: 1px solid var(--line); }
+/* pictures dragged over the chat card */
+.card.drop { position: relative; outline: 2px dashed var(--accent); outline-offset: -6px; }
+.card.drop::after { content: attr(data-drop-text); position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600;
+  background: color-mix(in srgb, var(--card) 80%, transparent); border-radius: inherit; pointer-events: none; }
+/* a picture at window size (chat) */
+.picture-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .75); display: grid; place-items: center; padding: 32px; }
+.picture-overlay img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, .5); }
+.picture-overlay .close { position: absolute; top: 14px; right: 14px; color: #fff; }
 
 /* Models page: a folded group of files inside a list (the files the builds of one family share) */
 .rows > details.group { border-top: 1px solid var(--line); }

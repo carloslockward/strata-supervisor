@@ -153,6 +153,46 @@ class LauncherTest(LauncherTestBase):
         with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
             ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
 
+    def wait_install_done(self, ctl: launcher.Launcher) -> None:
+        deadline = time.monotonic() + 10
+        while ctl.install_running() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+
+    def test_tier_update_runs_strata_models_update(self) -> None:
+        ctl = self.make()
+        ctl.tier_update("qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "qwen4-35b-a3b", "Compact")
+        with self.assertRaisesRegex(launcher.LaunchError, "already"):
+            ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+        self.wait_install_done(ctl)
+        state = ctl.install_state()
+        self.assertEqual((state["exit_code"], state["error"], state["what"]), (0, None, "tier"))
+        self.assertIn("Updating the Qwen4 engine to 0.1.79", state["lines"])
+        self.assertIn("Updating to the v3 file… 15.26 of 15.26 GB", state["lines"])
+        self.assertEqual(state["progress"], {"label": "Updating to the v3 file", "done": 15_262_613_504, "total": 15_262_613_504})
+        call = next(c for c in self.calls() if c["args"][:2] == ["models", "update"])
+        self.assertEqual(call["args"], ["models", "update", "Compact", "--output", "jsonl"])
+        self.assertFalse(call["key_env"])
+
+    def test_tier_update_failure_is_stratas_note(self) -> None:
+        ctl = self.make(FAKE_TIER_RESULT="failed")
+        ctl.tier_update("x/a", "qwen4-35b-a3b", "Balanced")
+        self.wait_install_done(ctl)
+        state = ctl.install_state()
+        self.assertEqual(state["error"], "There is not enough free space for the v3 file.")
+        self.assertEqual(state["exit_code"], 1)   # the command itself ends with 0
+        ctl.start("m1", [])
+        with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
+            ctl.tier_update("x/a", "qwen4-35b-a3b", "Balanced")
+
+    def test_setup_progress(self) -> None:
+        lines = ["Downloading ...", "  Inkling-2-Mini-Vision-v2.strata:   0.31 / 0.64 GB (48%)   ", "x"]
+        self.assertEqual(launcher.setup_progress(lines),
+                         {"label": "Inkling-2-Mini-Vision-v2.strata", "done": 310_000_000, "total": 640_000_000})
+        self.assertEqual(launcher.setup_progress(["  checking dflash2.safetensors:   0.10 / 0.55 GB (18%)"])["label"],
+                         "checking dflash2.safetensors")
+        self.assertIsNone(launcher.setup_progress(["Setup finished."]))
+
     def test_failure_message(self) -> None:
         self.assertEqual(launcher.failure_message(["x", "strata: first", "y", "strata: The engine stopped."], 6), "The engine stopped.")
         self.assertIn("exit code 3", launcher.failure_message(["no line of Strata's"], 3))
