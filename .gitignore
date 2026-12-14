@@ -1,6 +1,7 @@
 # Local notes for Claude Code sessions; not part of the public repo.
 STRATA-UPDATES.md
 tools/
+test/tools/
 CLAUDE.md
 .claude/
 
@@ -17,3 +18,4 @@ __pycache__/
 # IMPL Files 
 AI/FUTURE-IMPL.md
 AI/BUGS.md
+AI/LOCAL.md

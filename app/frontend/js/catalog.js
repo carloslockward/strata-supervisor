@@ -26,7 +26,7 @@ export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster 
   + "little slower; NVIDIA RTX 20 and newer only";
 
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's
-// choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (CLAUDE.md: the rule for every family).
+// choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family).
 export const FAMILY_OPTIONS = {
   ling32: [
     { name: "thinking", label: "Thinking", basic: true, choices: [["", "Strata's choice (off)"], ["on", "on"], ["off", "off"]],

@@ -200,7 +200,7 @@ export function dashboardPage() {
       + `${typeof last.duration_s === "number" ? last.duration_s.toFixed(1) : "–"} s`
       + (lastRead !== null ? `; prompt read at ${rate(lastRead)}` : "") + ".";
     // while reading, the badge is the read speed (tok_s exists only while writing). Workaround for a Strata bug
-    // (AI/BUGS.md, 2026-12-13): prefill_tok_s_mean holds the previous request's figure until the engine's first
+    // (2026-12-13): prefill_tok_s_mean holds the previous request's figure until the engine's first
     // progress line (so only once prompt_read is there) and is not this request's read speed while writing (left out)
     const speedNow = l.state === "reading" ? (l.prompt_read ? l.prefill_tok_s_mean : null) : l.tok_s;
     const speed = liveTile("Speed", [badge(busy && typeof speedNow === "number" ? rate(speedNow) : !busy && last ? rate(last.decode_tok_s) : "–", "plain")],

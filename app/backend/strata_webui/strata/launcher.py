@@ -120,7 +120,7 @@ def parse_runtime_status(stdout: str) -> RuntimeStatus:
         return RuntimeStatus("unknown", {}, "status output has no state")
     if not isinstance(data.get("state"), str):
         # Strata's failed status (e.g. exit 3 while an unload ends the engine) is {"ok": false, "error": {"code",
-        # "message"}} without a state: pass its message on unchanged (CLAUDE.md, "Error and info messages")
+        # "message"}} without a state: pass its message on unchanged (IMPLEMENTATION.md, section 7, "Error and info messages")
         error = data.get("error")
         message = error.get("message") if isinstance(error, dict) else error
         return RuntimeStatus("unknown", data, message if isinstance(message, str) and message else "status output has no state")

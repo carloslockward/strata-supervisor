@@ -64,7 +64,7 @@ jobs:
 
       # A release tag needs its notes: a section "## [vX.Y.Z]" in CHANGELOG.md and "### vX.Y.Z" in
       # <Changes> of the Unraid template. Without them no image is built or pushed for the tag.
-      # release.py (local, not in the repo) writes both before the tag is made.
+      # Both are written before the tag is made.
       - name: Release notes present
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
