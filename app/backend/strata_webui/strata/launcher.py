@@ -77,6 +77,22 @@ def failure_message(lines: list[str], exit_code: int, what: str = "strata launch
     return f"{what} ended with exit code {exit_code}; the log says more."
 
 
+# Strata's setup writes its download and check figures as "\r  <label>: 1.23 / 4.56 GB (27%)" (setup.py
+# progress_figures(); the pipe's universal newlines split them into lines).
+SETUP_PROGRESS = re.compile(r"^\s*(.+?):\s+([\d.]+)\s*/\s*([\d.]+)\s*GB\b")
+
+
+def setup_progress(lines: list[str]) -> dict | None:
+    """The last figures of Strata's setup in these lines, or None."""
+    for line in reversed(lines):
+        m = SETUP_PROGRESS.match(line)
+        if m:
+            total = float(m.group(3))
+            if total > 0:
+                return {"label": m.group(1).strip(), "done": int(float(m.group(2)) * 1e9), "total": int(total * 1e9)}
+    return None
+
+
 def profile_of(name: str) -> str:
     return "launch-" + check_model_name(name)
 
@@ -144,6 +160,8 @@ class _Launch:
     started: float
     exit_code: int | None = None
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
+    what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
+    progress: dict | None = None   # tier_update(): the last figures of `strata models update` (install_state())
 
 
 class Launcher:
@@ -359,13 +377,88 @@ class Launcher:
             self._install = install
         threading.Thread(target=self._follow, args=(install, self._install_output, "Strata's setup"), daemon=True).start()
 
+    def tier_update(self, label: str, family: str, model: str) -> None:
+        """Update an installed Qwen4-35B-A3B Compact or Balanced from the .strata v2 file to v3, in the background:
+        Strata's `strata models update <model> --output jsonl` (strata_cli/tier_update_cmd.py, Strata 0.2.30), the
+        same code as the desktop app's Update button. It installs a newer Qwen4 engine first when one is needed,
+        downloads v3 beside v2, checks it and swaps it in; v2 is deleted last. Running setup again does not do this
+        (Strata keeps an installed v2 as it is). Same rules as install(): only while nothing is loaded."""
+        with self._lock:
+            if self._busy or self.launch_running() or self._active is not None:
+                raise LaunchError("A model is loaded or loading. Unload it first.")
+            if self.install_running():
+                raise LaunchError("Strata's setup is already updating model files.")
+            args = [self._strata, "models", "update", model, "--output", "jsonl"]
+            env = dict(self._env)
+            env.pop("STRATA_LAUNCH_KEY", None)
+            self._install_output = deque(maxlen=OUTPUT_LINES)
+            self._output = self._install_output
+            self._output_label = f"update of {label}"
+            try:
+                process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           text=True, errors="replace", env=env, start_new_session=True)
+            except OSError as exc:
+                raise LaunchError(f"Could not start Strata's `strata models update`: {exc}") from exc
+            install = _Launch(label, process, self._clock(), what="tier")
+            self._install = install
+        threading.Thread(target=self._follow_tier_update, args=(install, self._install_output), daemon=True).start()
+
+    def _follow_tier_update(self, launch: _Launch, out: deque) -> None:
+        """Turn the JSON lines of `strata models update` into log lines; its result decides the error. The command
+        ends with exit code 0 also when the update failed: then the result has updated false and Strata's note."""
+        assert launch.process.stdout is not None
+        result: dict | None = None
+        shown = -1
+        checking = False   # Strata sends the SHA-256 check with the download's step name; its "checking …" line comes first
+        with launch.process.stdout:
+            for raw in launch.process.stdout:
+                line = raw.rstrip("\n")
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    event = None
+                if not isinstance(event, dict):
+                    out.append(line)
+                    continue
+                kind = event.get("event")
+                if kind == "progress" and isinstance(event.get("done"), int) and isinstance(event.get("total"), int) and event["total"] > 0:
+                    launch.progress = {"label": "Checking the v3 file" if checking else str(event.get("step") or "Updating").rstrip("…. "),
+                                       "done": event["done"], "total": event["total"]}
+                    pct = event["done"] * 100 // event["total"]
+                    if pct // 5 != shown // 5 or event["done"] >= event["total"]:   # one log line per 5 %
+                        shown = pct
+                        out.append(f"{event.get('step') or 'Updating'} {event['done'] / 1e9:.2f} of {event['total'] / 1e9:.2f} GB")
+                elif kind == "line":
+                    text = str(event.get("text") or "")
+                    checking = text.lower().startswith("checking ")
+                    out.append(text)
+                elif kind == "result":
+                    result = event
+                    out.append("[result] " + json.dumps({k: v for k, v in event.items() if k not in ("schema_version", "ok", "event")}))
+                elif event.get("ok") is False:
+                    result = {"updated": False, "note": str((event.get("error") or {}).get("message") or "")}
+                    out.append(f"strata: {result['note']}")
+                else:
+                    out.append(line)
+        launch.exit_code = launch.process.wait()
+        out.append(f"[strata models update ended with exit code {launch.exit_code}]")
+        if result is not None and not result.get("updated") and result.get("needed", True) is not False:
+            launch.error = str(result.get("note") or "") or "The update did not finish; the log says more."
+            launch.exit_code = launch.exit_code or 1   # the page tells a finished update by exit code 0
+        elif launch.exit_code:
+            launch.error = failure_message(list(out), launch.exit_code, "strata models update")
+        elif result is None:
+            launch.error = "`strata models update` gave no result; the log says more."
+            launch.exit_code = 1
+
     def install_state(self) -> dict:
         """The last update run: what it updates, whether it runs, Strata's message when it failed, its last lines."""
         install = self._install
         if install is None:
-            return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": []}
+            return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": [], "what": None}
         return {"label": install.name, "started": install.started, "running": install.process.poll() is None, "exit_code": install.exit_code,
-                "error": install.error, "lines": list(self._install_output)[-40:]}
+                "error": install.error, "lines": list(self._install_output)[-40:], "what": install.what,
+                "progress": install.progress if install.what == "tier" else setup_progress(list(self._install_output)[-20:])}
 
     def _follow(self, launch: _Launch, out: deque | None = None, what: str = "strata launch") -> None:
         assert launch.process.stdout is not None

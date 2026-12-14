@@ -147,6 +147,18 @@ def main() -> int:
         say(json.dumps({"schema_version": 1, "ok": True, "backend": backend, "installed": [], "problems": [],
                         "engine": {"backend": backend, "version": "0.1.55"}, "usable": True, "notice": None}))
         return 0
+    if args[:2] == ["models", "update"]:   # Launcher.tier_update: FAKE_TIER_RESULT ok | failed (Strata 0.2.30 JSON lines)
+        def emit(obj):
+            say(json.dumps({"schema_version": 1, **obj}))
+        emit({"event": "line", "text": "Updating the Qwen4 engine to 0.1.79"})
+        for done in (0, 5_000_000_000, 15_262_613_504):
+            emit({"event": "progress", "step": "Updating to the v3 file…", "done": done, "total": 15_262_613_504})
+        if os.environ.get("FAKE_TIER_RESULT") == "failed":
+            emit({"ok": True, "event": "result", "updated": False, "needed": True, "failed": True,
+                  "note": "There is not enough free space for the v3 file."})
+        else:
+            emit({"ok": True, "event": "result", "updated": True, "needed": True, "failed": False, "note": ""})
+        return 0
     if args[:2] == ["models", "list"]:
         installed = [{"id": p.stem[len("launch-"):], "component_status": "complete", "name": p.stem}
                      for p in STATE.glob("launch-*.state")]

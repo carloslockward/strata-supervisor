@@ -22,7 +22,20 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.15&#xD;
+  <Changes>### v1.0.16&#xD;
+- [BUG] Fixed an issue where an update arrow or progress bar could disappear before the update finished.&#xD;
+- [NEW] Qwen4-35B-A3B Compact and Balanced can now be updated from the v2 file to the v3 file from the Models page.&#xD;
+- [NEW] Model updates now show a progress bar with the current downloaded or checked size.&#xD;
+- [NEW] The Models page now lists Qwen4 Swift GGUF files under their build.&#xD;
+- [NEW] Dashboard tiles now have a "?" button that explains what the tile means.&#xD;
+- [NEW] Chat answers are now formatted as Markdown, with a Source button to show the raw text.&#xD;
+- [NEW] Chat can queue messages while an answer is running, and queued messages can be removed.&#xD;
+- [NEW] Stop now pauses queued chat messages until Send is pressed.&#xD;
+- [NEW] Chat pictures can be enlarged by clicking them.&#xD;
+- [NEW] Pictures can be dragged into the chat card.&#xD;
+- Built on Strata 0.2.31.&#xD;
+&#xD;
+### v1.0.15&#xD;
 - The dashboard now shows a Drafter tile with Strata's drafting measurement and how many drafted tokens were kept.&#xD;
 - The dashboard now shows an Experts tile with VRAM, PCIe, RAM, and disk expert figures when the loaded model's engine reports them.&#xD;
 - The dashboard's reading phase now shows elapsed seconds.&#xD;

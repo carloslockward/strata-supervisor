@@ -24,6 +24,7 @@ export const ICONS = {
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>',
   disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.8" fill="currentColor"/></svg>',
   caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 
 export function el(tag, attrs = {}, ...children) {
@@ -121,6 +122,78 @@ export function meter(pct, key) {
   return el("div", { class: key !== undefined ? "meter smooth" : "meter" }, fill);
 }
 
-/** A tile with a title, badges on the right, a line of text and an optional bar (dashboard, Hardware page). */
-export const tile = (title, badges, text, bar) => el("div", { class: "tile" },
-  el("div", { class: "h" }, title, el("span", { class: "grow" }), ...badges), el("p", {}, text), bar);
+/** A tile with a title, badges on the right, a line of text and an optional bar (dashboard, Hardware page). With
+ * `help`, a "?" after the title; a click on it opens a short explanation (user, 2026-12-14). */
+export function tile(title, badges, text, bar, help) {
+  if (help) installTips();
+  return el("div", { class: "tile", "data-help": help || null, "data-help-key": help ? title : null },
+    el("div", { class: "h" }, title,
+      help ? el("button", { class: "help-mark", type: "button", "aria-label": `What is ${title}?`, title: "What is this?" }, "?") : null,
+      el("span", { class: "grow" }), ...badges),
+    el("p", {}, text), bar);
+}
+
+// The explanation box: one element in <body>, position fixed (style.css, .tile-help). A click on a tile's "?" opens
+// it below the tile (above it near the window's bottom); its x, Esc, a click anywhere outside it or a second click on
+// the "?" close it. It is not inside the tile because the dashboard draws its tiles anew every second (a box inside
+// them would go with every redraw, and the card would cut it off at its edge); it finds its tile again by the title
+// (data-help-key) to follow it when the page scrolls.
+let tipBox = null;
+let tipText = null;
+let tipKey = null;
+
+function tipTile(key) {
+  return [...document.querySelectorAll(".tile[data-help-key]")].find((t) => t.dataset.helpKey === key) || null;
+}
+
+function placeTip() {
+  if (tipKey === null) return;
+  const t = tipTile(tipKey);
+  if (!t) { closeTip(); return; }
+  const r = t.getBoundingClientRect();
+  // every box as wide as two tiles side by side (half the tile area, 12 px gap; user, 2026-12-14); a narrower window
+  // makes it narrower and taller, below 640 px of tile area it takes the area's whole width
+  const area = (t.closest(".tiles") || t).parentElement.getBoundingClientRect();
+  const width = Math.min(Math.max(area.width >= 640 ? Math.round((area.width - 12) / 2) : Math.round(area.width), Math.round(r.width)),
+    window.innerWidth - 16);   // never narrower than its own tile, never wider than the window
+  tipBox.style.width = `${width}px`;
+  // from the tile's left edge, moved left as far as needed to stay inside the tile area and the window
+  const left = Math.min(r.left, area.right - width, window.innerWidth - width - 8);
+  tipBox.style.left = `${Math.round(Math.max(8, left))}px`;
+  const below = r.bottom + 6, above = r.top - 6 - tipBox.offsetHeight;
+  tipBox.style.top = `${Math.round(below + tipBox.offsetHeight > window.innerHeight - 8 && above > 8 ? above : below)}px`;
+}
+
+function openTip(t) {
+  tipKey = t.dataset.helpKey;
+  tipText.textContent = t.dataset.help;
+  tipBox.setAttribute("aria-label", `${tipKey}: explanation`);
+  tipBox.classList.add("on");
+  placeTip();
+}
+
+function closeTip() {
+  tipKey = null;
+  if (tipBox) tipBox.classList.remove("on");
+}
+
+function installTips() {
+  if (tipBox) return;
+  tipText = el("div", {});
+  tipBox = el("div", { class: "tile-help", role: "dialog" }, tipText,
+    el("button", { class: "icon close", type: "button", title: "Close", "aria-label": "Close", onclick: closeTip }, icon("close")));
+  document.body.append(tipBox);
+  // one listener for every tile, also the ones drawn later
+  document.addEventListener("click", (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (target && target.closest(".tile-help")) return;               // inside the box: it stays
+    const mark = target && target.closest(".help-mark");
+    const t = mark && mark.closest(".tile[data-help-key]");
+    if (t && t.dataset.helpKey !== tipKey) openTip(t);
+    else closeTip();                                                  // outside, or the open tile's "?" again
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && tipKey !== null) closeTip(); });
+  window.addEventListener("scroll", placeTip, true);
+  window.addEventListener("resize", placeTip);
+  window.addEventListener("hashchange", closeTip);
+}

@@ -152,6 +152,34 @@ def gguf_made(kind, model):
         return {"trunk": mod.gguf_trunk_view(model), "mtp_rt": rt, "profile": mod.GGUF_PROFILE_FILE}
     except Exception:
         return None
+def build_files(kind, model):
+    # Files of one build whose names do not carry the build id: UkisAI's Swift GGUFs (Strata 0.2.31) are downloaded
+    # as "Swift-Qwen4-35B-A3B-GSQ-RCO-<quant>-00001-of-00002.gguf" for the build "UkisAI-GSQ-RCO-<quant>"
+    # (qwen4_family.gguf_files, shard 1). Shard 2 and the picture reader are shared by several builds.
+    if kind != "qwen4":
+        return []
+    mod = family_module(kind)
+    try:
+        if not mod.is_gguf_build(model):
+            return []
+        return [mod.gguf_files(model)["shard1"][0]]
+    except Exception:
+        return []
+def tier_update(kind, model, size, nfit):
+    # Qwen4-35B-A3B Compact and Balanced (Strata 0.2.30): an installed .strata v2 file has update_available when the
+    # v3 file is out. v3 has the same local name (qwen4_family.MODEL_FILES, told apart by size), so it is not an old
+    # name like Inkling's; Strata updates it with `strata models update`, not by running setup again. The hint is
+    # Strata's plain line for AMD and Intel ("v3 may run slower on this PC.", qwen4_family.tier_update_hint).
+    if kind != "qwen4" or not size.get("update_available"):
+        return None
+    mod = family_module(kind)
+    try:
+        name = mod.MODEL_FILES[model]
+        new_bytes = int(mod.FILES[name][0])
+    except Exception:
+        return None
+    hint = nfit.get("update_hint") if isinstance(nfit, dict) else None
+    return {"file": name, "new_bytes": new_bytes, "hint": hint if isinstance(hint, str) and hint else None}
 def qwen4_dflash2(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.29): DFlash2 drafting is offered on NVIDIA cards from the RTX 20 series up, judged by the
     # installed engine (qwen4_family.dflash2_ready). None where Strata cannot say (older Strata, other families).
@@ -218,6 +246,8 @@ for fam in cat.strata.model_table(hw):
             # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
+            "tier_update": tier_update(kind, size.get("model"), size, nfit),
+            "build_files": build_files(kind, size.get("model")),
             # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)

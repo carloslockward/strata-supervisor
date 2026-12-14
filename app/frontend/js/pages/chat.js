@@ -8,12 +8,65 @@ import { chatKey } from "../api.js";
 import { el, icon, banner, card } from "../dom.js";
 import { seesPictures } from "../catalog.js";
 import { modelState } from "../model-state.js";
+import { renderMarkdown } from "../markdown.js";
 
-const chats = new Map();  // config name -> [{ role, content, reasoning, stats, error }]
+const chats = new Map();  // config name -> { list: [{ role, content, reasoning, stats, error }], queue: [user messages] }
+
+/** A picture at window size over the page; Esc, a click beside it or the close button close it (user, 2026-12-10). */
+export function showPicture(url, name) {
+  const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const overlay = el("div", { class: "picture-overlay", onclick: (e) => { if (e.target === overlay) close(); } },
+    el("img", { src: url, alt: name || "picture", title: name || "" }),
+    el("button", { class: "icon close", title: "Close (Esc)", onclick: close }, icon("close")));
+  document.addEventListener("keydown", onKey);
+  document.body.append(overlay);
+}
+
+const picture = (p) => el("img", { src: p.url, alt: p.name, title: `${p.name} (click to enlarge)`, class: "zoom",
+  onclick: () => showPicture(p.url, p.name) });
+
+/** A sent or queued message of the user; a queued one has its remove button. */
+function userBubble(m, onRemove) {
+  return el("div", { class: onRemove ? "msg user queued" : "msg user" },
+    onRemove ? el("div", { class: "queued-head" }, el("span", { class: "small muted" }, "queued"),
+      el("button", { class: "icon", title: "Remove from the queue", onclick: onRemove }, icon("trash"))) : null,
+    ...(m.images || []).map(picture),
+    m.content ? el("div", {}, m.content) : null);
+}
+
+// The answer's Markdown as HTML, rendered again only when its text changed (the log is redrawn for every chunk).
+function answerBody(m) {
+  if (m.showSource) return el("div", { class: "source" }, m.content);
+  if (m.htmlFor !== m.content) { m.html = renderMarkdown(m.content); m.htmlFor = m.content; }
+  const div = el("div", { class: "md" });
+  div.innerHTML = m.html;  // markdown-it's output: raw HTML escaped, unsafe links dropped (js/markdown.js)
+  return div;
+}
+
+function botBubble(m, redraw) {
+  const parts = [];
+  if (m.reasoning) {
+    const d = el("details", { class: "think" }, el("summary", { onclick: () => { m.thinkOpen = !d.open; } },
+      m.content || m.error ? "Thinking" : "Thinking…"), el("div", {}, m.reasoning));
+    // open while it thinks, closed once the answer starts, unless the user clicked it (the toggle event also fires
+    // when the code sets open, so only a click counts)
+    d.open = m.thinkOpen !== undefined ? m.thinkOpen : !m.content && !m.error;
+    parts.push(d);
+  }
+  if (m.content) parts.push(answerBody(m));
+  if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted" }, "…"));
+  if (m.error) parts.push(banner("error", m.error));
+  const toggle = m.content ? el("button", { class: "link small", title: m.showSource ? "Show the answer formatted" : "Show the answer as the model wrote it (to copy it as is)",
+    onclick: () => { m.showSource = !m.showSource; redraw(); } }, m.showSource ? "Formatted" : "Source") : null;
+  if (m.stats || toggle) parts.push(el("div", { class: "line small muted" }, m.stats || "", el("div", { class: "grow" }), toggle));
+  return el("div", { class: "msg bot" }, ...parts);
+}
 
 export function chatTab(body, name, entry) {
-  if (!chats.has(name)) chats.set(name, []);
-  const list = chats.get(name);
+  if (!chats.has(name)) chats.set(name, { list: [], queue: [] });
+  const chat = chats.get(name);
+  const list = chat.list;
   let controller = null;
   // Pictures: only for a config with the picture reader on whose build reads pictures (catalog `images`). They go to
   // Strata as data: URLs inside the request (OpenAI image_url parts; serve/frontend.py reads them; JPEG/PNG/BMP/GIF as
@@ -22,16 +75,17 @@ export function chatTab(body, name, entry) {
   let pending = [];  // pictures for the next message: { name, url }
   const thumbs = el("div", { class: "thumbs" });
   const picker = el("input", { type: "file", accept: "image/*", multiple: true, class: "hidden" });
-  const attach = el("button", { class: canSee ? "" : "hidden", title: "Add pictures (or paste one into the message field)",
+  const attach = el("button", { class: canSee ? "" : "hidden", title: "Add pictures (or paste or drop them here)",
     onclick: () => picker.click() }, icon("image"), "Picture");
   const pictureNote = el("div");
   const log = el("div", { class: "chat" });
   const note = el("div");
-  const input = el("textarea", { rows: 3, placeholder: "Message (Enter sends, Shift+Enter for a new line)" });
+  const input = el("textarea", { rows: 3, placeholder: "Message (Enter sends, Shift+Enter for a new line; while an answer runs it waits in the queue)" });
   const send = el("button", { class: "primary", onclick: () => submit() }, icon("play"), "Send");
-  const stop = el("button", { class: "danger hidden", onclick: () => controller && controller.abort() }, icon("stop"), "Stop");
-  const clear = el("button", { onclick: () => { if (controller) controller.abort(); list.length = 0; pending = []; renderThumbs(); renderLog(); } },
-    icon("trash"), "New chat");
+  const stop = el("button", { class: "danger hidden", title: "Stop this answer; queued messages wait until you press Send",
+    onclick: () => { chat.paused = true; if (controller) controller.abort(); } }, icon("stop"), "Stop");
+  const clear = el("button", { onclick: () => { chat.queue.length = 0; chat.paused = false; if (controller) controller.abort();
+    list.length = 0; pending = []; renderThumbs(); renderLog(); } }, icon("trash"), "New chat");
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
 
   function addFiles(files) {
@@ -54,14 +108,31 @@ export function chatTab(body, name, entry) {
 
   function renderThumbs() {
     thumbs.replaceChildren(...pending.map((p, i) => el("div", { class: "thumb", title: p.name },
-      el("img", { src: p.url, alt: p.name }),
+      picture(p),
       el("button", { class: "icon", title: "Remove", onclick: () => { pending.splice(i, 1); renderThumbs(); } }, icon("trash")))));
     fit();
   }
-  const chatCard = card({ title: "Chat", hint: canSee ? "A quick test with the loaded model. Pictures go along with a message. Not saved."
+  const chatCard = card({ title: "Chat", hint: canSee ? "A quick test with the loaded model. Pictures go along with a message (button, paste or drop). Not saved."
     : "A quick test with the loaded model. Not saved." }, note, log, pictureNote, thumbs, input,
   el("div", { class: "line" }, send, stop, attach, picker, el("div", { class: "grow" }), clear));
   body.append(chatCard);
+
+  // Pictures dropped on the card (user, 2026-12-10): the same way as the button and paste. The hint shows while files
+  // are dragged over it; the counter keeps it on while the pointer crosses the card's children.
+  let dragDepth = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  chatCard.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth += 1; chatCard.classList.add("drop"); });
+  chatCard.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  chatCard.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) chatCard.classList.remove("drop"); });
+  chatCard.addEventListener("drop", (e) => {
+    dragDepth = 0;
+    chatCard.classList.remove("drop");
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    addFiles(e.dataTransfer.files);
+  });
+  if (canSee) chatCard.dataset.dropText = "Drop pictures here";
+  else chatCard.dataset.dropText = "This config reads no pictures";
 
   // The message list takes the window's height below its top, minus the input and buttons and a margin, so the
   // card ends 40 px (the page's bottom padding) above the window's bottom edge and follows a resize (user, 2026-12-04).
@@ -78,24 +149,40 @@ export function chatTab(body, name, entry) {
     const ok = ready();
     note.replaceChildren(...(ok ? [] : [banner("note", "Strata Supervisor info: The chat works only while this config is loaded. Load it first.")]));
     input.disabled = !ok;
-    send.disabled = !ok || Boolean(controller);
+    send.disabled = !ok;
+    send.title = controller ? "Queue this message: it is sent when the answer has finished"
+      : chat.queue.length ? "Send the queued messages, one after the other" : "";
     fit();
   }
 
   function renderLog() {
-    log.replaceChildren(...(list.length ? list.map(bubble) : [el("div", { class: "empty" }, "No messages yet.")]));
-    log.scrollTop = log.scrollHeight;
+    const keepBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;   // a user reading further up stays there
+    const queued = chat.queue.map((m, i) => userBubble(m, () => { chat.queue.splice(i, 1); renderLog(); }));
+    log.replaceChildren(...(list.length || queued.length ? [...list.map((m) => (m.role === "user" ? userBubble(m) : botBubble(m, renderLog))),
+      ...queued] : [el("div", { class: "empty" }, "No messages yet.")]));
+    if (keepBottom) log.scrollTop = log.scrollHeight;
     update();
   }
 
-  async function submit() {
+  // Send: while an answer runs, the message goes to the queue (user, 2026-12-14); each queued message is sent when the
+  // answer before it has finished, with the whole conversation so far. Stop and an error halt the queue until Send.
+  function submit() {
     const text = input.value.trim();
-    if ((!text && !pending.length) || controller || !ready()) return;
-    input.value = "";
-    list.push({ role: "user", content: text, images: pending });
-    pending = [];
-    pictureNote.replaceChildren();
-    renderThumbs();
+    if (!ready()) return;
+    if (text || pending.length) {
+      chat.queue.push({ role: "user", content: text, images: pending });
+      input.value = "";
+      pending = [];
+      pictureNote.replaceChildren();
+      renderThumbs();
+    }
+    if (!controller && chat.queue.length) { chat.paused = false; next(); }
+    else renderLog();
+  }
+
+  async function next() {
+    if (controller || chat.paused || !chat.queue.length || !ready()) { renderLog(); return; }
+    list.push(chat.queue.shift());
     const answer = { role: "assistant", content: "", reasoning: "", stats: "", error: "" };
     list.push(answer);
     controller = new AbortController();
@@ -106,35 +193,16 @@ export function chatTab(body, name, entry) {
       await streamAnswer(name, messages, controller.signal, answer, renderLog);
     } catch (e) {
       answer.error = e.name === "AbortError" ? "Strata Supervisor info: Stopped." : e.message;
+      if (e.name !== "AbortError") chat.paused = true;
     }
     controller = null;
     stop.classList.add("hidden");
-    renderLog();
+    if (!list.includes(answer)) chat.paused = false;   // "New chat" during the answer
+    next();
   }
 
   renderLog();
   return { update };
-}
-
-function bubble(m) {
-  if (m.role === "user") {
-    return el("div", { class: "msg user" }, ...(m.images || []).map((p) => el("img", { src: p.url, alt: p.name, title: p.name })),
-      m.content ? el("div", {}, m.content) : null);
-  }
-  const parts = [];
-  if (m.reasoning) {
-    const d = el("details", { class: "think" }, el("summary", { onclick: () => { m.thinkOpen = !d.open; } },
-      m.content || m.error ? "Thinking" : "Thinking…"), el("div", {}, m.reasoning));
-    // open while it thinks, closed once the answer starts, unless the user clicked it (the toggle event also fires
-    // when the code sets open, so only a click counts)
-    d.open = m.thinkOpen !== undefined ? m.thinkOpen : !m.content && !m.error;
-    parts.push(d);
-  }
-  if (m.content) parts.push(el("div", {}, m.content));
-  if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted" }, "…"));
-  if (m.error) parts.push(banner("error", m.error));
-  if (m.stats) parts.push(el("div", { class: "small muted" }, m.stats));
-  return el("div", { class: "msg bot" }, ...parts);
 }
 
 /** A message as the OpenAI API takes it: plain text, or text and image_url parts. */

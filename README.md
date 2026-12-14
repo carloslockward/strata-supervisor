@@ -12,7 +12,7 @@ load or unload them by hand in the browser.
 *Unofficial private project, not affiliated with, endorsed by, or supported by Niko1221 or the Strata
 project.*
 
-![Dashboard: the loaded model with live figures, load and memory, and every config with a load button](docs/images/dashboard.png)
+![Dashboard: the loaded model with live figures, drafter and experts, load and memory, and every config with a load button](docs/images/dashboard.png)
 
 ## Features
 
@@ -21,11 +21,12 @@ project.*
 - **Load and unload only by hand.** Nothing loads at container start, nothing loads or swaps by
   itself. Switching models needs no container restart.
 - **Dashboard** as the start page: what the loaded model does right now (phase, speed, queue, context,
-  from Strata's `/metrics`), a line with each graphics card's VRAM, RAM and swap, and every config with
-  a load or stop button. Buttons lead to the test chat and to the logs, also while a model loads.
-- **Test chat** on each config's page: a quick check of the loaded model, with its thinking folded
-  away and the speed under each answer. Configs that read pictures take pictures too (button or
-  paste); they are marked `pictures` wherever configs are listed. Nothing is saved.
+  drafter and experts, from Strata's `/metrics`; a "?" on each tile explains it), a line with each graphics
+  card's load, VRAM, RAM and swap, and every config with a load or stop button. Buttons lead to the test chat and to the logs, also while a model loads.
+- **Test chat** on each config's page: a quick check of the loaded model, answers formatted as Markdown
+  (or as the raw text), its thinking folded away and the speed under each answer. Messages written while
+  an answer runs wait in a queue. Configs that read pictures take pictures too (button, paste or drag and
+  drop; a click shows one bigger); they are marked `pictures` wherever configs are listed. Nothing is saved.
 - **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next,
   Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
@@ -51,7 +52,7 @@ project.*
 
 The test chat with a picture:
 
-![Test chat: a picture and a question, the answer with folded thinking and its speed](docs/images/chat.png)
+![Test chat: a picture and a question, the answer as a formatted Markdown list with folded thinking and its speed](docs/images/chat.png)
 
 All model configs, and one of them with what Strata reports about it:
 
