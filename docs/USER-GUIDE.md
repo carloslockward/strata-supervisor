@@ -20,8 +20,18 @@ options and building are in the [README](../README.md).
   **Experts** (how many experts sit in VRAM and whether the GPU or the CPU computed the last request's; some models
   report nothing in these two tiles, then they say so). Click the small "?" after a tile's name for a short
   explanation of what it shows; the x or a click elsewhere closes it. Under it,
-  **Load** shows how busy each graphics card and the CPU are (the CPU figure is the whole server, all cores, not only
+  **Load** shows how busy each graphics card and the CPU are, with their temperature and the card's power draw when
+  the server reports them (the CPU figure is the whole server, all cores, not only
   this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
+  The list starts with "My groups": your own groups, and the configs that are in none under "Ungrouped".
+  "+ New group" (the last line of that list) makes a group; drag a config into a group, or use "Move to…" in its row.
+  "By model" (top right) groups the configs by their model instead. The pencil renames a group, the bin deletes it
+  (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it (per browser). The
+  groups are kept in `/config/supervisor-settings/dashboard-model-groups.toml`, the same for every browser.
+  When Strata has a newer file for a config's model, its row says "update available"; a click opens the Models
+  page at that file, where the green arrow starts the update. While it runs, the card at the top shows "Update model" with the model,
+  the configs it affects and its progress (an update runs only while no model is loaded); the rows of those configs
+  show the progress too.
   A click on a config opens it.
 
 ## 2. Install on Unraid
@@ -79,7 +89,13 @@ Other Docker hosts: see the `docker run` example in the README.
    - **Start checks** should say "all passed". A red message blocks loading until it is fixed and the container
      is restarted. Usual causes: the wrong image for the card, `--gpus all` (NVIDIA) or the `--device` and
      `--group-add video` flags (AMD) missing in Extra Parameters, the Nvidia-Driver plugin missing, or the driver too old.
-   - **Graphics cards** lists your cards with the numbers Strata uses (NVIDIA: the `nvidia-smi` numbers).
+   - **System** and **CPU** show the machine as the container sees it (on Unraid the kernel is the host's, the
+     "Container OS" is the image's Ubuntu). A value the container cannot read says "unknown"; nothing else is affected.
+   - **Graphics cards** lists your cards with the numbers Strata uses (NVIDIA: the `nvidia-smi` numbers), each with
+     its architecture, memory, driver, power limit and PCI address, its temperature, and bars for its load, VRAM in use and power draw. The CPU's temperature needs the
+     host's sensor driver (on Unraid often the "Dynamix System Temperature" plugin); its power draw is not shown,
+     because Docker hides it from every container. A click
+     on a card's title folds it down to the two bars (kept per browser).
    - **Engine backend** shows `cuda` (NVIDIA) or `hip` (AMD).
 3. Note the **API key**: the "API key" button in the top bar shows it. Without `API_KEY` in the container
    settings, one is made on the first start and kept in `/data/state/api-key`. It stays the same for every
@@ -273,12 +289,13 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   Both need Strata's newer Qwen4 engine (0.1.75), which this image brings; with an older one the form says so. The GGUF
   builds share their second file (the PLE table) where Unsloth made it the same: `UD-IQ3_XXS`, `UD-IQ4_XS` and
   `UD-Q4_K_XL` use one, `UD-Q6_K_XL`, `UD-Q8_K_XL` and the three `GSQ-RCO` builds another, `UD-Q5_K_XL` its own; the Models page lists a shared
-  one under "shared files". For a GGUF build Strata makes some
+  one as a file of its own below the builds. For a GGUF build Strata makes some
   files of its own after the download (`trunk40-<version>.gguf`, about as big as the model file, `trunk40.gguf` for
   `UD-Q4_K_XL`; the folder `mtp-rt`, `mtp-rt-blk40` for the `GSQ-RCO` builds; and `expert-profile-….bin`); the Models page shows them as used by your config. The first load of a GGUF build
   takes several minutes.
 - **Qwen4-35B-A3B v3** (Strata 0.2.30): `Compact` and `Balanced` have a newer file, v3 (Compact 15.3 GB, Balanced
-  24.9 GB). A v2 file you downloaded earlier keeps working; its config then shows "update available". On the Models page
+  24.9 GB). A v2 file you downloaded earlier keeps working; its config then shows "update available", also on the
+  Dashboard, where a click on it opens the Models page at that file. On the Models page
   the v2 file has the green download arrow: it runs Strata's own update (`strata models update`), which updates the
   Qwen4 engine first when needed, downloads v3 next to v2, checks it, puts it in place and deletes v2 last. If anything
   fails, v2 keeps working. A bar under the file shows the download and then the check. On AMD cards where v3 no longer
@@ -388,9 +405,11 @@ notes = ""
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
-- Hy4-Flash and Inkling-2-Mini keep all their builds in one folder. There the page shows one row per build and
-  one folded row with the files the builds share (picture reader, drafter, and so on). The trash can on a build
-  deletes only that build's files; shared files are deleted one by one in the folded row. A download that has not
+- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B keep all their builds in one folder. There the page
+  shows a heading per family, one row per build below it and then the files the builds share (picture reader,
+  drafter, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
+  downloads follow under "Other models". The trash can on a build deletes only that build's files; shared files are
+  deleted one by one. A download that has not
   finished shows as one entry, "download not finished"; deleting it removes all its pieces, and the next load
   starts that file again from the beginning.
 

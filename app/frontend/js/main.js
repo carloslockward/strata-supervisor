@@ -29,7 +29,7 @@ async function route() {
     if (seq !== routeSeq) return;   // another hash change came meanwhile: that one renders
   } else routeSeq++;
   if (parts[0] === "configs" && parts[1]) state.view = configPage(decodeURIComponent(parts[1]), parts[2]);
-  else if (parts[0] === "models") state.view = modelFilesPage();
+  else if (parts[0] === "models") state.view = modelFilesPage(parts[1] ? decodeURIComponent(parts[1]) : null);
   else if (parts[0] === "new") state.view = newConfigPage();
   else if (parts[0] === "logs") state.view = logsPage();
   else if (parts[0] === "hardware") state.view = hardwarePage();

@@ -14,7 +14,8 @@ from ..core import commands, logbuf
 from ..core.messages import maybe, strata_error, strata_info, supervisor_error, supervisor_info
 from ..core.ownership import Owner
 from ..host import memory
-from ..host.cpu import CpuLoad
+from ..host import system_info
+from ..host.cpu import CpuLoad, package_temp
 from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
@@ -23,7 +24,7 @@ from ..strata import metrics, model_files, own_models
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher
 from ..strata.placeholder import Placeholder
-from . import changelog
+from . import changelog, dashboard_groups
 
 GIB = 1024 ** 3
 
@@ -101,6 +102,7 @@ class AppState:
     _own_cache: commands.Cached | None = field(default=None, repr=False)
     _trained_cache: commands.Cached | None = field(default=None, repr=False)
     _live_cache: commands.Cached | None = field(default=None, repr=False)
+    _hardware_cache: commands.Cached | None = field(default=None, repr=False)
     _cpu_load: CpuLoad | None = field(default=None, repr=False)
     _identified: dict = field(default_factory=dict, repr=False)     # folder path -> (own_models.folder_key, answer)
     _identify_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -108,6 +110,7 @@ class AppState:
     def __post_init__(self) -> None:
         self._gpu_cache = commands.Cached(self._query_gpus, STATUS_CACHE_S)  # one nvidia-smi run per 2 s, not per tab
         self._cpu_load = CpuLoad()  # the dashboard's Load line: the host's CPU load from /proc/stat
+        self._hardware_cache = commands.Cached(self._read_hardware, 60)  # the Hardware page's overview; a power limit may change
         self._status_cache = commands.Cached(self._model_state, STATUS_CACHE_S)
         self._models_cache = commands.Cached(lambda: catalog.installed_models(self.strata_bin, self.runner), 30)
         self._trained_cache = commands.Cached(
@@ -224,6 +227,27 @@ class AppState:
         size = model_files.folder_bytes(folder) if folder else 0
         return {"bytes": size, "total_bytes": int(row["download_gb"] * 1e9)}
 
+    def hardware(self) -> dict:
+        return self._hardware_cache.get()
+
+    def _read_hardware(self) -> dict:
+        """System, CPU and card details for the Hardware page (host/system_info.py). Each part on its own: what the
+        container cannot read stays empty (the page says "unknown"), and nothing else depends on it."""
+        def safe(read, empty):
+            try:
+                return read()
+            except Exception as exc:  # noqa: BLE001 - an odd file or tool must never break the page
+                logbuf.log("[!]", f"Hardware overview: {exc}")
+                return empty
+        backend = self.report.backend
+        details = safe(lambda: system_info.nvidia_details(self.runner) if backend == "cuda"
+                       else system_info.amd_details() if backend == "hip" else {}, {})
+        return {
+            "system": safe(lambda: system_info.system(meminfo=memory.read_meminfo(self.meminfo)), {}),
+            "cpu": safe(system_info.cpu, {}),
+            "gpu_details": {str(k): v for k, v in details.items()},
+        }
+
     def _query_gpus(self) -> dict:
         if self.gpu_source is None:
             return {"gpus": [], "gpu_error": None}
@@ -265,6 +289,7 @@ class AppState:
             "limits": memory.memory_limits(self.cgroup_dir, self.meminfo),
             "container_memory": memory.container_usage(self.cgroup_dir),
             "cpu_load": self._cpu_load.read(),
+            "cpu_temp_c": package_temp(),   # None without a coretemp/k10temp driver on the host
             "ports": {"api": r.port, "ui": r.ui_port},
             "versions": versions(),
         }
@@ -505,7 +530,24 @@ class AppState:
             raise mc.ConfigError(f"{name} is the loaded model. Unload it first.")
         self.store.delete(name)
         self.launcher.forget_output(name)
+        if self.config_dir:
+            dashboard_groups.forget_config(self.config_dir, name, self.owner)   # its group stays, also when empty
         return {"deleted": name}
+
+    def dashboard_groups(self) -> dict:
+        """The dashboard's own groups (web/dashboard_groups.py); a file that cannot be read is an error to show."""
+        if not self.config_dir:
+            return {"groups": [], "error": None}
+        try:
+            return {"groups": dashboard_groups.read(self.config_dir), "error": None}
+        except mc.ConfigError as exc:
+            return {"groups": [], "error": supervisor_error(str(exc), key="dashboard-groups")}
+
+    def save_dashboard_groups(self, body: dict) -> dict:
+        """The page sends the whole list after each change (new, rename, delete, move)."""
+        if not self.config_dir:
+            raise mc.ConfigError("The config folder is not known.")
+        return {"groups": dashboard_groups.write(self.config_dir, body.get("groups"), self.owner)}
 
     def plan(self, name: str, body: dict | None = None) -> dict:
         """Strata's plan for saved settings, or for the form's unsaved settings when `body` is given."""

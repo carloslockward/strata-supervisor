@@ -5,6 +5,9 @@ test/tools/
 CLAUDE.md
 .claude/
 
+# Mock-ups and screenshots for the user to look at (made by Claude Code sessions); local only.
+mocks/
+
 # Local test mounts: models, keys and settings never go into the repo.
 local-mounts/
 

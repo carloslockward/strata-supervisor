@@ -62,5 +62,41 @@ class CpuLoadTest(unittest.TestCase):
         self.assertIsNotNone(cpu.host_ticks(Path("/proc/stat")))
 
 
+class PackageTempTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sys = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def hwmon(self, n: int, name: str, sensors: dict[str, int]) -> None:
+        d = self.sys / "class/hwmon" / f"hwmon{n}"
+        d.mkdir(parents=True)
+        (d / "name").write_text(name + "\n")
+        for i, (label, milli) in enumerate(sensors.items(), 1):
+            (d / f"temp{i}_label").write_text(label + "\n")
+            (d / f"temp{i}_input").write_text(f"{milli}\n")
+
+    def test_intel_package_highest_socket(self) -> None:
+        self.hwmon(0, "amdgpu", {"edge": 90000})
+        self.hwmon(1, "coretemp", {"Package id 0": 36000, "Core 0": 70000})
+        self.hwmon(2, "coretemp", {"Package id 1": 48400})
+        self.assertEqual(cpu.package_temp(self.sys), 48)
+
+    def test_amd_tdie_before_tctl(self) -> None:
+        self.hwmon(0, "k10temp", {"Tctl": 72000, "Tdie": 52000, "Tccd1": 60000})
+        self.assertEqual(cpu.package_temp(self.sys), 52)
+
+    def test_amd_tctl_only(self) -> None:
+        self.hwmon(0, "k10temp", {"Tctl": 45500, "Tccd1": 50000})
+        self.assertEqual(cpu.package_temp(self.sys), 46)
+
+    def test_no_driver(self) -> None:
+        self.hwmon(0, "nvme", {"Composite": 40000})
+        self.assertIsNone(cpu.package_temp(self.sys))
+        self.assertIsNone(cpu.package_temp(self.sys / "missing"))
+
+
 if __name__ == "__main__":
     unittest.main()

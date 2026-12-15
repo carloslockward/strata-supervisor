@@ -7,7 +7,7 @@
 // script even if something slipped through.
 import MarkdownIt from "./vendor/markdown-it.js";
 
-export const MARKDOWN_IT_VERSION = "15.0.3";
+export const MARKDOWN_IT_VERSION = "15.1.0";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 

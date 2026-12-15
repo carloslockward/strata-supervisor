@@ -22,7 +22,23 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.16&#xD;
+  <Changes>### v1.1.0&#xD;
+- v1.1.0 --) first preparations for later settings menu&#xD;
+- [NEW] The dashboard can show configs in My groups or By model, remembers the view, and lets you create, rename, delete, collapse, and move configs between groups or to Ungrouped by drag or a Move to menu.&#xD;
+- [NEW] Dashboard groups have Collapse all and Expand all, and deleting a group moves its configs to Ungrouped without deleting the configs.&#xD;
+- [NEW] Dashboard config rows show an update available link, progress while an update runs, and refresh the model list when the update finishes.&#xD;
+- [NEW] When no model is loaded, the dashboard can show a running model update, the configs it affects, and its progress.&#xD;
+- [NEW] The Models page now groups Strata model files by family, with other files under Other models, and shows update and download status and total size for each group.&#xD;
+- [NEW] The Models page has Collapse all and Expand all for its groups.&#xD;
+- [NEW] The Models page can open directly at a model from the dashboard, keeps its group open, and highlights it for a few seconds.&#xD;
+- [NEW] Collapsed groups on the dashboard and Models page are remembered in your browser.&#xD;
+- [NEW] The dashboard Load line now shows CPU temperature and GPU temperature and power when available.&#xD;
+- [NEW] The Hardware page now shows system and CPU details, and graphics card tiles show more details, temperature, load, VRAM, and power, with unknown shown when unavailable.&#xD;
+- [NEW] Graphics card tiles on the Hardware page can be folded to show only their bars, and the folded state is remembered in your browser.&#xD;
+- [NEW] Progress text and bars on the dashboard and config pages are grouped so each line sits above its bar.&#xD;
+- Built on Strata 0.2.31.&#xD;
+&#xD;
+### v1.0.16&#xD;
 - [BUG] Fixed an issue where an update arrow or progress bar could disappear before the update finished.&#xD;
 - [NEW] Qwen4-35B-A3B Compact and Balanced can now be updated from the v2 file to the v3 file from the Models page.&#xD;
 - [NEW] Model updates now show a progress bar with the current downloaded or checked size.&#xD;

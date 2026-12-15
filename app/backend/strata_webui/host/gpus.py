@@ -18,7 +18,9 @@ from typing import Callable, Protocol
 
 NVIDIA_SMI_TIMEOUT_S = 10
 # utilization.gpu: the share of the last sample period in which a kernel ran (the dashboard's Load line, 2026-12-10)
-NVIDIA_QUERY = "index,name,pci.bus_id,memory.total,memory.used,memory.free,utilization.gpu"
+# temperature.gpu, power.draw, power.limit: the dashboard's "62 °C | 180 W" and the Hardware page's Power bar (2026-12-15)
+NVIDIA_QUERY = "index,name,pci.bus_id,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw,power.limit"
+NVIDIA_FIELDS = 10
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
@@ -31,6 +33,9 @@ class Gpu:
     vram_total_mib: int | None
     vram_used_mib: int | None
     load_pct: int | None = None  # how busy the chip is, 0-100; None when the driver does not say
+    temp_c: int | None = None          # the chip's temperature (NVIDIA temperature.gpu, AMD hwmon "edge")
+    power_w: int | None = None         # what the card draws now
+    power_limit_w: int | None = None   # its power limit (NVIDIA power.limit, AMD hwmon power1_cap)
 
     @property
     def vram_free_mib(self) -> int | None:
@@ -75,16 +80,24 @@ def parse_nvidia_smi(stdout: str) -> tuple[Gpu, ...]:
     for row in csv.reader(io.StringIO(stdout), skipinitialspace=True):
         if not row or not "".join(row).strip():
             continue
-        if len(row) != 7:
-            raise ValueError(f"expected 7 fields, got {len(row)}: {row!r}")
-        index, name, bus_id, total, used, _free, load = (field.strip() for field in row)
-        gpus.append(Gpu(int(index), name, bus_id, _mib(total), _mib(used), _percent(load)))
+        if len(row) != NVIDIA_FIELDS:
+            raise ValueError(f"expected {NVIDIA_FIELDS} fields, got {len(row)}: {row!r}")
+        index, name, bus_id, total, used, _free, load, temp, draw, limit = (field.strip() for field in row)
+        gpus.append(Gpu(int(index), name, bus_id, _mib(total), _mib(used), _percent(load), _int(temp), _int(draw), _int(limit)))
     return tuple(sorted(gpus, key=lambda g: g.index))
 
 
 def _mib(raw: str) -> int | None:
     # nvidia-smi writes "[N/A]" or "[Not Supported]" for values it cannot read.
     return int(raw) if raw.isdigit() else None
+
+
+def _int(raw: str | None) -> int | None:
+    """A number nvidia-smi gives with or without decimals ("180.50"); None for "[N/A]" and the like."""
+    try:
+        return round(float(raw)) if raw else None
+    except ValueError:
+        return None
 
 
 def _percent(raw: str | None) -> int | None:
@@ -131,8 +144,29 @@ class AmdKfd:
                 vram_total_mib=_bytes_to_mib(_read_text(device / "mem_info_vram_total")),
                 vram_used_mib=_bytes_to_mib(_read_text(device / "mem_info_vram_used")),
                 load_pct=_percent(_read_text(device / "gpu_busy_percent")),
+                **_amd_sensors(device),
             ))
         return GpuQuery(tuple(found))
+
+
+def _amd_sensors(device: Path) -> dict:
+    """Temperature ("edge", temp1), power now (power1_average, or power1_input on newer kernels) and power cap from the
+    card's hwmon; each None when the driver does not offer it."""
+    out: dict = {"temp_c": None, "power_w": None, "power_limit_w": None}
+    hwmons = sorted((device / "hwmon").glob("hwmon*")) if (device / "hwmon").is_dir() else []
+    if not hwmons:
+        return out
+    hw = hwmons[0]
+    temp = _read_text(hw / "temp1_input")
+    out["temp_c"] = round(int(temp) / 1000) if temp and temp.lstrip("-").isdigit() else None
+    for name in ("power1_average", "power1_input"):
+        raw = _read_text(hw / name)
+        if raw and raw.isdigit():
+            out["power_w"] = round(int(raw) / 1e6)
+            break
+    cap = _read_text(hw / "power1_cap")
+    out["power_limit_w"] = round(int(cap) / 1e6) if cap and cap.isdigit() else None
+    return out
 
 
 def _read_properties(path: Path) -> dict[str, str]:

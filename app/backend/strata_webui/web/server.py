@@ -156,6 +156,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, self.app.own_models())
             elif path == "/api/changelog":
                 self._send_json(200, self.app.changelog())
+            elif path == "/api/hardware":
+                self._send_json(200, self.app.hardware())
+            elif path == "/api/dashboard-groups":
+                self._send_json(200, self.app.dashboard_groups())
             elif path == "/api/live":
                 self._send_json(200, self.app.live())
             elif path == "/api/logs":
@@ -220,6 +224,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/model-files/delete":
                 self._send_json(200, app.delete_model_file(body))
+                return
+            if path == "/api/dashboard-groups":
+                self._send_json(200, app.save_dashboard_groups(body))
                 return
             match = NAME_ROUTE.fullmatch(path)
             if not match:

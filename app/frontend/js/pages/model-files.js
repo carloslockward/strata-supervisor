@@ -18,15 +18,18 @@ const updateInfo = (entry) => el("div", { class: "info-box" }, ...[entry.update.
 const configs = () => (state.models ? state.models.configs : []);
 const sizeOf = (entries) => entries.reduce((n, e) => n + e.size_bytes, 0);
 
-export function modelFilesPage() {
+// `#/models/<entry name>` (the dashboard's "update available"): scroll to that entry and mark it for a few seconds.
+const FOCUS_MS = 4000;
+
+export function modelFilesPage(focus = null) {
   setCrumb({ text: "Models" });
   const box = el("div", { class: "stack" });
   showView(box);
   let data = null;
   let error = null;
   let wasRunning = false;
-  const openShared = new Set();  // folders whose shared files are unfolded, kept across the 2 s refresh
   const self = { update: render };
+  let marked = false;   // scrolled to the linked entry; it stays marked across the 2 s refresh for FOCUS_MS
 
   async function load() {
     try { data = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
@@ -155,7 +158,7 @@ export function modelFilesPage() {
     return entries.map((e) => {
       const used = configs().filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
       const blocked = blockedText(readOnly ? `${data.own_dir} is mounted read-only.` : "");
-      return el("div", { class: "row static" },
+      return el("div", { class: "row static", "data-entry": e.name },
         el("div", { class: "grow" },
           el("div", { class: "title mono" }, e.name),
           el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
@@ -174,20 +177,23 @@ export function modelFilesPage() {
   }
 
   // Families with an engine of their own keep every build in one folder (inkling-2-mini/, hy4-flash/). There the page
-  // shows one row per build (its own file: the one with the version in its name, also under an older name) and one
-  // folded row with the files the builds share (picture reader, drafter, Engram file, tokenizer, old files), each of
-  // those with its own actions as before (user, 2026-12-04). Other folders and loose files stay one row each.
+  // shows a heading per family, as the dashboard's model groups (user, 2026-12-15): one row per build (its own file:
+  // the one with the version in its name, also under an older name), then the files the builds share (picture reader,
+  // drafter, Engram file, tokenizer, old files), each with its own actions (user, 2026-12-04). Other folders and loose
+  // files follow under "Other models", one row each. A heading folds its group (kept per browser).
   function strataRows() {
     const entries = data.strata;
     const nativeRows = (state.models ? state.models.catalog.rows : []).filter((r) => nativeKind(r));
     const out = [];
     const done = new Set();
+    const folded = foldedGroups();
     const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => e.name.split("/")[0]))];
     for (const folder of folders) {
       const inFolder = entries.filter((e) => e.name.split("/")[0] === folder);
       const builds = nativeRows.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
       if (!builds.length) continue;
       const listedBy = filesListedBy(builds);
+      const body = [];
       for (const row of builds) {
         const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
           .filter((n) => (n.includes(row.model) || (row.build_files || []).includes(n)) && listedBy.get(n) === 1);
@@ -198,15 +204,48 @@ export function modelFilesPage() {
         const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
         if (!own.length) continue;
         own.forEach((e) => done.add(e));
-        out.push(buildRow(row, own));
+        body.push(buildRow(row, own));
       }
       const shared = inFolder.filter((e) => !done.has(e));
       shared.forEach((e) => done.add(e));
-      if (shared.length) out.push(sharedRow(folder, builds[0], shared));
+      if (shared.length) body.push(...rows(shared, "strata", ""));
+      out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded));
     }
     const rest = entries.filter((e) => !done.has(e));
-    return [...out, ...(rest.length || !out.length ? rows(rest, "strata", "Strata has not downloaded a model yet.") : [])];
+    if (!out.length) return rows(rest, "strata", "Strata has not downloaded a model yet.");
+    if (rest.length) out.push(...group("\u0000other", "Other models", null, rest, rows(rest, "strata", ""), folded));
+    return out;
   }
+
+  // A group: its heading (caret, title, folder, total size) and, unless folded, its rows. The entry a dashboard link
+  // points to keeps its group open.
+  function group(key, title, sub, entries, body, folded) {
+    const isFolded = folded.has(key) && !(focus && entries.some((e) => e.name === focus));
+    shownGroups.push(key);
+    return [
+      el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files" },
+        el("span", { class: "caret" }, icon("caret")),
+        el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
+        entries.some((e) => updatingNow(e)) ? badge("updating", "ok") : entries.some((e) => e.update) ? badge("update available", "ok") : null,
+        entries.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+        badge(gib(sizeOf(entries) / GIB), "plain")),
+      ...(isFolded ? [] : body)];
+  }
+
+  // Folded groups, kept per browser (user, 2026-12-15; as on the dashboard): all unfolded at first.
+  function foldedGroups() {
+    try { return new Set(JSON.parse(localStorage.getItem("models-folded") || "[]")); } catch (e) { return new Set(); }
+  }
+  function saveFolded(folded) {
+    try { localStorage.setItem("models-folded", JSON.stringify([...folded])); } catch (e) { /* private mode */ }
+    render();
+  }
+  function toggleGroup(key) {
+    const folded = foldedGroups();
+    if (folded.has(key)) folded.delete(key); else folded.add(key);
+    saveFolded(folded);
+  }
+  let shownGroups = [];   // the groups of the last render, for "Collapse all"
 
   // A file more than one build downloads is shared, even with a build's name in it: Qwen4's Unsloth GGUF builds all use
   // the shard "…-UD-Q4_K_XL-00002-of-00002.gguf" (qwen4_family.gguf_files_of), so it must not become the UD-Q4_K_XL row
@@ -223,7 +262,7 @@ export function modelFilesPage() {
     const used = configs().filter((c) => c.config && !c.config.model_path && catalogRow(c.config) === row).map((c) => c.name);
     const upd = own.find((e) => e.update);
     const blocked = blockedText();
-    return el("div", { class: "row static" },
+    return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n") },
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
         el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
@@ -238,34 +277,34 @@ export function modelFilesPage() {
         onclick: () => removeBuild(row, own, used) }, icon("trash")));
   }
 
-  function sharedRow(folder, row, shared) {
-    const used = [...new Set(configs().filter((c) => c.config && shared.some((e) => usesEntry(c.config, e, "strata"))).map((c) => c.name))];
-    const flags = [
-      shared.some((e) => e.update) ? badge("update available", "ok") : null,
-      shared.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
-      shared.some((e) => retiredFile(e)) ? badge("has old files", "warn") : null];
-    const d = el("details", { class: "group" },
-      el("summary", {},
-        el("span", { class: "caret" }, icon("caret")),
-        el("div", { class: "grow" },
-          el("div", { class: "title" }, `${groupOf(row).title} · shared files`),
-          el("div", { class: "sub mono" }, `${folder}/ · ${shared.length} file${shared.length === 1 ? "" : "s"} the builds share`)),
-        ...flags,
-        used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
-        badge(gib(sizeOf(shared) / GIB), "plain")),
-      el("div", { class: "rows" }, ...rows(shared, "strata", "")));
-    d.open = openShared.has(folder);
-    d.addEventListener("toggle", () => { if (d.open) openShared.add(folder); else openShared.delete(folder); });
-    return d;
-  }
-
   function render() {
     if (error || !data) { box.replaceChildren(el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
+    shownGroups = [];
+    const strata = strataRows();
+    const fold = shownGroups.length ? [
+      el("button", { class: "link", type: "button", onclick: () => saveFolded(new Set(shownGroups)) }, "Collapse all"),
+      el("span", { class: "muted" }, " · "),
+      el("button", { class: "link", type: "button", onclick: () => saveFolded(new Set()) }, "Expand all"),
+      el("span", { class: "muted" }, " · ")] : [];
     box.replaceChildren(
-      el("section", { class: "card" }, cardHead({ title: "Strata models", hint: data.strata_dir }),
-        el("div", { class: "rows" }, ...strataRows())),
+      el("section", { class: "card" }, cardHead({ title: "Strata models", hint: [...fold, data.strata_dir] }),
+        el("div", { class: "rows" }, ...strata)),
       el("section", { class: "card" }, cardHead({ title: "Own GGUF files", hint: data.own_dir }),
         el("div", { class: "rows" }, ...rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models."))));
+    markFocus();
+  }
+
+  // The entry named in the link: open its shared-files group, scroll it into view (once) and mark it for a while.
+  function markFocus() {
+    if (!focus) return;
+    const target = [...box.querySelectorAll("[data-entry]")].find((n) => n.dataset.entry.split("\n").includes(focus));
+    if (!target) return;
+    target.classList.add("focused");
+    if (marked) return;
+    marked = true;
+    target.scrollIntoView({ block: "center" });
+    history.replaceState(null, "", "#/models");   // without a new route: a reload later does not mark it again
+    setTimeout(() => { focus = null; if (state.view === self) render(); }, FOCUS_MS);
   }
 
   load();
