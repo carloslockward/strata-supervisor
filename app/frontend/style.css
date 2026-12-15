@@ -119,6 +119,33 @@ details.card[open] > summary .caret { transform: rotate(90deg); }
 .table3 { display: grid; grid-template-columns: max-content 1fr 1fr; gap: 7px 24px; }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .rows > .row.static { cursor: default; }
+/* dashboard: one sub-heading per model above its configs; a band of the page's colour between the models, lines twice as thick as between configs (user, 2026-12-15) */
+.rows > .group-head { display: flex; align-items: center; gap: 10px; padding: 10px 18px; font-size: 13px; font-weight: 700; background: var(--panel); border-bottom: 2px solid var(--line); }
+.rows > .group-head:not(:first-child) { border-top: 18px solid var(--bg); box-shadow: 0 -1px 0 var(--line), inset 0 2px 0 var(--line); }
+.rows > .group-head + .row { border-top: 0; }
+/* dashboard, "My groups": drag and drop and the "Move to" menu (user, 2026-12-15) */
+.rows > .row[draggable="true"] { cursor: grab; }
+.rows > .row.dragging { opacity: .45; }
+.rows > .drop-here { background: var(--accent-bg); }
+.rows > .group-head.drop-here { box-shadow: inset 0 0 0 2px var(--accent); }
+.rows > .group-empty { padding: 12px 18px; font-size: 12.5px; }
+.rows > .group-head button.icon { padding: 3px; }
+select.move-to { font-size: 12px; padding: 3px 6px; max-width: 130px; }
+.card-head .link.on { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.card-head .bar-sep { margin: 0 10px; }
+/* "+ New group" at the end of the list, drawn like a group heading but grey (user, 2026-12-15) */
+.rows > .group-head.add-group { color: var(--muted); }
+.rows > .group-head.add-group:hover, .rows > .group-head.add-group:focus-visible { color: var(--accent); }
+.rows > .group-head.add-group .plus { width: 14px; display: inline-flex; justify-content: center; font-size: 15px; }
+/* which link the mouse is over (user, 2026-12-15) */
+.card-head button.link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; filter: brightness(1.2); }
+.affected { margin: 2px 0 0; padding-left: 20px; }
+.affected li { margin: 1px 0; }
+.rows > .group-head { cursor: pointer; }
+.rows > .group-head .caret { color: var(--muted); display: inline-flex; align-self: center; transition: transform .15s; }
+.rows > .group-head.open .caret { transform: rotate(90deg); }
+.rows > .group-head .mono { font-weight: 400; font-size: 12px; }
+.rows > .group-head .head-name { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .row-progress { width: 280px; display: grid; gap: 4px; }
 .progress { font-size: 12px; color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
@@ -200,6 +227,16 @@ label.tile { cursor: pointer; position: relative; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 7px 24px; margin: 0; }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+/* Hardware page: System and CPU side by side, one below the other on narrow screens (user, 2026-12-15) */
+.grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+.grid-two > .card { margin: 0; }
+.tile .gpu-facts { display: grid; gap: 8px; margin: 4px 0 6px; }
+.hw-bars { display: grid; gap: 10px; margin-top: 4px; }
+.card .hw-bars { margin-top: 16px; }
+.tile .fold-head { cursor: pointer; }
+.tile .fold-head .caret { color: var(--muted); display: inline-flex; transition: transform .15s; }
+.tile.open .fold-head .caret { transform: rotate(90deg); }
+.tile .gpu-facts dl.facts { gap: 5px 18px; font-size: 13px; }
 .muted { color: var(--muted); }
 .small, .hint { font-size: 12px; }
 .hint { color: var(--muted); }
@@ -255,6 +292,8 @@ dialog.changelog::backdrop { background: rgba(0, 0, 0, .45); }
 .versions a:hover { color: var(--accent); }
 /* Models page: Strata's setup for a newer file (DESIGN.md, section 1) */
 .info-box { margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); font-size: 12.5px; display: grid; gap: 10px; }
+/* the entry a dashboard link points to, marked for a few seconds */
+.rows > .row.focused { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--accent); transition: background .4s; }
 .update-progress { margin-top: 8px; display: grid; gap: 4px; max-width: 520px; }
 .spin { display: inline-flex; animation: spin 1s linear infinite; }
 button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; }
@@ -328,3 +367,14 @@ details.group > summary .sub { color: var(--muted); font-size: 12px; }
 .mem-h { display: flex; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .mem-label { flex: 1 1 auto; min-width: 0; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .mem-h .mono { flex: none; font-size: 12px; }
+.mem-under { font-size: 12px; color: var(--muted); }
+/* a progress line on top of its bar, more room to the next pair (dashboard loading card, config page header) */
+.progress-block { display: grid; gap: 14px; min-width: 0; }
+.progress-pair { display: grid; gap: 5px; }
+.progress-free { margin-top: 10px; }
+.tile .h .temp { font-size: 12.5px; font-weight: 400; white-space: nowrap; }
+/* a card tile's title stays one line: the name is cut with "…", temperature and VRAM badge keep their place */
+.tile .fold-head { flex-wrap: nowrap; }
+.tiles.gpu-tiles { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); }
+.tile .fold-head .gpu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .fold-head > .grow { flex: 1 1 0; }

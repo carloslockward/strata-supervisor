@@ -39,8 +39,10 @@ SOFTWARE.
 ## markdown-it (the chat's Markdown)
 
 `app/frontend/js/vendor/markdown-it.js` is `dist/browser/markdown-it.esm.min.mjs` of the npm package
-`markdown-it` 15.0.3, unchanged (https://github.com/markdown-it/markdown-it). It bundles the npm packages
-`linkify-it`, `mdurl`, `uc.micro`, `punycode.js` (all MIT) and `entities` (BSD-2-Clause).
+`markdown-it` 15.1.0, unchanged (https://github.com/markdown-it/markdown-it). It bundles the npm packages
+`linkify-it`, `mdurl`, `uc.micro`, `punycode.js` (all MIT) and `entities` (BSD-2-Clause), and four small helper
+functions of `@oxc-project/runtime` (`typeof`, `toPrimitive`, `toPropertyKey`, `defineProperty`; MIT, taken from
+Babel's helpers) that its build tool adds.
 
 | Component | License | Copyright |
 |---|---|---|
@@ -49,6 +51,7 @@ SOFTWARE.
 | mdurl | MIT | (c) 2015 Vitaly Puzrin, Alex Kocharin; its `.parse()` is based on Joyent's node.js `url` code, (c) Joyent, Inc. and other Node contributors (MIT) |
 | uc.micro, punycode.js | MIT | Mathias Bynens |
 | entities | BSD-2-Clause | (c) Felix Böhm |
+| @oxc-project/runtime helpers | MIT | (c) 2014-present Sebastian McKenzie and other contributors |
 
 markdown-it's license (the MIT text of the other MIT packages is the same, with their copyright lines above):
 

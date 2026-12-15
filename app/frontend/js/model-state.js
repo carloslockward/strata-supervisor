@@ -117,11 +117,16 @@ export function loadButton(name, withText) {
 }
 
 /** Strata's progress line of a running launch, with a bar when it gives figures, and below it the Supervisor's own
- * count of the build's files when that adds something (ownDownload()). Either may be null. */
-export function progressBlock(prog, own) {
+ * count of the build's files when that adds something (ownDownload()). Either may be null. Each line sits close on top
+ * of its bar, with more room to the next line, so it is clear which text belongs to which bar (user, 2026-12-15).
+ * `waiting`: the text while Strata has not written a progress line yet (the dashboard's loading card). */
+export function progressBlock(prog, own, waiting = null) {
   const free = freeSpace();
-  return el("div", { class: "col-6" },
-    prog ? el("div", { class: "small muted" }, prog.text) : null, prog && prog.pct !== null ? meter(prog.pct, "progress:strata") : null,
-    own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null,
-    free ? el("div", { class: "small muted" }, free) : null);
+  const pair = (text, bar) => el("div", { class: "progress-pair" }, el("div", { class: "small muted" }, text), bar);
+  return el("div", { class: "progress-block" },
+    prog ? pair(prog.text, prog.pct !== null ? meter(prog.pct, "progress:strata") : null)
+      : waiting ? el("div", { class: "small muted" }, waiting) : null,
+    own ? pair(own.text, meter(own.pct, "progress:own")) : null,
+    // the free space is general information, not about one bar: set further apart (user, 2026-12-15)
+    free ? el("div", { class: "small muted progress-free" }, free) : null);
 }

@@ -12,7 +12,7 @@ load or unload them by hand in the browser.
 *Unofficial private project, not affiliated with, endorsed by, or supported by Niko1221 or the Strata
 project.*
 
-![Dashboard: the loaded model with live figures, drafter and experts, load and memory, and every config with a load button](docs/images/dashboard.png)
+![Dashboard: the loaded model with live figures, drafter and experts, load with temperatures and power, memory, and the configs in groups](docs/images/dashboard.png)
 
 ## Features
 
@@ -22,7 +22,9 @@ project.*
   itself. Switching models needs no container restart.
 - **Dashboard** as the start page: what the loaded model does right now (phase, speed, queue, context,
   drafter and experts, from Strata's `/metrics`; a "?" on each tile explains it), a line with each graphics
-  card's load, VRAM, RAM and swap, and every config with a load or stop button. Buttons lead to the test chat and to the logs, also while a model loads.
+  card's load, temperature and power draw and the CPU's load and temperature, a line with VRAM, RAM and swap,
+  and every config with a load or stop button. Configs can be sorted into groups of your own (drag and drop)
+  or grouped by model. Buttons lead to the test chat and to the logs, also while a model loads.
 - **Test chat** on each config's page: a quick check of the loaded model, answers formatted as Markdown
   (or as the raw text), its thinking folded away and the speed under each answer. Messages written while
   an answer runs wait in a queue. Configs that read pictures take pictures too (button, paste or drag and
@@ -36,8 +38,10 @@ project.*
   from the model files. The budget respects the container's RAM limit.
 - **Plan and Check download** ask Strata what a load would need, without changing anything.
 - **Models page**: Strata's downloads and your own GGUF folders with size and the configs using
-  them; delete with confirmation. Models that keep all builds in one folder show one row per build
-  and a folded row with the files the builds share; an unfinished download is one entry.
+  them; delete with confirmation. Models that keep all builds in one folder get a heading of their own with
+  one row per build and the files the builds share below it; an unfinished download is one entry.
+- **Hardware page**: the system, the CPU and each graphics card (architecture, driver, power limit,
+  temperature) with bars for load, VRAM and power.
 - **Logs** of the launch, the engine and the supervisor, with the API key hidden.
 - **One port** for the web UI and the API: the UI passes everything under `/v1` on to Strata. A separate
   API port (container port `8080`) is optional; apps that use it talk to Strata directly.
@@ -66,13 +70,13 @@ The settings form: one role per graphics card and the RAM mode, with an estimate
 
 The downloaded model files, and the start checks, cards and memory of the container:
 
-![Models page with Strata's model files](docs/images/models-page.png)
+![Models page with Strata's model files, one heading per model family](docs/images/models-page.png)
 
-![Hardware page with start checks, graphics card and memory](docs/images/hardware-page.png)
+![Hardware page with system, CPU and a graphics card with its details and bars for load, VRAM and power](docs/images/hardware-page.png)
 
 The dashboard in dark mode:
 
-![Dashboard in dark mode](docs/images/dashboard-dark.png)
+![Dashboard in dark mode: load and memory lines and the configs in groups of your own](docs/images/dashboard-dark.png)
 
 ## Requirements
 
@@ -150,7 +154,7 @@ and `dev-<flavor>` follow the main branch and are for testing.
 | Path | Content |
 | --- | --- |
 | `/data` | Strata's models, prepared data, state and the API key. Needs lots of room |
-| `/config` | One TOML file per model config in `models/`, and `last-seen-version` (the changelog popup after an update) |
+| `/config` | One TOML file per model config in `models/`; the supervisor's own settings in `supervisor-settings/` (the dashboard's groups); `last-seen-version` (the changelog popup after an update) |
 | `/models` | Optional: your own GGUF files, one sub-folder per model. Writable if the Models page should be able to delete there |
 
 `docker stop` must finish within Unraid's "Docker Stop Timeout" (10 s by default). The supervisor stops

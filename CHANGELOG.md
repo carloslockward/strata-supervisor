@@ -3,6 +3,24 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.0] - 2026-12-15
+
+Built on Strata `0.2.31`.
+
+- v1.1.0 --> first preparations for later settings menu
+- [NEW] The dashboard can show configs in My groups or By model, remembers the view, and lets you create, rename, delete, collapse, and move configs between groups or to Ungrouped by drag or a Move to menu.
+- [NEW] Dashboard groups have Collapse all and Expand all, and deleting a group moves its configs to Ungrouped without deleting the configs.
+- [NEW] Dashboard config rows show an update available link, progress while an update runs, and refresh the model list when the update finishes.
+- [NEW] When no model is loaded, the dashboard can show a running model update, the configs it affects, and its progress.
+- [NEW] The Models page now groups Strata model files by family, with other files under Other models, and shows update and download status and total size for each group.
+- [NEW] The Models page has Collapse all and Expand all for its groups.
+- [NEW] The Models page can open directly at a model from the dashboard, keeps its group open, and highlights it for a few seconds.
+- [NEW] Collapsed groups on the dashboard and Models page are remembered in your browser.
+- [NEW] The dashboard Load line now shows CPU temperature and GPU temperature and power when available.
+- [NEW] The Hardware page now shows system and CPU details, and graphics card tiles show more details, temperature, load, VRAM, and power, with unknown shown when unavailable.
+- [NEW] Graphics card tiles on the Hardware page can be folded to show only their bars, and the folded state is remembered in your browser.
+- [NEW] Progress text and bars on the dashboard and config pages are grouped so each line sits above its bar.
+
 ## [v1.0.16] - 2026-12-14
 
 Built on Strata `0.2.31`.

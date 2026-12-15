@@ -66,3 +66,34 @@ class CpuLoad:
                         self._pct = min(100.0, max(0.0, 100.0 * (busy - self._last[1]) / (total - self._last[2])))
                     self._last = (now, busy, total)
             return {"pct": None if self._pct is None else round(self._pct, 1), "cpus": self._cores}
+
+
+def package_temp(sysfs: Path = Path("/sys")) -> int | None:
+    """The CPU's package temperature in °C, the highest of all sockets (user, 2026-12-15: a good compromise to start
+    with). Intel: hwmon `coretemp`, the "Package id N" sensors. AMD: hwmon `k10temp`, which has no package sensor;
+    "Tdie" (the real die temperature) when there is one, else "Tctl" (on some older Ryzen raised by a fixed offset);
+    the "Tccd" sensors are single chiplets. None when the host has no such driver loaded (on Unraid it may need the
+    "Dynamix System Temperature" plugin): the dashboard then leaves it out, the Hardware page says "unknown"."""
+    found: list[int] = []
+    for hwmon in sorted((sysfs / "class/hwmon").glob("hwmon*")):
+        try:
+            name = (hwmon / "name").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if name not in ("coretemp", "k10temp"):
+            continue
+        labels: dict[str, int] = {}
+        for label_file in hwmon.glob("temp*_label"):
+            try:
+                label = label_file.read_text(encoding="utf-8").strip()
+                raw = (hwmon / label_file.name.replace("_label", "_input")).read_text(encoding="utf-8").strip()
+                labels[label] = int(raw)
+            except (OSError, ValueError):
+                continue
+        if name == "coretemp":
+            found += [v for k, v in labels.items() if k.startswith("Package id")]
+        else:
+            pick = labels.get("Tdie", labels.get("Tctl"))
+            if pick is not None:
+                found.append(pick)
+    return round(max(found) / 1000) if found else None

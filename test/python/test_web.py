@@ -184,6 +184,20 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/changelog")[1]["unseen"], [])
         self.assertEqual(self.call("POST", "/api/changelog/seen", {}, {"Origin": "http://evil.example"})[0], 403)
 
+    def test_dashboard_groups_route(self) -> None:
+        root = Path(self._tmp.name)
+        self.app.config_dir = root / "config"
+        (root / "config").mkdir(exist_ok=True)
+        self.app.owner = Owner(os.getuid(), os.getgid())
+        self.assertEqual(self.call("GET", "/api/dashboard-groups"), (200, {"groups": [], "error": None}))
+        origin = {"Origin": f"http://127.0.0.1:{self.report.ui_port}"}
+        groups = [{"name": "Coding", "configs": ["m1"]}, {"name": "Empty", "configs": []}]
+        self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": groups}, origin), (200, {"groups": groups}))
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], groups)
+        self.assertTrue((root / "config" / "supervisor-settings" / "dashboard-model-groups.toml").is_file())
+        self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": [{"name": "A", "configs": ["m1"]}, {"name": "a"}]}, origin)[0], 400)
+        self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": []}, {"Origin": "http://evil.example"})[0], 403)
+
     def test_changes_need_json_and_same_origin(self) -> None:
         good = {"model": "Q2_0"}
         self.assertEqual(self.call("POST", "/api/models/m1", b'{"model": "Q2_0"}', {"Content-Type": "text/plain"})[0], 415)
