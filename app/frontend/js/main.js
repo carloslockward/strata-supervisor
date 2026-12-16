@@ -1,6 +1,6 @@
 // Strata Supervisor web UI, the entry point (index.html). Plain JS modules, no build step: the router, the poll loop,
 // and the controls of the frame (theme, sidebar width, folding the config list, API key).
-import { state, onRefresh } from "./state.js";
+import { state, onRefresh, onRedraw } from "./state.js";
 import { api, refreshModels } from "./api.js";
 import { $, ICONS, go } from "./dom.js";
 import { trackDownload } from "./model-state.js";
@@ -17,17 +17,32 @@ import { newConfigPage } from "./settings/form.js";
 // ---- router and polling
 
 // Views that show what is on disk (Models page, config list, a new or saved config's form) ask Strata for its list
-// again when opened; there is no timer for it (user, 2026-12-13, web/api.py _catalog_cache).
-const FRESH_VIEWS = (parts) => parts[0] === "models" || parts[0] === "new" || (parts[0] === "configs" && (!parts[1] || parts[2] === "settings"));
+// again when opened; there is no timer for it (user, 2026-12-13, web/api.py _catalog_cache). Asking takes about half a
+// second or more (Strata's Python starts each time). The two lists show at once with the list they have and are
+// brought up to date when the answer comes (user, 2026-12-16); the forms wait for it, so they start from it.
+const FRESH_FIRST = (parts) => parts[0] === "new" || (parts[0] === "configs" && parts[1] && parts[2] === "settings");
+const FRESH_AFTER = (parts) => parts[0] === "models" || (parts[0] === "configs" && !parts[1]);
 let routeSeq = 0;
+
+// While a page waits for that answer, the page before stays, greyed with a turning ring (style.css, #view.waiting;
+// user, 2026-12-16), so the click shows at once. Only after WAIT_MARK_MS: a quick answer does not make it flash.
+const WAIT_MARK_MS = 150;
+let waitTimer = null;
+function stopWaiting() {
+  clearTimeout(waitTimer);
+  $("view").classList.remove("waiting");
+}
 
 async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (FRESH_VIEWS(parts)) {
-    const seq = ++routeSeq;
+  const seq = ++routeSeq;
+  stopWaiting();
+  if (FRESH_FIRST(parts)) {
+    waitTimer = setTimeout(() => $("view").classList.add("waiting"), WAIT_MARK_MS);
     await refreshModels(true);
     if (seq !== routeSeq) return;   // another hash change came meanwhile: that one renders
-  } else routeSeq++;
+    stopWaiting();
+  }
   if (parts[0] === "configs" && parts[1]) state.view = configPage(decodeURIComponent(parts[1]), parts[2]);
   else if (parts[0] === "models") state.view = modelFilesPage(parts[1] ? decodeURIComponent(parts[1]) : null);
   else if (parts[0] === "new") state.view = newConfigPage();
@@ -36,6 +51,12 @@ async function route() {
   else if (parts[0] === "configs") state.view = configsPage();
   else state.view = dashboardPage();
   renderShell();
+  if (FRESH_AFTER(parts)) {
+    await refreshModels(true);
+    if (seq !== routeSeq) return;
+    renderShell();
+    if (state.view && state.view.update) state.view.update();
+  }
 }
 
 /** VRAM other programs use while no model is loaded: the estimates subtract it (estimate.js, othersMib). */
@@ -66,6 +87,11 @@ async function tick() {
   }
 }
 onRefresh(tick);
+onRedraw(() => {
+  if (!state.status) return;
+  renderShell();
+  if (state.view && state.view.update) state.view.update();
+});
 
 // ---- the frame's controls
 

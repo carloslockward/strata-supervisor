@@ -61,6 +61,75 @@ class CachedTest(unittest.TestCase):
         cache.get(fresh=True)
         self.assertEqual(len(calls), 3)
 
+    def test_readers_do_not_wait_for_a_fresh_read(self) -> None:
+        # 2026-12-16: while Strata's list is read fresh (about 0.6 s), the Models page's file list takes the old one at
+        # once instead of waiting
+        import threading, time
+        from strata_webui.core import commands
+        gate = threading.Event()
+        values = iter(["old", "new"])
+        def compute():
+            v = next(values)
+            if v == "new":
+                gate.wait(5)
+            return v
+        cache = commands.Cached(compute, ttl_s=float("inf"))
+        self.assertEqual(cache.get(), "old")
+        fresh = []
+        t = threading.Thread(target=lambda: fresh.append(cache.get(fresh=True)))
+        t.start()
+        time.sleep(0.05)                       # the fresh read is running
+        t0 = time.monotonic()
+        self.assertEqual(cache.get(), "old")   # not blocked
+        self.assertLess(time.monotonic() - t0, 0.5)
+        gate.set()
+        t.join(5)
+        self.assertEqual(fresh, ["new"])
+        self.assertEqual(cache.get(), "new")
+
+    def test_invalidate_during_a_read_reads_again(self) -> None:
+        # a change during a computation (a delete while the list is read): its result is not kept as valid
+        import threading, time
+        from strata_webui.core import commands
+        gate = threading.Event()
+        calls = []
+        def compute():
+            calls.append(1)
+            if len(calls) == 1:
+                gate.wait(5)
+            return len(calls)
+        cache = commands.Cached(compute, ttl_s=float("inf"))
+        t = threading.Thread(target=cache.get)
+        t.start()
+        time.sleep(0.05)
+        cache.invalidate()
+        gate.set()
+        t.join(5)
+        self.assertEqual(cache.get(), 2)
+
+    def test_fresh_read_takes_only_a_later_one(self) -> None:
+        # two fresh requests at once: the second waits, and reads again, since the first began before it asked
+        import threading, time
+        from strata_webui.core import commands
+        gate = threading.Event()
+        calls = []
+        def compute():
+            calls.append(1)
+            if len(calls) == 1:
+                gate.wait(5)
+            return len(calls)
+        cache = commands.Cached(compute, ttl_s=float("inf"))
+        first = threading.Thread(target=lambda: cache.get(fresh=True))
+        first.start()
+        time.sleep(0.05)
+        second = []
+        t = threading.Thread(target=lambda: second.append(cache.get(fresh=True)))
+        t.start()
+        time.sleep(0.05)
+        gate.set()
+        first.join(5); t.join(5)
+        self.assertEqual(second, [2])
+
 
 class VersionsTest(unittest.TestCase):
     def test_release_build(self) -> None:

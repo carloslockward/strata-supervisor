@@ -1,5 +1,5 @@
 // The state of the loaded model, its progress line, and load and unload from every page.
-import { state, refresh } from "./state.js";
+import { state, refresh, redraw } from "./state.js";
 import { api } from "./api.js";
 import { el, icon, badge, meter } from "./dom.js";
 import { seesPictures, configEntry } from "./catalog.js";
@@ -41,7 +41,7 @@ export function canLoad() {
   const status = state.status;
   if (!status) return false;
   const m = status.model;
-  return status.checks.can_load && !m.busy && !m.launch_running && (!m.active || m.state === "stopped");
+  return status.checks.can_load && !m.busy && !m.launch_running && (!m.active || m.state === "stopped") && !state.pendingLoad;
 }
 
 // The last progress line of the running launch. Strata says "Downloading the model files" for a new
@@ -91,29 +91,38 @@ function downloading() {
   return folderGrowing || Boolean(p && /^(Downloading|Getting) the (model files|picture reader)/.test(p.text));
 }
 
+// The button answers at once: "Loading…" and greyed (every other Load too) until the server's state says loading,
+// so a second click cannot start anything (user, 2026-12-16: the click seemed lost for a moment).
 async function load(name) {
+  state.pendingLoad = name;
+  redraw();
   try { await api(`/api/models/${name}/load`, {}); await refresh(); }
   catch (e) { alert(e.message); }
+  finally { state.pendingLoad = null; redraw(); }
 }
 
 export async function unloadActive() {
   const m = state.status.model;
   if (!m.active) return;
   if (!confirm(m.launch_running ? `Cancel loading ${m.active}?` : `Unload ${m.active}?`)) return;
+  state.pendingUnload = true;
+  redraw();
   try { await api("/api/unload", {}); await refresh(); } catch (e) { alert(e.message); }
+  finally { state.pendingUnload = false; redraw(); }
 }
 
 export function loadButton(name, withText) {
   const st = modelState(name);
   if (state.status && state.status.model.active === name && st !== "stopped") {
-    const label = st === "unloading" ? "Unloading…" : st === "loading" ? "Cancel" : "Unload";
+    const label = st === "unloading" || state.pendingUnload ? "Unloading…" : st === "loading" ? "Cancel" : "Unload";
     // icon buttons in the colours of the Models page: green play like its update arrow, red stop like its trash (user, 2026-12-05)
-    return el("button", { class: withText ? "danger big" : "icon danger", title: label, disabled: st === "unloading",
+    return el("button", { class: withText ? "danger big" : "icon danger", title: label, disabled: st === "unloading" || state.pendingUnload,
       onclick: (e) => { e.stopPropagation(); unloadActive(); } }, icon("stop"), withText ? label : null);
   }
   const cfg = (configEntry(name) || {}).config;
-  return el("button", { class: withText ? "primary big" : "icon ok", title: "Load", disabled: !canLoad() || !cfg,
-    onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? "Load" : null);
+  const pending = state.pendingLoad === name;
+  return el("button", { class: withText ? "primary big" : "icon ok", title: pending ? "Loading…" : "Load", disabled: !canLoad() || !cfg,
+    onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? (pending ? "Loading…" : "Load") : null);
 }
 
 /** Strata's progress line of a running launch, with a bar when it gives figures, and below it the Supervisor's own

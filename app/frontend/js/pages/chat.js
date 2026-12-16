@@ -5,7 +5,7 @@
 // Strata sends the thinking part as delta.reasoning_content and the answer as delta.content; the last chunk carries
 // usage and timings (checked with Inkling-2-Mini, Strata 0.2.24).
 import { chatKey } from "../api.js";
-import { el, icon, banner, card } from "../dom.js";
+import { el, icon, banner, card, patch } from "../dom.js";
 import { seesPictures } from "../catalog.js";
 import { modelState } from "../model-state.js";
 import { renderMarkdown } from "../markdown.js";
@@ -147,7 +147,7 @@ export function chatTab(body, name, entry) {
   const ready = () => modelState(name) === "ready";
   function update() {
     const ok = ready();
-    note.replaceChildren(...(ok ? [] : [banner("note", "Strata Supervisor info: The chat works only while this config is loaded. Load it first.")]));
+    patch(note, ...(ok ? [] : [banner("note", "Strata Supervisor info: The chat works only while this config is loaded. Load it first.")]));
     input.disabled = !ok;
     send.disabled = !ok;
     send.title = controller ? "Queue this message: it is sent when the answer has finished"

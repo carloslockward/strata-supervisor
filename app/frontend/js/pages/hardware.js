@@ -1,7 +1,7 @@
 // The Hardware page: the start checks, the system and CPU, the graphics cards and the memory.
 import { state } from "../state.js";
 import { api } from "../api.js";
-import { el, icon, badge, banner, card, facts, meter, tile } from "../dom.js";
+import { el, icon, badge, banner, card, facts, meter, tile, patch } from "../dom.js";
 import { GIB, fmtGiB } from "../units.js";
 import { setCrumb, showView } from "../shell.js";
 
@@ -15,7 +15,7 @@ export function hardwarePage() {
   function update() {
     const s = state.status;
     if (!s) return;
-    box.replaceChildren(checksCard(s), el("div", { class: "grid-two" }, systemCard(s, hw), cpuCard(s, hw)), cardsCard(s, hw, update), memoryCard(s));
+    patch(box, checksCard(s), el("div", { class: "grid-two" }, systemCard(s, hw), cpuCard(s, hw)), cardsCard(s, hw, update), memoryCard(s));
   }
   api("/api/hardware").then((r) => { hw = r; update(); }).catch(() => { hw = {}; update(); });
   update();
