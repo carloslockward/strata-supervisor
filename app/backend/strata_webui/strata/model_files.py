@@ -36,6 +36,12 @@ SUPERVISOR_UPDATE_TEXT = "Update will re-run the setup for it."
 STRATA_TIER_UPDATE_TEXT = ("Update available: v3 ({gb} GB). The v2 file you have keeps working until the new one is "
                            "downloaded and checked; it is deleted last.")
 SUPERVISOR_TIER_UPDATE_TEXT = "Update runs Strata's command strata models update for it."
+# A Qwen4-35B-A3B .strata build still on strata-q4-lite that Strata's route rule sends to its main engine (Strata
+# 0.2.33, AMD). Strata has no sentence for it outside its desktop app's Load; its note when the move cannot start
+# (short disk, no picture reader) is passed on instead. {minutes} and {gb} are Strata's figures (qwen4_move.of_config).
+SUPERVISOR_MOVE_TEXT = ("Strata can prepare this model once for its faster main engine (about {minutes} min, {gb} GB of "
+                        "disk; nothing is downloaded, the files you have stay). Strata's own launch does not do it, so "
+                        "the button runs Strata's command strata models move-to-main for it.")
 
 
 class FileError(ValueError):
@@ -212,6 +218,25 @@ def _file_entries(folder: Path, prefix: str = "") -> list[dict]:
     return out
 
 
+# Qwen4-35B-A3B's .strata builds on Strata's main engine (Strata 0.2.32 on NVIDIA and Intel, 0.2.33 also on AMD):
+# setup converts each build once into models/qwen4-35b-a3b/main/<build in lowercase>/ (qwen4_family.MAIN_SUBDIR,
+# main_paths: dense GGUF, engine pack, expert profile, draft layer, picture reader). One entry per build folder, so
+# the page can give each to its build (probe field main_made).
+MAIN_SUBDIR = "main"
+
+
+def _family_entries(folder: Path) -> list[dict]:
+    """The items of a family folder, with a main/ folder listed by its build folders ("<family>/main/compact")."""
+    out = []
+    for entry in _file_entries(folder, f"{folder.name}/"):
+        path = Path(entry["path"])
+        if entry["kind"] == "folder" and path.name == MAIN_SUBDIR and any(p.is_dir() for p in _children(path)):
+            out.extend(_file_entries(path, f"{folder.name}/{MAIN_SUBDIR}/"))
+            continue
+        out.append(entry)
+    return out
+
+
 def listing(strata_data: Path, own_root: Path) -> dict:
     """Both lists. `strata_data` is /data/Strata-data, `own_root` is /models."""
     models, packs = strata_data / "models", strata_data / "packs"
@@ -219,7 +244,7 @@ def listing(strata_data: Path, own_root: Path) -> dict:
     for entry in _file_entries(models):
         path = Path(entry["path"])
         if entry["kind"] == "folder" and _holds_strata_files(path):
-            strata.extend(_file_entries(path, f"{path.name}/"))
+            strata.extend(_family_entries(path))
             continue
         pack = packs / path.name.lower()
         if path.is_dir() and pack.is_dir():

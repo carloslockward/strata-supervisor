@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.2] - 2026-12-16
+
+Built on Strata `0.2.33`.
+
+- [NEW] Qwen4-35B-A3B models on AMD that Strata can run on its faster main engine now show a faster engine available badge on the dashboard and config pages.
+- [NEW] The Models page can move those Qwen4 models to the faster main engine when no model is loaded, with progress, moving badges, and completion messages.
+- [NEW] The top bar and banners now say moving when a Qwen4 model is being moved to the faster main engine.
+- [NEW] The Models page lists Qwen4 files converted for the faster main engine under the model's main folder.
+- [NEW] DFlash2 drafting can be chosen on more cards, and the settings form shows Strata's note when it is unavailable or slower.
+
 ## [v1.1.1] - 2026-12-16
 
 Built on Strata `0.2.32`.

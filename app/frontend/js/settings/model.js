@@ -23,6 +23,11 @@ const MANUAL_TEXT = "Strata Supervisor info: Strata's launch cannot download thi
   + "a folder under /models and choose that folder under \"GGUF file\".";
 const UPDATE_TEXT = "Strata Supervisor info: Strata has a newer file for this version (the model file or the picture "
   + "reader). The file on disk keeps working. Get the newer one on the Models page.";
+// Qwen4-35B-A3B on strata-q4-lite that Strata now runs on its main engine (catalog.py route_move, Strata 0.2.33, AMD).
+const MOVE_TEXT = "Strata Supervisor info: Strata can prepare this version once for its faster main engine. Strata's "
+  + "launch does not do it; start it on the Models page.";
+// A newer file first: the move works on that one (web/api.py _mark_updates).
+const moves = (r) => Boolean(r.route_move && !r.update);
 const FIT_BADGE = { ok: "ok", slow: "warn", no: "bad" };
 
 export function modelSection(ctx) {
@@ -211,14 +216,16 @@ export function modelSection(ctx) {
     // "update available" leads to the Models page, where the old file has the update button (DESIGN.md, section 1)
     const toModels = (e) => { e.stopPropagation(); go("#/models"); };
     return [offeredBadge(r, true),
-      r.update ? el("a", { href: "#/models", title: UPDATE_TEXT, onclick: toModels }, badge("update available", "acc")) : null];
+      r.update ? el("a", { href: "#/models", title: UPDATE_TEXT, onclick: toModels }, badge("update available", "acc")) : null,
+      moves(r) ? el("a", { href: "#/models", title: MOVE_TEXT, onclick: toModels }, badge("faster engine available", "acc")) : null];
   }
 
   function locationInfo(r) {
     if (r.installed) {
       return [badge("on disk", "ok"), ...lifecycleBadges(r).filter(Boolean),
         el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR),
-          r.offered === false ? ". " + oldText(r) : "", r.update ? (r.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
+          r.offered === false ? ". " + oldText(r) : "", r.update ? (r.offered === false ? " " : ". ") + UPDATE_TEXT : "",
+          moves(r) ? ". " + MOVE_TEXT : "")];
     }
     const dl = downloadGb(r, ctx.formConfig());
     const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";
@@ -245,7 +252,7 @@ export function modelSection(ctx) {
     const dl = downloadGb(r, settings);
     return el("div", {
       class: "item" + (r === current ? " on" : "") + (fit ? " fit-" + fit.level : ""), onclick: () => pick(r),
-      title: [fit ? fit.text : "", r.offered === false ? oldText(r) : "", r.update ? UPDATE_TEXT : ""].filter(Boolean).join("\n") || null },
+      title: [fit ? fit.text : "", r.offered === false ? oldText(r) : "", r.update ? UPDATE_TEXT : "", moves(r) ? MOVE_TEXT : ""].filter(Boolean).join("\n") || null },
     el("div", { class: "grow" }, el("div", {}, el("b", {}, versionLabel(r)), " ", el("span", { class: "mono muted small" }, `${r.family} ${r.model}`)),
       r.about ? el("div", { class: "about" }, r.about) : null),
     r.experimental ? badge("experimental", "warn") : null,

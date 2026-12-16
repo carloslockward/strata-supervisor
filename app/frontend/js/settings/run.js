@@ -91,7 +91,8 @@ export function runSection(ctx) {
   }
 
   // The drafter by name: the version's own list (Qwen4, Coder). Qwen4's DFlash2 (Strata 0.2.29) only where Strata
-  // offers it (probe field dflash2, from the installed engine and the card). A saved choice stays selected, with a
+  // offers it (probe field dflash2, from the installed engine and the card); Strata's own line why not, or that it was
+  // slower on this card (dflash2_note, dflash2_hint, 0.2.33), is shown as it is. A saved choice stays selected, with a
   // note, so nothing changes behind the user's back.
   function syncDrafting(engine, row) {
     const own = draftingOf(row);
@@ -108,9 +109,10 @@ export function runSection(ctx) {
     const layerOff = engine.id === "flash" && mtp.value === "off";
     for (const o of drafting.options) if (o.value) o.disabled = o.disabled || (layerOff && drafting.value !== o.value);
     draftingExplain.textContent = layerOff ? "the draft layer is off, so there is no drafter to choose"
-      : !no ? own.hint || DFLASH2_HINT
-        : drafting.value === "dflash2" ? "Strata does not offer DFlash2 for this build on this card (NVIDIA RTX 20 and newer only); choose Strata's choice"
-          : "Strata offers DFlash2 only on NVIDIA RTX 20 and newer cards";
+      : !no ? (engine.id === "qwen4" && row.dflash2_hint ? `${DFLASH2_HINT}. ${row.dflash2_hint}` : own.hint || DFLASH2_HINT)
+        : drafting.value === "dflash2"
+          ? `${row.dflash2_note || "Strata does not offer DFlash2 for this build on this card."} Choose Strata's choice.`
+          : row.dflash2_note || "Strata does not offer DFlash2 for this build on this card.";
   }
 
   return {

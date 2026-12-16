@@ -266,8 +266,9 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   - Qwen4-35B-A3B **Thinking effort** (off, low, high, xhigh; high by default).
   A request to the API can still ask for another level.
   - Qwen4-35B-A3B **Drafter**: Strata's choice (the MTP file) or **DFlash2**, a separate small drafting model
-    (0.8 GB, downloaded once): faster for code, JSON and tool calls, chat can be a little slower. NVIDIA RTX 20 and
-    newer only; elsewhere the choice is greyed out.
+    (0.8 GB, downloaded once): faster for code, JSON and tool calls, chat can be a little slower. Strata decides where
+    it runs (since Strata 0.2.33 NVIDIA, AMD RX 6000 and newer, Intel); elsewhere the choice is greyed out with
+    Strata's reason, and where Strata measured it slower the note says so.
   Under **Advanced**:
   - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
     in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
@@ -309,6 +310,15 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   Qwen4 engine first when needed, downloads v3 next to v2, checks it, puts it in place and deletes v2 last. If anything
   fails, v2 keeps working. A bar under the file shows the download and then the check. On AMD cards where v3 no longer
   fits the card, Strata adds "v3 may run slower on this PC."; then it is your choice.
+- **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.33): on AMD cards of the RX 6000, RX 7000 and RX 9000 series
+  (also Radeon AI PRO R9700 and Strix Halo) Strata now runs `Compact`, `Balanced` and `Ultra` on its main engine,
+  which reads prompts faster (NVIDIA does so since Strata 0.2.32). For that Strata converts the build once from the
+  files on the disk into the folder `main/<build>` beside them (about 2 minutes and 10 GB for `Compact`, nothing is
+  downloaded). A new download and the v3 update do it by themselves. A build that is still set up for the older engine
+  keeps working there; its config shows "faster engine available", and on the Models page its model file has the
+  green arrow, which runs Strata's own move (`strata models move-to-main`). When the disk is too full, Strata's note
+  says so and the arrow is greyed out. With several requests at once Strata keeps the older engine on AMD. The Models
+  page lists `main/<build>` with its build; deleting it makes Strata convert again at the next load.
 
 ## 7. Loading, unloading, switching
 

@@ -27,7 +27,8 @@ export const PLE_BF16_HINT = "the n-gram table the model reads beside its weight
   + "the larger builds; Strata keeps the last choice for later starts, and reads the table from the disk when the RAM does not hold it";
 
 // The drafter by name (`strata launch --drafting`, model_config.DRAFTING_MODES), per family; "" = Strata's choice.
-// "Off" stays in the draft layer field. Qwen4-35B-A3B (0.2.29): DFlash2 on NVIDIA RTX 20 and newer (probe field dflash2).
+// "Off" stays in the draft layer field. Qwen4-35B-A3B (0.2.29): DFlash2 where Strata offers it (probe field dflash2;
+// 0.2.33: NVIDIA, AMD by card class, Intel), with Strata's own line why not or that it was slower (dflash2_note/_hint).
 // The Qwen3.8-Flash-Next Coder (0.2.32): Strata's Auto starts DFlash2 on RTX 4090 and RTX 50, the draft layer elsewhere.
 export const DRAFTING = {
   "qwen4-35b-a3b": { choices: [["", "Strata's choice (MTP file)"], ["dflash2", "DFlash2 (fetches 0.8 GB once)"]] },
@@ -38,7 +39,7 @@ export const DRAFTING = {
 export const draftingOf = (row) => (row && DRAFTING[row.family]) || null;
 
 export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster for code, JSON and tool calls, chat can be a "
-  + "little slower; NVIDIA RTX 20 and newer only";
+  + "little slower";
 
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's
 // choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family).
