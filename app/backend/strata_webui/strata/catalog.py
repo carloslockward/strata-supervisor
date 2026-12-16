@@ -106,12 +106,40 @@ def option_files(kind, model):
     mod = family_module(kind)
     try:
         if mod.is_gguf_build(model):
-            return None
+            return gguf_ple_files(mod, model)
         out = {k.lower(): {"name": n, "bytes": mod.size_of(n)} for k, n in mod.PLE_FILES.items()}
         out["loop"] = {"name": mod.LOOP_FILE, "bytes": mod.size_of(mod.LOOP_FILE)}
         return out
     except Exception:
         return None
+def gguf_ple_files(mod, model):
+    # Strata 0.2.32: ISTA-DASLab's K-quant builds and GSQ-RCO-IQ3_S may run with a full-precision PLE table (--ple bf16)
+    # instead of their own (--ple default); setup then fetches the chosen table in place of shard 2
+    # (qwen4_family.ple_choice_words, gguf_ple_role, gguf_files). None for a build without the choice.
+    if not hasattr(mod, "ple_choice_words"):
+        return None
+    words = mod.ple_choice_words(model)
+    if not words:
+        return None
+    files = mod.gguf_files(model)
+    own = files["shard2"][0]
+    out = {}
+    for w in words:
+        name, size = files[mod.gguf_ple_role(model, w["id"])][:2]
+        out[w["id"]] = {"name": name, "bytes": int(size), "replaces": own}
+    return out
+def ple_choices(kind, model):
+    # The values `strata launch --ple` takes for this build (Strata 0.2.32): q4/q8 for the .strata builds
+    # (qwen4_family.PLE_FILES), default/bf16 for the GGUF builds that offer the choice, none for the other GGUF builds.
+    if kind != "qwen4":
+        return []
+    mod = family_module(kind)
+    try:
+        if mod.is_gguf_build(model):
+            return [w["id"] for w in mod.ple_choice_words(model)] if hasattr(mod, "ple_choice_words") else []
+        return [k.lower() for k in mod.PLE_FILES]
+    except Exception:
+        return []
 def native_files(kind, model):
     # The files Strata downloads for one build. Inkling-2-Mini (Strata 0.2.23): the DFlash 2 drafter
     # dflash2.safetensors sits beside every build and is named only with drafter=True (setup.py inkling_fetch_dflash2).
@@ -197,7 +225,8 @@ def qwen4_dflash2(kind, model, nfit):
 def qwen4_engine(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.28): whether a build reads pictures and how many requests it serves at once depend on
     # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and parallel_offered.
-    # The .strata builds on NVIDIA and AMD take up to PARALLEL_MAX; the GGUF builds and older engines one at a time.
+    # The .strata builds take up to PARALLEL_MAX on strata-q4-lite (AMD) and MAIN_PARALLEL_MAX on the main engine (NVIDIA,
+    # 0.2.32); the GGUF builds and older engines one at a time.
     if kind != "qwen4":
         return None, None
     mod = family_module(kind)
@@ -207,7 +236,12 @@ def qwen4_engine(kind, model, nfit):
     except Exception:
         pictures = None
     try:
-        parallel = int(mod.PARALLEL_MAX) if mod.parallel_offered(model, backend) else 1
+        # Strata 0.2.32: on NVIDIA the .strata builds run on the main strata engine, which takes at most
+        # MAIN_PARALLEL_MAX (8); strata-q4-lite (AMD) keeps PARALLEL_MAX
+        if hasattr(mod, "main_parallel_offered") and mod.main_parallel_offered(model, backend):
+            parallel = int(mod.MAIN_PARALLEL_MAX)
+        else:
+            parallel = int(mod.PARALLEL_MAX) if mod.parallel_offered(model, backend) else 1
     except Exception:
         parallel = None
     return pictures, parallel
@@ -242,6 +276,7 @@ for fam in cat.strata.model_table(hw):
             "native": kind, "native_fit": nfit if isinstance(nfit, dict) else None,
             "files": planned or (native_files(kind, size.get("model")) if kind else None),
             "option_files": option_files(kind, size.get("model")),
+            "ple_choices": ple_choices(kind, size.get("model")),
             "old_files": old_used, "retired_files": old_unused,
             # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)

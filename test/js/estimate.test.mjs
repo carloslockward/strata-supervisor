@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { engineOf, kvChoices, maxParallel, drafterFact, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
+import { engineOf, kvChoices, maxParallel, drafterFact, draftingOf, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
   FLASH_KV } from "../../app/frontend/js/catalog.js";
 import { parseRoles, defaultRoles, engineOrder, memoryEstimate, fitOf, ramEstimates, conversationCapGib, EST,
   PIN_HEADROOM_GIB } from "../../app/frontend/js/estimate.js";
@@ -74,6 +74,21 @@ test("catalog lookups, names and download sizes", () => {
   assert.equal(downloadGb(inkling, { vision: "on" }), 10);
   assert.equal(downloadGb(inkling, { vision: "off" }), 9);
   assert.equal(downloadGb(qwen4, { vision: "off", mtp: "off", ple: "q4" }), 19);
+  // Strata 0.2.32: a GGUF build's PLE table (default or bf16) in place of its shard 2
+  const kq = { family: "qwen4-35b-a3b", model: "GSQ-RCO-Q4_K_S", native: "qwen4",
+    files: [{ name: "K-00001.gguf", bytes: 20e9 }, { name: "K-00002.gguf", bytes: 22e9 }],
+    option_files: { default: { name: "K-00002.gguf", bytes: 22e9, replaces: "K-00002.gguf" },
+      bf16: { name: "ngram-BF16.gguf", bytes: 41e9, replaces: "K-00002.gguf" } } };
+  assert.equal(downloadGb(kq, { vision: "on" }), 42);
+  assert.equal(downloadGb(kq, { vision: "on", ple: "default" }), 42);
+  assert.equal(downloadGb(kq, { vision: "on", ple: "bf16" }), 61);
+});
+
+test("the drafter by name: Qwen4 and the Coder only", () => {
+  assert.deepEqual(draftingOf({ family: "coder" }).choices.map(([v]) => v), ["", "mtp", "dflash2"]);
+  assert.deepEqual(draftingOf({ family: "qwen4-35b-a3b" }).choices.map(([v]) => v), ["", "dflash2"]);
+  assert.equal(draftingOf({ family: "qwen" }), null);
+  assert.equal(draftingOf(null), null);
 });
 
 test("card roles: helpers first, main last", () => {

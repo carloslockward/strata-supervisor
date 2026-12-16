@@ -10,7 +10,7 @@
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, go, cardHead } from "../dom.js";
-import { DEFAULTS, ENGINES, FAMILY_OPTIONS, configEntry, engineOf } from "../catalog.js";
+import { DEFAULTS, ENGINES, FAMILY_OPTIONS, PLE_BF16_HINT, PLE_HINT, configEntry, engineOf } from "../catalog.js";
 import { defaultRoles } from "../estimate.js";
 import { renderPlan } from "../plan-view.js";
 import { deleteConfig, setCrumb, showView } from "../shell.js";
@@ -66,8 +66,9 @@ export function settingsForm(body, name, entry) {
   ctx.sync = () => {
     const row = ctx.model.row();
     const engine = engineOf(row);
-    // Qwen4-35B-A3B: pictures and parallel requests differ per build (catalog row, Strata 0.2.28), so they are part of the key.
-    const key = `${engine.id}|${row && row.reads_pictures}|${row && row.parallel_max}`;
+    // Qwen4-35B-A3B: pictures, parallel requests and PLE tables differ per build (catalog row, Strata 0.2.28 and
+    // 0.2.32), and the Coder has a drafter list of its own (0.2.32), so they are part of the key.
+    const key = `${engine.id}|${row && row.family}|${row && row.reads_pictures}|${row && row.parallel_max}|${row && (row.ple_choices || []).join(",")}`;
     if (key === syncedKey) return;
     syncedKey = key;
     ctx.row = row;
@@ -76,8 +77,26 @@ export function settingsForm(body, name, entry) {
     ctx.memory.sync(engine);
     // The family's own options: only those of the chosen family are shown and sent (formConfig).
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== engine.id);
+    syncPle(row);
     ctx.cards.sync();
   };
+
+  /**
+   * Qwen4's PLE table: only the tables the chosen build takes (probe field ple_choices: q4/q8 for the .strata builds,
+   * default/bf16 for the GGUF builds with the choice, Strata 0.2.32); hidden for a build without any. A saved value the
+   * build does not take stays selected with a note.
+   */
+  function syncPle(row) {
+    const ple = ctx.familyControls.ple;
+    if (!ple || ctx.engine.id !== "qwen4") return;
+    const allowed = (row && row.ple_choices) || [];
+    for (const o of ple.options) if (o.value) o.hidden = o.disabled = !allowed.includes(o.value) && o.value !== ple.value;
+    const label = ple.closest("label");
+    label.classList.toggle("hidden", !allowed.length && !ple.value);
+    label.querySelector("i").textContent = ple.value && !allowed.includes(ple.value)
+      ? "this build does not take that table; choose Strata's choice"
+      : allowed.includes("bf16") ? PLE_BF16_HINT : PLE_HINT;
+  }
 
   /** The settings as the form shows them now, as /api/models/<name> takes them. */
   ctx.formConfig = () => ({
@@ -132,6 +151,7 @@ export function settingsForm(body, name, entry) {
   form.addEventListener("submit", save);
   ctx.model.wire();
   ctx.run.wire();
+  if (ctx.familyControls.ple) ctx.familyControls.ple.addEventListener("change", () => syncPle(ctx.row));
   ctx.memory.wire();
   for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
   ctx.model.start();

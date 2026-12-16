@@ -55,26 +55,34 @@ QWEN4 = "qwen4-35b-a3b"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
 # (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 64 (qwen4_family.PARALLEL_MAX, Strata 0.2.28: its
-# .strata builds with engine 0.1.75 and newer; for the others Strata warns and runs one at a time); the others up to 8.
+# .strata builds on strata-q4-lite, AMD; since 0.2.32 at most 8 on NVIDIA's main engine, MAIN_PARALLEL_MAX, which the form
+# takes from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); the others up to 8.
 MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 64}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
-# --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --drafting (dflash2 since 0.2.29: NVIDIA RTX 20 and newer,
-# qwen4_family.dflash2_ready; empty = the MTP file, Strata's default), --ple, --loop.
+# --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --ple, --loop (--ple default|bf16 since 0.2.32 for the K-quant
+# builds and GSQ-RCO-IQ3_S, qwen4_family.gguf_ple_options; q4|q8 for the .strata builds). The drafter (--drafting) is
+# offered to two families, so it has its own table below.
 THINKING_MODES = ("", "on", "off")
 TIER_MODES = ("", "A", "B", "C")
 TURBO_SSD_MODES = ("", "on")
 EXPERT_SKIP_MODES = ("", "off", "medium")
 EFFORT_MODES = ("", "off", "low", "high", "xhigh")
-PLE_MODES = ("", "q4", "q8")
+PLE_MODES = ("", "q4", "q8", "default", "bf16")
 LOOP_MODES = ("", "on", "off")
-QWEN4_DRAFTING_MODES = ("", "dflash2")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
-    QWEN4: ("effort", "drafting", "ple", "loop"),
+    QWEN4: ("effort", "ple", "loop"),
 }
 FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B"}
+# `strata launch --drafting` (strata_cli/launch/settings.py DRAFTING_MODES), offered per family. "" = Strata's choice.
+# Qwen4-35B-A3B (0.2.29): dflash2 instead of the MTP file, NVIDIA RTX 20 and newer (qwen4_family.dflash2_ready).
+# Qwen3.8-Flash-Next Coder (0.2.32, drafting.NAMED_ONLY_FAMILIES): Auto starts DFlash2 on RTX 4090 and RTX 50
+# (drafting.AUTO_DFLASH2_NAMED) and the draft layer elsewhere; mtp or dflash2 by name. "Off" is the draft layer field
+# (mtp off), so the two are not set against each other.
+CODER = "coder"
+DRAFTING_MODES = {QWEN4: ("", "dflash2"), CODER: ("", "mtp", "dflash2")}
 DEFAULT_MAX_PARALLEL = 8
 
 MODEL_SIZE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")
@@ -217,7 +225,12 @@ def _family_options(cfg: ModelConfig) -> None:
     _one_of("turbo_ssd", cfg.turbo_ssd, TURBO_SSD_MODES)
     _one_of("expert_skip", cfg.expert_skip, EXPERT_SKIP_MODES)
     _one_of("effort", cfg.effort, EFFORT_MODES)
-    _one_of("drafting", cfg.drafting, QWEN4_DRAFTING_MODES)
+    if cfg.drafting:
+        if cfg.family not in DRAFTING_MODES:
+            raise ConfigError("drafting is only for Qwen4-35B-A3B and the Qwen3.8-Flash-Next Coder; leave it empty for this model.")
+        _one_of("drafting", cfg.drafting, DRAFTING_MODES[cfg.family])
+        if cfg.family == CODER and cfg.mtp == "off":
+            raise ConfigError("The draft layer is off, so there is no drafter to choose: leave the drafter empty or turn the draft layer on.")
     _one_of("ple", cfg.ple, PLE_MODES)
     _one_of("loop", cfg.loop, LOOP_MODES)
     for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
@@ -321,8 +334,11 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 
 def _family_flags(cfg: ModelConfig) -> list[str]:
-    """Ling-3.2-Air's and Qwen4-35B-A3B's own `strata launch` flags; nothing for an empty option."""
+    """Ling-3.2-Air's and Qwen4-35B-A3B's own `strata launch` flags, and the drafter (DRAFTING_MODES); nothing for an
+    empty option."""
     flags: list[str] = []
+    if cfg.drafting and cfg.family in DRAFTING_MODES:
+        flags += ["--drafting", cfg.drafting]  # DFlash2 or the draft layer by name; Strata fetches DFlash2's drafter once
     if cfg.family == LING:
         if cfg.thinking:
             flags += ["--thinking", cfg.thinking]
@@ -341,8 +357,6 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.family == QWEN4:
         if cfg.effort:
             flags += ["--effort", cfg.effort]
-        if cfg.drafting:
-            flags += ["--drafting", cfg.drafting]  # DFlash2 instead of the MTP file; Strata fetches its drafter once
         if cfg.ple:
             flags += ["--ple", cfg.ple]
         if cfg.loop:
@@ -356,7 +370,7 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
 def dumps(cfg: ModelConfig) -> str:
     """Flat TOML: strings, integers and one list of strings. Unset optional values are left out, and so are the
     options of one family (FAMILY_OPTIONS) while they are empty, so other configs' files do not grow."""
-    family_only = {n for names in FAMILY_OPTIONS.values() for n in names}
+    family_only = {n for names in FAMILY_OPTIONS.values() for n in names} | {"drafting"}
     lines = ["# Strata web UI settings for one model. Edit by hand or in the web UI; reload the page after a change."]
     for f in fields(ModelConfig):
         value = getattr(cfg, f.name)

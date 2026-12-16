@@ -3,7 +3,7 @@ import { state, backend } from "../state.js";
 import { api } from "../api.js";
 import { el, badge, banner, card, cardHead, facts } from "../dom.js";
 import { GIB, gib } from "../units.js";
-import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, familyOptionText,
+import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, draftingOf, familyOptionText,
   ramModeLabel, reserveText, titleOf } from "../catalog.js";
 import { EST, memoryEstimate, conversationCapGib } from "../estimate.js";
 import { modelState, stateBadge, picturesBadge, progressOf, progressBlock, ownDownload, loadButton } from "../model-state.js";
@@ -136,6 +136,7 @@ function settingsFacts(cfg, row, name) {
     ["Own model files", cfg.model_path ? mono(cfg.model_path) : "—"], ["Context", mono(cfg.context)],
     ["KV format", kvText()], ["Pictures", cfg.vision],
     drafterFact(row, cfg.mtp),
+    ...(draftingOf(row) ? [["Drafter", familyOptionText(draftingOf(row), cfg.drafting)]] : []),
     ["Parallel requests", cfg.parallel || "fit to the cards"], ["Cards", roleText()],
     ["RAM mode", engine.own ? unused() : ramModeLabel(cfg)],
     ["VRAM reserve", engine.own ? unused() : reserveText(cfg)],

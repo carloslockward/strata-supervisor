@@ -135,6 +135,26 @@ class SidecarFamiliesTest(unittest.TestCase):
             cfg(model="Compact", family="qwen4-35b-a3b", drafting="mtp")
         with self.assertRaises(mc.ConfigError):
             cfg(model="SQ-20", family="inkling-2-mini", drafting="dflash2")
+        # Strata 0.2.32: the K-quant builds and GSQ-RCO-IQ3_S take default or bf16
+        flags = mc.to_flags(cfg(model="GSQ-RCO-Q4_K_S", family="qwen4-35b-a3b", ple="bf16"))
+        self.assertEqual(flags[flags.index("--ple"):][:2], ["--ple", "bf16"])
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="GSQ-RCO-Q4_K_S", family="qwen4-35b-a3b", ple="fp32")
+
+    def test_coder_drafter(self) -> None:
+        # Strata 0.2.32: the Coder takes --drafting mtp|dflash2 (Auto, Strata's choice, is DFlash2 on RTX 4090 and RTX 50)
+        flags = mc.to_flags(cfg(model="IQ1_M", family="coder", drafting="dflash2"))
+        self.assertEqual(flags[flags.index("--drafting"):][:2], ["--drafting", "dflash2"])
+        self.assertIn("mtp", mc.to_flags(cfg(model="IQ1_M", family="coder", drafting="mtp")))
+        self.assertNotIn("--drafting", mc.to_flags(cfg(model="IQ1_M", family="coder")))
+        self.assertIn('drafting = "mtp"', mc.dumps(cfg(model="IQ1_M", family="coder", drafting="mtp")))
+        self.assertNotIn("drafting", mc.dumps(cfg(model="IQ1_M", family="coder")))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="IQ1_M", family="coder", drafting="dflash2", mtp="off")   # no drafter with the draft layer off
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="IQ1_M", family="coder", drafting="auto")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q2_0", family="qwen", drafting="dflash2")                 # not offered for the other editions
 
     def test_options_of_another_family_refused(self) -> None:
         for values in ({"thinking": "on"}, {"cpu_coexec": 2}, {"effort": "high"}):
@@ -171,6 +191,21 @@ class OptionFilesTest(unittest.TestCase):
     def test_ple_loop_and_mtp_off(self) -> None:
         self.assertEqual(self.names(ple="q4", loop="on", mtp="off"),
                          ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q4.gguf", "Qwen4-35B-A3B-Loop.safetensors"])
+
+    def test_gguf_ple_table(self) -> None:
+        # Strata 0.2.32: a GGUF build fetches the chosen table in place of its shard 2
+        from strata_webui.web import api
+        row = {"files": [{"name": "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-00001-of-00002.gguf", "bytes": 20},
+                         {"name": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf", "bytes": 21}, {"name": "mmproj-Qwen4-35B-A3B-BF16.gguf", "bytes": 1}],
+               "option_files": {"default": {"name": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf", "bytes": 21,
+                                            "replaces": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf"},
+                                "bf16": {"name": "Qwen4-35B-A3B-ngram-BF16.gguf", "bytes": 41,
+                                         "replaces": "Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf"}}}
+        files = lambda **v: api._with_options(row["files"], row, cfg(model="GSQ-RCO-Q4_K_S", family="qwen4-35b-a3b", vision="on", **v))  # noqa: E731
+        self.assertEqual(sum(f["bytes"] for f in files()), 42)
+        self.assertEqual(sum(f["bytes"] for f in files(ple="default")), 42)
+        self.assertEqual([f["name"] for f in files(ple="bf16")],
+                         ["Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-00001-of-00002.gguf", "mmproj-Qwen4-35B-A3B-BF16.gguf", "Qwen4-35B-A3B-ngram-BF16.gguf"])
 
     def test_inkling_drafter_off(self) -> None:
         # `--drafting off`: setup does not fetch dflash2.safetensors, so the count leaves it out
@@ -285,12 +320,12 @@ class _Strata:
             {"family": "ling-3.2-air", "title": "inclusionAI Ling-3.2-Air", "sizes": [{"model": "SQ-96",
                 "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
             {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact", "installed": True, "update_available": True,
-                "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5,
+                "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5, "backend": "cuda",
                           "update_hint": "v3 may run slower on this PC.",
                           "dflash2_ready": True, "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
                                     "Qwen4-35B-A3B-MTP.strata"]}},
                 {"model": "UD-IQ3_XXS", "download_gb": 30.6}, {"model": "UD-Q4_K_XL"}, {"model": "GSQ-RCO-IQ2_S"},
-                {"model": "UkisAI-GSQ-RCO-IQ2_S"}, {"model": "Balanced", "installed": True}]},
+                {"model": "UkisAI-GSQ-RCO-IQ2_S"}, {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -379,12 +414,25 @@ def dflash2_ready(build, backend=None, archs=None, components=None):
 def vision_ready(build, backend=None):
     return is_gguf_build(build)
 PARALLEL_MAX = 64
+MAIN_PARALLEL_MAX = 8
 def parallel_offered(build=None, backend=None):
     return not is_gguf_build(build)
+def main_parallel_offered(build=None, backend=None):
+    return backend == "cuda" and not is_gguf_build(build)
+def ple_choice_words(build=None):
+    if build != "GSQ-RCO-Q4_K_S":
+        return []
+    return [{"id": "default", "label": "Standard word table", "kind": "Q8_0", "bytes": 21},
+            {"id": "bf16", "label": "Full-precision word table", "kind": "BF16", "bytes": 41}]
+def gguf_ple_role(build=None, choice=None):
+    return "ple_bf16" if choice == "bf16" else "shard2"
 def gguf_files(build=None):
     shard1 = "Swift-Qwen4-35B-A3B-%s" % build[len("UkisAI-"):] if str(build).startswith("UkisAI-") else "Qwen4-35B-A3B-%s" % build
-    return {"shard1": (shard1 + "-00001-of-00002.gguf", 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
-            "mmproj": ("mmproj-Qwen4-35B-A3B.gguf", 1, "g")}
+    out = {"shard1": (shard1 + "-00001-of-00002.gguf", 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
+           "mmproj": ("mmproj-Qwen4-35B-A3B.gguf", 1, "g")}
+    if build == "GSQ-RCO-Q4_K_S":
+        out["ple_bf16"] = ("Qwen4-35B-A3B-ngram-BF16.gguf", 41, "h")
+    return out
 def gguf_files_of(vision=True, mtp=False, build=None):
     files = gguf_files(build)
     return [files[r][0] for r in ["shard1", "shard2"] + (["mmproj"] if vision else [])]
@@ -469,6 +517,14 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(q4["Compact"]["option_files"]["q8"], {"name": "Qwen4-35B-A3B-PLE-Q8_0.gguf", "bytes": 21})
         self.assertEqual(q4["Compact"]["option_files"]["loop"]["bytes"], 2)
         self.assertIsNone(q4["UD-IQ3_XXS"]["option_files"])
+        # Strata 0.2.32: the PLE tables `--ple` takes per build, and the GGUF build's tables in place of its shard 2
+        self.assertEqual(q4["Compact"]["ple_choices"], ["q4", "q8"])
+        self.assertEqual(q4["UD-IQ3_XXS"]["ple_choices"], [])
+        self.assertEqual(q4["GSQ-RCO-Q4_K_S"]["ple_choices"], ["default", "bf16"])
+        self.assertEqual(q4["GSQ-RCO-Q4_K_S"]["option_files"],
+                         {"default": {"name": "Qwen4-35B-A3B-00002-of-00002.gguf", "bytes": 7, "replaces": "Qwen4-35B-A3B-00002-of-00002.gguf"},
+                          "bf16": {"name": "Qwen4-35B-A3B-ngram-BF16.gguf", "bytes": 41, "replaces": "Qwen4-35B-A3B-00002-of-00002.gguf"}})
+        self.assertEqual(rows["ling-3.2-air"]["ple_choices"], [])
         # Strata 0.2.29: the files setup makes beside a GGUF build's download, named by Strata (gguf_trunk_view,
         # gguf_mtp_rt_name), for Unsloth's and ISTA-DASLab's builds; nothing for the .strata builds
         self.assertIsNone(q4["Compact"]["gguf_made"])
@@ -497,7 +553,10 @@ class ProbeTest(unittest.TestCase):
                           ("mmproj-Qwen4-35B-A3B.gguf", 1)])
         # Strata 0.2.28: pictures and parallel requests per build, from the installed engine (vision_ready,
         # parallel_offered); here the .strata build's engine is older than 0.1.75
-        self.assertEqual((q4["Compact"]["reads_pictures"], q4["Compact"]["parallel_max"]), (False, 64))
+        # Strata 0.2.32: on NVIDIA (fit row backend cuda) the .strata builds run on the main engine, at most 8 at once;
+        # without the main route (here no backend, as on AMD's strata-q4-lite) still 64
+        self.assertEqual((q4["Compact"]["reads_pictures"], q4["Compact"]["parallel_max"]), (False, 8))
+        self.assertEqual(q4["Balanced"]["parallel_max"], 64)
         self.assertEqual((q4["UD-IQ3_XXS"]["reads_pictures"], q4["UD-IQ3_XXS"]["parallel_max"]), (True, 1))
         self.assertEqual((ling["reads_pictures"], ling["parallel_max"]), (None, None))
 

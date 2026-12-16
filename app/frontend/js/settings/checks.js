@@ -33,7 +33,8 @@ export function formChecks(ctx, err) {
     const map = [[/context size/, r.context], [/is not a version|set a version/, m.modelInput], [/model family/, m.familyInput],
       [/model folder/, m.pathInput], [/^parallel/, r.parallel], [/ram budget/, mem.budget], [/^vram_reserve_later_mib/, mem.reserveLater],
       [/^vram_reserve_mib/, mem.reserve], [/key=value|advanced|set by the form|extra_set/, a.extraSet], [/^notes/, a.notes],
-      [/card role|one card the role main|two roles/, cards.gpuTiles], [/^kv /, r.kv], [/^vision /, r.vision], [/^mtp /, r.mtp]];
+      [/card role|one card the role main|two roles/, cards.gpuTiles], [/^kv /, r.kv], [/^vision /, r.vision], [/^mtp /, r.mtp],
+      [/^drafting |no drafter to choose/, r.drafting]];
     const hit = map.find(([re]) => re.test(t));
     if (hit) return hit[1];
     const opt = ALL_FAMILY_OPTIONS.find((o) => t.startsWith(o.name + " "));

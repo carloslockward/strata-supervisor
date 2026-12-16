@@ -165,6 +165,7 @@ this web UI yet.
 | KV format | How the conversation memory is stored. `int8` is the default. `k8v4` needs 23 % less, `q4_0` about half (slightly worse on long documents), `fp16` twice as much. For long contexts try `k8v4` first. |
 | Pictures (vision) | `off` saves memory. `on` lets the model read pictures. `gpu` or `cpu` decides where the picture reader runs. |
 | Draft layer (MTP) | Makes answers faster. `off` saves about 1 GB VRAM. |
+| Drafter | Only for the Coder (and Qwen4-35B-A3B, below). **Strata's choice** takes DFlash2, a separate small drafting model, on RTX 4090 and RTX 50 cards (Strata measured it faster there) and the draft layer everywhere else; **the draft layer (MTP)** or **DFlash2** (its drafter is downloaded once) by name. With the draft layer off there is no drafter to choose. |
 | Parallel requests | How many requests are answered at the same time. `0` lets Strata fit it to the cards. |
 | Cards | **Strata's choice** (Strata picks the cards when the model loads), or a role per card: **main**, **helper** or **off**, with exactly one card main. "Only 0" uses only card 0, "Split over all cards" uses all. Picking a role on a card leaves Strata's choice; the estimates assume the card with the most VRAM as main. Splitting adds the second card's VRAM, so more experts fit on the cards. A slow second card can also slow things down, so compare. |
 | VRAM reserve | VRAM left free for other programs. "First card" is the first card **in Strata's order** (helpers first, main last); the labels name the card. Empty means Strata's default. |
@@ -271,8 +272,13 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
     in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
     60 differs), **CPU threads for experts**.
-  - Qwen4-35B-A3B: the **PLE table** (`q4` 11.5 GB or `q8` 21.8 GB, more exact; Strata takes `q8` when your RAM holds
-    it) and **Loop** (the model goes over its reasoning twice: slower, off by default).
+  - Qwen4-35B-A3B: the **PLE table** and **Loop** (the model goes over its reasoning twice: slower, off by default).
+    The PLE table depends on the build: Strata's own builds take `q4` (11.5 GB) or `q8` (21.8 GB, more exact; Strata
+    takes `q8` when your RAM holds it). ISTA-DASLab's K-quant builds and `GSQ-RCO-IQ3_S` take their own table (`Q8_0`,
+    21.8 GB) or the **full-precision** one (BF16, 41 GB, about 19 GB more to download; slightly closer to the original
+    model on the larger builds). Strata keeps the last choice for later starts, and reads the BF16 table from the disk
+    when your RAM does not hold it (replies then start a little slower). The other GGUF builds have no choice, and the
+    field is hidden for them.
 - **Ling-3.2-Air** (`SQ-96`, about 89 GB download) answers one request at a time. With less RAM than the model, part of
   it is read from the SSD (tier C), which is slow: on a 24 GB card with 45 GB for the container and a USB SSD it gave
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
@@ -280,12 +286,15 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
 - **Qwen4-35B-A3B**: Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
   Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_M`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`,
   ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-Q2_K_XL`, `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S`
-  (16.6 GB; NVIDIA and AMD only, with the draft layer inside the model file), SC117's `GSQ-RCO-IQ2_S-abliterated` and
+  (16.6 GB; NVIDIA and AMD only, with the draft layer inside the model file), their K-quant builds `GSQ-RCO-Q3_K_XXS`
+  (14.5 GB, for 16 GB cards), `GSQ-RCO-Q3_K` (16.6 GB), `GSQ-RCO-Q3_K_XL` (18.8 GB, 24 GB cards) and `GSQ-RCO-Q4_K_S`
+  (20.9 GB, the best of them; each with its own draft layer), SC117's `GSQ-RCO-IQ2_S-abliterated` and
   `GSQ-RCO-IQ3_XXS-abliterated` (fewer refusals) and UkisAI's Swift fine-tune `UkisAI-GSQ-RCO-IQ2_S`, `-Q2_K_XL`,
   `-IQ3_XXS` and `-IQ3_S` (its model file is named `Swift-Qwen4-35B-A3B-…`), all
   up to 1M context. KV format: `int8` (Strata's default), `fp16`, `k8v4`, `q4_0`, and on NVIDIA `fp8`. All builds read
-  pictures. Strata's own builds answer several requests at once (up to 64; with "Parallel requests" at 0 Strata fits the
-  number to the card on NVIDIA and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer one at a time.
+  pictures. Strata's own builds answer several requests at once (on NVIDIA up to 8, since Strata 0.2.32 runs them on
+  its main engine there; on AMD up to 64; with "Parallel requests" at 0 Strata fits the number to the card on NVIDIA
+  and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer one at a time.
   Both need Strata's newer Qwen4 engine (0.1.75), which this image brings; with an older one the form says so. The GGUF
   builds share their second file (the PLE table) where Unsloth made it the same: `UD-IQ3_XXS`, `UD-IQ4_XS` and
   `UD-Q4_K_XL` use one, `UD-Q6_K_XL`, `UD-Q8_K_XL` and the three `GSQ-RCO` builds another, `UD-Q5_K_XL` its own; the Models page lists a shared
