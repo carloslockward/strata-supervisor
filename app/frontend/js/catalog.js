@@ -22,6 +22,21 @@ export const DEFAULTS = { model: "", family: "", model_path: "", context: "32k",
   thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
   effort: "", drafting: "", ple: "", loop: "" };
 
+export const PLE_HINT = "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it";
+export const PLE_BF16_HINT = "the n-gram table the model reads beside its weights. BF16 is slightly closer to the original model on "
+  + "the larger builds; Strata keeps the last choice for later starts, and reads the table from the disk when the RAM does not hold it";
+
+// The drafter by name (`strata launch --drafting`, model_config.DRAFTING_MODES), per family; "" = Strata's choice.
+// "Off" stays in the draft layer field. Qwen4-35B-A3B (0.2.29): DFlash2 on NVIDIA RTX 20 and newer (probe field dflash2).
+// The Qwen3.8-Flash-Next Coder (0.2.32): Strata's Auto starts DFlash2 on RTX 4090 and RTX 50, the draft layer elsewhere.
+export const DRAFTING = {
+  "qwen4-35b-a3b": { choices: [["", "Strata's choice (MTP file)"], ["dflash2", "DFlash2 (fetches 0.8 GB once)"]] },
+  coder: { choices: [["", "Strata's choice (DFlash2 on RTX 4090 and RTX 50, else the draft layer)"], ["mtp", "the draft layer (MTP)"],
+    ["dflash2", "DFlash2 (fetches its drafter once)"]],
+    hint: "DFlash2 drafts with a separate small model; Strata measured it faster for the Coder on RTX 4090 and RTX 50 cards only" },
+};
+export const draftingOf = (row) => (row && DRAFTING[row.family]) || null;
+
 export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster for code, JSON and tool calls, chat can be a "
   + "little slower; NVIDIA RTX 20 and newer only";
 
@@ -50,11 +65,11 @@ export const FAMILY_OPTIONS = {
     { name: "effort", label: "Thinking effort", basic: true,
       choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "xhigh"]],
       hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
-    // Strata 0.2.29: DFlash2 instead of the MTP file, NVIDIA RTX 20 and newer only (probe field dflash2; settings/run.js).
-    { name: "drafting", label: "Drafter", basic: true, choices: [["", "Strata's choice (MTP file)"], ["dflash2", "DFlash2 (fetches 0.8 GB once)"]],
-      hint: DFLASH2_HINT },
-    { name: "ple", label: "PLE table", choices: [["", "Strata's choice"], ["q4", "q4 (11.5 GB)"], ["q8", "q8 (21.8 GB, more exact)"]],
-      hint: "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it" },
+    // q4/q8 for the .strata builds, default/bf16 for the GGUF builds that offer it (Strata 0.2.32); the form shows
+    // only those of the chosen build (probe field ple_choices, settings/form.js).
+    { name: "ple", label: "PLE table", choices: [["", "Strata's choice"], ["q4", "q4 (11.5 GB)"], ["q8", "q8 (21.8 GB, more exact)"],
+      ["default", "the build's own table (Q8_0, 21.8 GB)"], ["bf16", "full precision, BF16 (41 GB, about 19 GB more)"]],
+      hint: PLE_HINT },
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
       hint: "the model goes over its reasoning a second time; Strata's own builds only" },
   ],
@@ -297,7 +312,9 @@ export function downloadGb(row, cfg) {
   let files = row.files.filter((x) => cfg.vision !== "off" || !/vision/i.test(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
   const extra = row.option_files || {};
-  if (cfg.ple && extra[cfg.ple]) files = [...files.filter((x) => !/-ple-/i.test(x.name)), extra[cfg.ple]];
+  const ple = cfg.ple && extra[cfg.ple];
+  if (ple && ple.replaces) files = [...files.filter((x) => x.name !== ple.replaces && x.name !== ple.name), ple];  // GGUF build: default or bf16 (0.2.32)
+  else if (ple) files = [...files.filter((x) => !/-ple-/i.test(x.name)), ple];
   if (cfg.loop === "on" && extra.loop) files = [...files, extra.loop];
   return files.reduce((sum, x) => sum + (x.bytes || 0), 0) / 1e9;
 }

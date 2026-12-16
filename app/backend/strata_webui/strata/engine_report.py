@@ -48,6 +48,12 @@ PATTERNS = {
     # Qwen4-35B-A3B's .strata builds on strata-q4-lite (engine/src/q4lite/q4_main.cpp, seen in a local run with Strata 0.2.27):
     # "experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory (0.00 GiB), ranked by STRP profile; ..."
     "q4_experts": re.compile(r"^experts: \d+ in VRAM \(([\d.]+) GiB\), \d+ in pinned host memory \(([\d.]+) GiB\)"),
+    # Qwen4-35B-A3B's .strata builds on the main strata engine (NVIDIA since Strata 0.2.32; taken from its source,
+    # engine/src/program/generate.cpp, not from a real log yet): the card's share is the usual "expert cache N slots"
+    # line, the RAM's share this one:
+    # "strata generate: Q4S page-locked tier: 4096 experts (1024 without a slot, then the coldest the prompt path borrows;
+    #  4096 asked), 6.50 GiB of RAM, 3.1 s; ..."
+    "q4s_tier": re.compile(r"Q4S page-locked tier: \d+ experts \(.*?\), ([\d.]+) GiB of RAM"),
     # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
     # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
     "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
@@ -110,6 +116,8 @@ def parse(lines: list[str]) -> dict:
             elif key == "vram_experts":
                 cache_gib += float(m.group(2))
                 out["vram_experts_gib"] = round(cache_gib, 2)
+            elif key == "q4s_tier":
+                out["ram_experts_gib"] = float(m.group(1))
             elif key == "resident":
                 out["ram_experts_gib"] = float(m.group(1))
             elif key == "arena":

@@ -130,6 +130,10 @@ export function modelFilesPage(focus = null) {
     if (made) {
       if (file === made.trunk || file === made.profile) return true;
       if (file === made.mtp_rt) return cfg.mtp !== "off";
+      // Strata 0.2.32: the full-precision PLE table in place of the build's own (probe field option_files)
+      const bf16 = row.option_files && row.option_files.bf16;
+      if (bf16 && file === bf16.name) return cfg.ple === "bf16";
+      if (bf16 && file === bf16.replaces && cfg.ple === "bf16") return false;
     }
     if (row.native === "qwen4" && !made) {
       if (/-PLE-Q8_0\.gguf$/.test(file)) return cfg.ple !== "q4";

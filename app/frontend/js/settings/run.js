@@ -2,7 +2,7 @@
 // options. What each field offers follows the chosen version's engine (catalog.js, ENGINES).
 import { backend } from "../state.js";
 import { el, card, field } from "../dom.js";
-import { DFLASH2_HINT, FLASH_KV, maxParallel } from "../catalog.js";
+import { DFLASH2_HINT, FLASH_KV, draftingOf, maxParallel } from "../catalog.js";
 import { contextText, contextTokens } from "../units.js";
 import { input, select, explained, familyFields } from "./fields.js";
 
@@ -28,14 +28,19 @@ export function runSection(ctx) {
   const mtpLabel = el("b", {}, "Draft layer (MTP)");
   const mtpExplain = el("i");
   const parallelExplain = el("i", {}, "0 = fit to the cards");
+  // The drafter by name (catalog.js, DRAFTING): Qwen4-35B-A3B and the Coder; hidden for every other version.
+  const drafting = select("drafting", cfg.drafting || "", [["", "Strata's choice"]]);
+  const draftingExplain = el("i");
+  const draftingField = explained("Drafter", drafting, draftingExplain);
   const node = card({ num: 2, title: "Run", hint: "context and engine" }, el("div", { class: "fields" },
     field("Context", context, ctxExplain),
     explained("KV format", kv, kvExplain),
     explained("Pictures (vision)", vision, visionExplain),
     explained(mtpLabel, mtp, mtpExplain),
+    draftingField,
     explained("Parallel requests", parallel, parallelExplain),
     ...familyFields(cfg, true, ctx.familyControls)));
-  const drafting = ctx.familyControls.drafting;
+  let draftingWanted = cfg.drafting || "";  // kept while the list changes with the version (sync)
 
   /** The longest context the model offers under the field; yellow above it (Strata only warns), red when wrong. */
   function updateContextInfo() {
@@ -82,25 +87,41 @@ export function runSection(ctx) {
     for (const o of mtp.options) { o.textContent = text[o.value]; if (o.value === "on") o.hidden = o.disabled = !d.canTurnOn; }
     if (!d.canTurnOn && mtp.value === "on") mtp.value = "";
     mtpExplain.textContent = d.hint;
-    // Qwen4's DFlash2 (Strata 0.2.29): only where Strata offers it (probe field dflash2, from the installed engine and
-    // the card). A saved choice stays selected, with a note, so nothing changes behind the user's back.
-    if (drafting) {
-      const no = engine.id === "qwen4" && row && row.dflash2 === false;
-      for (const o of drafting.options) if (o.value === "dflash2") o.disabled = no && drafting.value !== "dflash2";
-      drafting.closest("label").querySelector("i").textContent = !no ? DFLASH2_HINT
+    syncDrafting(engine, row);
+  }
+
+  // The drafter by name: the version's own list (Qwen4, Coder). Qwen4's DFlash2 (Strata 0.2.29) only where Strata
+  // offers it (probe field dflash2, from the installed engine and the card). A saved choice stays selected, with a
+  // note, so nothing changes behind the user's back.
+  function syncDrafting(engine, row) {
+    const own = draftingOf(row);
+    draftingField.classList.toggle("hidden", !own);
+    if (!own) return;
+    if (drafting.dataset.family !== row.family) {
+      drafting.dataset.family = row.family;
+      drafting.replaceChildren(...own.choices.map(([v, t]) => el("option", { value: v }, t)));
+      drafting.value = own.choices.some(([v]) => v === draftingWanted) ? draftingWanted : "";
+    }
+    const no = engine.id === "qwen4" && row.dflash2 === false;
+    for (const o of drafting.options) if (o.value === "dflash2") o.disabled = no && drafting.value !== "dflash2";
+    // the Coder's draft layer off: no drafter to choose (model_config refuses the two together)
+    const layerOff = engine.id === "flash" && mtp.value === "off";
+    for (const o of drafting.options) if (o.value) o.disabled = o.disabled || (layerOff && drafting.value !== o.value);
+    draftingExplain.textContent = layerOff ? "the draft layer is off, so there is no drafter to choose"
+      : !no ? own.hint || DFLASH2_HINT
         : drafting.value === "dflash2" ? "Strata does not offer DFlash2 for this build on this card (NVIDIA RTX 20 and newer only); choose Strata's choice"
           : "Strata offers DFlash2 only on NVIDIA RTX 20 and newer cards";
-    }
   }
 
   return {
-    node, contexts, fields: { context, kv, vision, mtp, parallel },
+    node, contexts, fields: { context, kv, vision, mtp, parallel, drafting },
     sync, updateContextInfo,
     context: () => context.value.trim(),
     values: (engine) => ({
       context: context.value.trim(), kv: kv.value,
       vision: engine.native && (vision.value === "gpu" || vision.value === "cpu") ? "on" : vision.value,
       mtp: !engine.drafter.canTurnOn && mtp.value === "on" ? "" : mtp.value,
+      drafting: draftingOf(ctx.row) ? drafting.value : "",
       parallel: Number(parallel.value || 0),
     }),
     rules: () => [
@@ -113,7 +134,8 @@ export function runSection(ctx) {
     wire() {
       context.addEventListener("input", updateContextInfo);
       // a new choice changes the note and whether DFlash2 can be chosen again; sync() would skip it (same engine)
-      if (drafting) drafting.addEventListener("change", () => syncDrafter(ctx.engine, ctx.row));
+      drafting.addEventListener("change", () => { draftingWanted = drafting.value; syncDrafting(ctx.engine, ctx.row); });
+      mtp.addEventListener("change", () => syncDrafting(ctx.engine, ctx.row));
       kv.addEventListener("input", () => { kvWanted = kv.value; });
     },
     /** The fields whose change moves the estimate (the KV cache per session; the draft layer takes VRAM too). */

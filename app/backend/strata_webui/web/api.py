@@ -54,7 +54,8 @@ def versions(env: dict[str, str] | None = None) -> dict:
 
 def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
     """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
-    Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), and for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on
+    Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on, and for its GGUF
+    builds with the choice the table chosen (default or bf16, in place of shard 2)
     (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
     out = list(files)
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
@@ -65,7 +66,11 @@ def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dic
     extra = row.get("option_files") or {}
     ple = extra.get(cfg.ple) if cfg.ple else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
-        out = [f for f in out if "-ple-" not in str(f.get("name", "")).lower()] + [ple]
+        if ple.get("replaces"):  # a GGUF build's table (Strata 0.2.32: default or bf16) in place of its shard 2
+            gone = {ple["replaces"], ple.get("name")}
+            out = [f for f in out if f.get("name") not in gone] + [{"name": ple["name"], "bytes": ple["bytes"]}]
+        else:
+            out = [f for f in out if "-ple-" not in str(f.get("name", "")).lower()] + [ple]
     loop = extra.get("loop")
     if cfg.loop == "on" and isinstance(loop, dict) and isinstance(loop.get("bytes"), int):
         out.append(loop)
