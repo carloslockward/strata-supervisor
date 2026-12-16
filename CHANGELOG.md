@@ -3,6 +3,19 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.1] - 2026-12-16
+
+Built on Strata `0.2.32`.
+
+- [BUG] Fixed an issue where buttons could ignore clicks when the page updated.
+- [BUG] Fixed an issue where Load and Unload did not show immediate loading or unloading state and could be clicked twice.
+- [BUG] Fixed an issue where the Models page and config list waited for a slow model list before showing their current list.
+- [NEW] Opening a new config or settings form now keeps the previous page visible with a spinner while it waits for the model list.
+- [NEW] Qwen4 GGUF builds that offer it can choose the PLE table as default or BF16; the field shows only valid choices, and the file list and download size follow the choice.
+- [NEW] Qwen3.8-Flash-Next Coder configs can choose the drafter as MTP or DFlash2, with Strata's choice by default.
+- [NEW] Qwen4 .strata builds on NVIDIA now show a maximum of 8 parallel requests.
+- [NEW] Qwen4 .strata builds on NVIDIA now show RAM used by experts in memory figures.
+
 ## [v1.1.0] - 2026-12-15
 
 Built on Strata `0.2.31`.
