@@ -1,7 +1,7 @@
 // The Models page: the files on disk, Strata's downloads and the own GGUF folders, with update and delete.
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
-import { el, icon, badge, cardHead, meter } from "../dom.js";
+import { el, icon, badge, cardHead, meter, patch } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, nativeKind, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
@@ -162,7 +162,7 @@ export function modelFilesPage(focus = null) {
     return entries.map((e) => {
       const used = configs().filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
       const blocked = blockedText(readOnly ? `${data.own_dir} is mounted read-only.` : "");
-      return el("div", { class: "row static", "data-entry": e.name },
+      return el("div", { class: "row static", "data-entry": e.name, "data-key": `${list}:${e.name}` },
         el("div", { class: "grow" },
           el("div", { class: "title mono" }, e.name),
           el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
@@ -227,7 +227,8 @@ export function modelFilesPage(focus = null) {
     const isFolded = folded.has(key) && !(focus && entries.some((e) => e.name === focus));
     shownGroups.push(key);
     return [
-      el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files" },
+      el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files",
+        "data-key": `head:${key}` },
         el("span", { class: "caret" }, icon("caret")),
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
         entries.some((e) => updatingNow(e)) ? badge("updating", "ok") : entries.some((e) => e.update) ? badge("update available", "ok") : null,
@@ -266,7 +267,7 @@ export function modelFilesPage(focus = null) {
     const used = configs().filter((c) => c.config && !c.config.model_path && catalogRow(c.config) === row).map((c) => c.name);
     const upd = own.find((e) => e.update);
     const blocked = blockedText();
-    return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n") },
+    return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n"), "data-key": `build:${row.family}/${row.model}` },
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
         el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
@@ -282,7 +283,7 @@ export function modelFilesPage(focus = null) {
   }
 
   function render() {
-    if (error || !data) { box.replaceChildren(el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
+    if (error || !data) { patch(box, el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
     shownGroups = [];
     const strata = strataRows();
     const fold = shownGroups.length ? [
@@ -290,7 +291,7 @@ export function modelFilesPage(focus = null) {
       el("span", { class: "muted" }, " · "),
       el("button", { class: "link", type: "button", onclick: () => saveFolded(new Set()) }, "Expand all"),
       el("span", { class: "muted" }, " · ")] : [];
-    box.replaceChildren(
+    patch(box,
       el("section", { class: "card" }, cardHead({ title: "Strata models", hint: [...fold, data.strata_dir] }),
         el("div", { class: "rows" }, ...strata)),
       el("section", { class: "card" }, cardHead({ title: "Own GGUF files", hint: data.own_dir }),

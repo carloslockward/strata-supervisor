@@ -318,9 +318,8 @@ class AppState:
 
     def models(self, fresh: bool = False) -> dict:
         """The configs and Strata's list. `fresh`: the page opened a view that shows what is on disk (Models page,
-        config list, a config form): ask Strata again first."""
-        if fresh:
-            self._catalog_cache.invalidate()
+        config list, a config form): ask Strata again first. The list read before stays valid for other requests
+        meanwhile (the Models page's file list does not wait for it, 2026-12-16)."""
         configs = []
         for name in self.store.names():
             try:
@@ -328,7 +327,7 @@ class AppState:
                 configs.append({"name": name, "config": cfg.to_dict(), "error": None})
             except mc.ConfigError as exc:
                 configs.append({"name": name, "config": None, "error": supervisor_error(exc, key=f"config-{name}")})
-        catalog = self._catalog_cache.get()
+        catalog = self._catalog_cache.get(fresh=fresh)
         if catalog.get("error"):   # the probe could not read Strata's list (catalog.py)
             catalog = {**catalog, "error": strata_error(catalog["error"], key="catalog")}
         trained = self._trained_cache.get()

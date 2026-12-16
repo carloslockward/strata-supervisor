@@ -1,7 +1,7 @@
 // The start page: the loaded model's live figures, memory in one line, and every config with its model.
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
-import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile } from "../dom.js";
+import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton } from "../model-state.js";
@@ -141,7 +141,7 @@ export function dashboardPage() {
   // update's bar, pictures, state, load button. Badges stay in the row in every view (user, 2026-12-15: not once on
   // the model and once on the config). In "My groups" the row can be dragged into a group and has a "Move to" menu.
   // A click on the row opens the config.
-  function configRow(c, grouped) {
+  function configRow(c, grouped, place) {
     const cfg = c.config;
     const own = files && files.own ? files.own : [];
     let modelText, where, kind, onDiskNow = null, extra = null, upd = [null, null];
@@ -165,7 +165,8 @@ export function dashboardPage() {
       upd = updateBadge(updateEntryOf(cfg), c.name);   // the bar's key per config: two rows with one key jump
     }
     const st = modelState(c.name);
-    const node = el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}` },
+    // keyed by its place too: its drag and drop listeners (dragSource, dropTarget) belong to that group
+    const node = el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
       el("span", { class: "dot " + st }),
       el("div", { class: "grow" },
         el("div", { class: "title mono" }, c.name),
@@ -293,7 +294,8 @@ export function dashboardPage() {
   const clearDropMarks = () => tableBox.querySelectorAll(".drop-here").forEach((n) => n.classList.remove("drop-here"));
 
   function headNode(key, isFolded, title, sub, ...actions) {
-    return el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its configs" : "Hide its configs" },
+    return el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its configs" : "Hide its configs",
+      "data-key": `head:${key}` },
       el("span", { class: "caret" }, icon("caret")),
       el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
       ...actions);
@@ -310,8 +312,8 @@ export function dashboardPage() {
       groupKeys.push(key);
       out.push(dropTarget(headNode(key, isFolded, title, `(${list.length})`, ...actions), target));
       if (isFolded) return;
-      if (!list.length) out.push(dropTarget(el("div", { class: "empty group-empty" }, emptyText), target));
-      for (const c of list) out.push(dropTarget(configRow(c, true), target));
+      if (!list.length) out.push(dropTarget(el("div", { class: "empty group-empty", "data-key": `empty:${key}` }, emptyText), target));
+      for (const c of list) out.push(dropTarget(configRow(c, true, key), target));
     };
     const act = (name, title, fn) => el("button", { class: "icon", type: "button", title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(name));
     for (const g of groups) {
@@ -348,7 +350,7 @@ export function dashboardPage() {
         title = row ? rowTitle(row) : [cfg.family, cfg.model].filter(Boolean).join(" ");
         sub = row ? `${row.family} ${row.model}` : null;
       }
-      return [headNode(key, folded.has(key), title, sub), ...(folded.has(key) ? [] : list.map((c) => configRow(c, false)))];
+      return [headNode(key, folded.has(key), title, sub), ...(folded.has(key) ? [] : list.map((c) => configRow(c, false, key)))];
     });
   }
 
@@ -387,7 +389,7 @@ export function dashboardPage() {
     // "+ New group" at the very end, on the level of the group headings (user, 2026-12-15: far from the groups, so a
     // slip does not open it), in "My groups" only
     if (rows.length && v === "groups") {
-      rows.push(el("div", { class: "group-head add-group", role: "button", tabindex: "0", title: "Make a group of your own",
+      rows.push(el("div", { class: "group-head add-group", role: "button", tabindex: "0", title: "Make a group of your own", "data-key": "add-group",
         onclick: newGroup, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); newGroup(); } } },
       el("span", { class: "plus" }, "+"), el("span", {}, "New group")));
     }
@@ -405,7 +407,7 @@ export function dashboardPage() {
     // "·" between the links of one kind, "|" between the group links and the fold links (user, 2026-12-15)
     const join = (list) => list.flatMap((n, i) => (i ? [dot(), n] : [n]));
     const tools = [...groupTools, ...(groupTools.length && foldTools.length ? [el("span", { class: "muted bar-sep" }, "|")] : []), ...join(foldTools)];
-    tableBox.replaceChildren(
+    patch(tableBox,
       ...notes,
       el("section", { class: "card" },
         cardHead({ title: "Model configs", extra: [el("span", { class: "count" }, `(${configs.length})`)], hint: tools }),
@@ -421,11 +423,11 @@ export function dashboardPage() {
     const m = live && live.name === name ? live.metrics : null;
     const head = { title: "Loaded model", extra, hint: m && m.engine.engine ? m.engine.engine : null };
     const err = liveError || (live && live.error);
-    const show = (...body) => liveBox.replaceChildren(card(head, ...body));
+    const show = (...body) => patch(liveBox, card(head, ...body));
     if (!name || st === "stopped") {
       const run = state.status && state.status.update_run;
       // a running update takes the card: title "Update model", no badge (user, 2026-12-15)
-      if (run && run.running) liveBox.replaceChildren(card({ title: "Update model" }, updateCard(run)));
+      if (run && run.running) patch(liveBox, card({ title: "Update model" }, updateCard(run)));
       else show(el("div", { class: "muted" }, "No model is loaded."));
       return;
     }
@@ -592,7 +594,7 @@ export function dashboardPage() {
   // from /api/status. The card title opens the Hardware page.
   function renderMemory() {
     const status = state.status;
-    if (!status) { memBox.replaceChildren(); return; }
+    if (!status) { patch(memBox); return; }
     const gib = (bytes) => (bytes / GIB).toFixed(1);
     const head = (label, ...rest) => el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, label), ...rest);
     const item = (label, used, total, unit) => el("div", { class: "mem-item", title: `${label}: ${used} of ${total} ${unit} used` },
@@ -607,7 +609,7 @@ export function dashboardPage() {
       mem.total ? item("RAM", gib(mem.total - mem.available), gib(mem.total), "GiB") : null,
       mem.swap_total ? item("Swap", gib(mem.swap_total - mem.swap_free), gib(mem.swap_total), "GiB") : plain("Swap", "none"),
     ].filter(Boolean);
-    memBox.replaceChildren(el("section", { class: "card" },
+    patch(memBox, el("section", { class: "card" },
       el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Memory"),
         el("div", { class: "mem-grid" }, ...items))));
   }
@@ -617,7 +619,7 @@ export function dashboardPage() {
   // gpu_busy_percent), CPU from status.cpu_load (the server's CPU load, all cores, host/cpu.py).
   function renderLoad() {
     const status = state.status;
-    if (!status) { loadBox.replaceChildren(); return; }
+    if (!status) { patch(loadBox); return; }
     // Above the bar the name and, right, temperature and power ("62 °C | 180 W"); below it, left, the load in %
     // (user, 2026-12-15). A value the server cannot read is simply left out here (the Hardware page says "unknown").
     const has = (x) => typeof x === "number";
@@ -632,7 +634,7 @@ export function dashboardPage() {
         `${g.index} · ${g.name}` + (has(g.load_pct) ? `: ${g.load_pct} % busy` : ""))),
       item("CPU", cpu.pct, extras(status.cpu_temp_c, null), `CPU load of the whole server${cpu.cpus ? `, ${cpu.cpus} cores` : ""}`),
     ];
-    loadBox.replaceChildren(el("section", { class: "card" },
+    patch(loadBox, el("section", { class: "card" },
       el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Load"),
         el("div", { class: "mem-grid" }, ...items))));
   }

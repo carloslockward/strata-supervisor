@@ -299,6 +299,15 @@ dialog.changelog::backdrop { background: rgba(0, 0, 0, .45); }
 button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+/* A page that waits for Strata's model list before it shows (new config, Settings; js/main.js route()): the page before
+   stays, greyed and not clickable, with a turning ring in the middle of the content area (user, 2026-12-16). */
+#view.waiting > * { opacity: .45; pointer-events: none; transition: opacity .15s; }
+#view.waiting::after { content: ""; position: fixed; z-index: 4; top: 50vh; left: calc(var(--side-w) + (100vw - var(--side-w)) / 2);
+  width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent);
+  animation: wait-turn .8s linear infinite; }
+.app.collapsed #view.waiting::after { left: 50vw; }
+@keyframes wait-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #view.waiting::after { animation-duration: 2.4s; } }
 button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
 
 /* test chat (config page, Chat tab) */
