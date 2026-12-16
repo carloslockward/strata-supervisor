@@ -159,6 +159,17 @@ def main() -> int:
         else:
             emit({"ok": True, "event": "result", "updated": True, "needed": True, "failed": False, "note": ""})
         return 0
+    if args[:2] == ["models", "move-to-main"]:   # Launcher.route_move: FAKE_MOVE_RESULT ok | failed (Strata 0.2.33 JSON lines)
+        def emit(obj):
+            say(json.dumps({"schema_version": 1, **obj}))
+        emit({"event": "line", "text": "Preparing Compact for the faster engine (one time, about 2 min)"})
+        emit({"event": "progress", "step": "Preparing the model for the faster engine…", "done": 2_000_000_000, "total": 4_000_000_000})
+        if os.environ.get("FAKE_MOVE_RESULT") == "failed":
+            emit({"ok": True, "event": "result", "moved": False, "needed": True, "failed": True, "reason": "convert",
+                  "note": "The model could not be prepared for the faster engine. Nothing was changed, and the next Load tries again."})
+        else:
+            emit({"ok": True, "event": "result", "moved": True, "needed": True, "failed": False, "reason": None, "note": ""})
+        return 0
     if args[:2] == ["models", "list"]:
         installed = [{"id": p.stem[len("launch-"):], "component_status": "complete", "name": p.stem}
                      for p in STATE.glob("launch-*.state")]

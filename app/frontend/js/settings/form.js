@@ -67,8 +67,10 @@ export function settingsForm(body, name, entry) {
     const row = ctx.model.row();
     const engine = engineOf(row);
     // Qwen4-35B-A3B: pictures, parallel requests and PLE tables differ per build (catalog row, Strata 0.2.28 and
-    // 0.2.32), and the Coder has a drafter list of its own (0.2.32), so they are part of the key.
-    const key = `${engine.id}|${row && row.family}|${row && row.reads_pictures}|${row && row.parallel_max}|${row && (row.ple_choices || []).join(",")}`;
+    // 0.2.32), and the Coder has a drafter list of its own (0.2.32), so they are part of the key; so is whether DFlash2
+    // can be chosen and Strata's line about it (0.2.33), which can differ between builds.
+    const key = `${engine.id}|${row && row.family}|${row && row.reads_pictures}|${row && row.parallel_max}|${row && (row.ple_choices || []).join(",")}`
+      + `|${row && row.dflash2}|${row && row.dflash2_note}|${row && row.dflash2_hint}`;
     if (key === syncedKey) return;
     syncedKey = key;
     ctx.row = row;

@@ -362,11 +362,12 @@ class AppState:
         """The last run of Strata's setup for a newer file: which entry, whether it runs, and how it ended. Its
         output is not shown on the page (user, 2026-12-02); Strata's [X] line is the error, logged once."""
         run = self.launcher.install_state()
-        out = {k: run[k] for k in ("label", "started", "running", "exit_code")}
+        out = {k: run[k] for k in ("label", "started", "running", "exit_code", "what")}   # what: setup, tier or move
         out["progress"] = run.get("progress") if run["running"] else None
         out["error"] = maybe(strata_error, run["error"], "install")
         if run["label"] and not run["running"] and run["exit_code"] == 0:
             done = (f"Strata's update finished: {run['label']} is the v3 file now." if run.get("what") == "tier"
+                    else f"Strata's move finished: {run['label']} runs on Strata's main engine now." if run.get("what") == "move"
                     else f"Strata's setup finished: the newer file for {run['label']} is downloaded.")
             supervisor_info(done, key=f"install-done-{run['started']}")
         return out
@@ -375,7 +376,9 @@ class AppState:
         """Mark the files an older Strata wrote that an installed build still uses although Strata has a newer one
         (catalog row `update`, its `old_files`; Inkling-2-Mini's 0.2.22 SQ-20 and picture reader). Such an entry gets
         `update` with the build to run Strata's setup for, and Strata's and our text about it."""
-        rows = [r for r in (self._catalog_cache.get().get("rows") or []) if r.get("update") and r.get("installed")]
+        all_rows = self._catalog_cache.get().get("rows") or []
+        rows = [r for r in all_rows if r.get("update") and r.get("installed")]
+        moves = [r for r in all_rows if isinstance(r.get("route_move"), dict) and r.get("installed")]
         on_disk = {e["name"] for e in entries if e["kind"] != "partial"}   # a file still downloading is not used yet
 
         def same_role(name: str, file: str) -> bool:
@@ -407,6 +410,20 @@ class AppState:
                     "strata": strata_info(model_files.STRATA_UPDATE_TEXT, key=f"update-{entry['name']}"),
                     "supervisor": supervisor_info(model_files.SUPERVISOR_UPDATE_TEXT, key=f"update-run-{entry['name']}")}
                 break
+            if entry.get("update") or entry["kind"] == "partial":
+                continue   # a newer file first: the move after it works on that one
+            move = next((r for r in moves if r["route_move"].get("file") == file
+                         and str(r.get("folder") or "").lower() == folder.lower()), None)
+            if move is not None:
+                # Qwen4 on strata-q4-lite that Strata now runs on its main engine (0.2.33, AMD): the file gets the
+                # button, as for an update; Strata's note when the move cannot start now (disk, picture reader)
+                info = move["route_move"]
+                entry["update"] = {
+                    "family": move["family"], "model": move["model"], "vision": False, "move": True, "ok": bool(info.get("ok")),
+                    "strata": strata_info(info["note"], key=f"move-{entry['name']}") if info.get("note") else None,
+                    "supervisor": supervisor_info(model_files.SUPERVISOR_MOVE_TEXT.format(
+                        minutes=info.get("minutes") or "a few", gb=info.get("need_gb") if info.get("need_gb") is not None else "some"),
+                        key=f"move-run-{entry['name']}")}
 
     def update_model_file(self, body: dict) -> dict:
         """Run Strata's setup again for the build that uses this old file, so Strata downloads the newer one."""
@@ -417,6 +434,12 @@ class AppState:
             raise mc.ConfigError("This entry has no newer file (any more). Reload the page.")
         up = entry["update"]
         self._running_mark = up
+        if up.get("move"):
+            if not up.get("ok"):
+                raise mc.ConfigError("Strata cannot move this model now; the note on the Models page says why.")
+            self.launcher.route_move(entry["name"], up["model"])
+            supervisor_info(f"Running Strata's strata models move-to-main for {up['family']} {up['model']}.")
+            return {"updating": entry["name"]}
         if up.get("tier"):
             self.launcher.tier_update(entry["name"], up["family"], up["model"])
             supervisor_info(f"Running Strata's strata models update for {up['family']} {up['model']} to get the v3 file.")

@@ -139,3 +139,8 @@ export function progressBlock(prog, own, waiting = null) {
     // the free space is general information, not about one bar: set further apart (user, 2026-12-15)
     free ? el("div", { class: "small muted progress-free" }, free) : null);
 }
+
+// The badge of a Models page entry with the button (web/api.py _mark_updates): a newer file, or (Strata 0.2.33, AMD)
+// Qwen4's move to Strata's main engine.
+export const updateLabel = (u, running) => (u && u.move ? (running ? "moving" : "faster engine available")
+  : (running ? "updating" : "update available"));

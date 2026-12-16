@@ -4,7 +4,7 @@ import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 import { parseDraftingNote, probeLine } from "../drafter.js";
 
@@ -75,7 +75,8 @@ export function dashboardPage() {
     const row = catalogRow(cfg);
     if (!row) return false;
     if (row.family === entry.update.family && row.model === entry.update.model) return true;
-    const [folder, file] = entry.name.split("/");
+    const i = entry.name.indexOf("/");
+    const [folder, file] = i < 0 ? [entry.name, ""] : [entry.name.slice(0, i), entry.name.slice(i + 1)];
     if (!file || String(row.folder || "").toLowerCase() !== folder.toLowerCase()) return false;
     if (/vision/i.test(file) && cfg.vision === "off") return false;
     return [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].includes(file);
@@ -90,8 +91,9 @@ export function dashboardPage() {
     const run = state.status && state.status.update_run;
     const now = Boolean(run && run.running && run.label === entry.name);
     const link = el("a", { href: `#/models/${encodeURIComponent(entry.name)}`, onclick: (e) => e.stopPropagation(),
-      title: now ? "Strata's setup is updating this model. Open the Models page." : `${entry.update.strata}\n\nOpen the Models page to update it.` },
-    badge(now ? "updating" : "update available", "acc"));
+      title: now ? "Strata is updating this model. Open the Models page."
+        : `${entry.update.strata || entry.update.supervisor}\n\nOpen the Models page to ${entry.update.move ? "move" : "update"} it.` },
+    badge(updateLabel(entry.update, now), "acc"));
     if (!now) return [null, link];
     const p = run.progress;
     const text = p && p.total ? progressText(p) : "Strata's setup is updating…";
@@ -111,7 +113,7 @@ export function dashboardPage() {
     const p = run.progress;
     return el("div", { class: "line" },
       el("div", { class: "grow col-6" },
-        el("div", {}, el("b", {}, `Updating ${what}`)),
+        el("div", {}, el("b", {}, entry && entry.update && entry.update.move ? `Moving ${what} to Strata's faster engine` : `Updating ${what}`)),
         users.length ? el("div", { class: "small" }, "Affected configs:",
           el("ul", { class: "affected" }, ...users.map((n) => el("li", {}, el("a", { href: `#/configs/${n}`, class: "mono" }, n))))) : null,
         el("div", { class: "small muted" }, p && p.total ? progressText(p) : "Strata's setup is updating…"),

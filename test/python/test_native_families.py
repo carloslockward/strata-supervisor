@@ -241,6 +241,21 @@ class NativeFilesTest(unittest.TestCase):
         # the unfinished download is listed under the name of the file it becomes (2026-12-04; before, it was hidden)
         self.assertEqual(entries["hy4-flash/Hy4-Flash-SQ-96.strata"]["kind"], "partial")
 
+    def test_main_engine_folders_one_per_build(self) -> None:
+        # Qwen4-35B-A3B on Strata's main engine (0.2.32/0.2.33): main/<build>/ per converted build, deleted on its own
+        q4 = self.data / "models" / "qwen4-35b-a3b"
+        for build, size in (("compact", 6), ("balanced", 8)):
+            (q4 / "main" / build / "pack").mkdir(parents=True)
+            (q4 / "main" / build / "Compact.gguf").write_bytes(b"g" * size)
+        (q4 / "Qwen4-35B-A3B-Compact.strata").write_bytes(b"c" * 11)
+        entries = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"] if e["name"].startswith("qwen4")}
+        self.assertEqual(sorted(entries), ["qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "qwen4-35b-a3b/main/balanced",
+                                           "qwen4-35b-a3b/main/compact"])
+        self.assertEqual((entries["qwen4-35b-a3b/main/compact"]["kind"], entries["qwen4-35b-a3b/main/compact"]["size_bytes"]), ("folder", 6))
+        result = model_files.delete(str(q4 / "main" / "compact"), self.data, self.own)
+        self.assertEqual(result["freed_bytes"], 6)
+        self.assertTrue((q4 / "main" / "balanced").is_dir())
+
     def test_one_build_goes_the_shared_file_stays(self) -> None:
         result = model_files.delete(str(self.hy4 / "Hy4-Flash-SQ-64.strata"), self.data, self.own)
         self.assertEqual(result["freed_bytes"], 64)
@@ -322,10 +337,13 @@ class _Strata:
             {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact", "installed": True, "update_available": True,
                 "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5, "backend": "cuda",
                           "update_hint": "v3 may run slower on this PC.",
-                          "dflash2_ready": True, "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
+                          "dflash2_ready": True, "dflash2_hint": "DFlash2 is usually slower than MTP on this card.",
+                          "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
                                     "Qwen4-35B-A3B-MTP.strata"]}},
                 {"model": "UD-IQ3_XXS", "download_gb": 30.6}, {"model": "UD-Q4_K_XL"}, {"model": "GSQ-RCO-IQ2_S"},
-                {"model": "UkisAI-GSQ-RCO-IQ2_S"}, {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
+                {"model": "UkisAI-GSQ-RCO-IQ2_S", "qwen4": {"backend": "hip", "dflash2_ready": False,
+                                                          "dflash2_note": "DFlash2 isn't on this AMD card yet."}},
+                {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -339,6 +357,8 @@ class Catalog:
                      "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
+    def installed_config(self, tag):
+        return "/data/install/strata-%s.json" % tag if tag in ("qwen4-35b-a3b-compact", "qwen4-35b-a3b-balanced") else None
     def resolve(self, model, family=None):
         # like Strata 0.2.29: a build it no longer offers is unknown to the launch's name lookup
         if model == "UD-IQ1_S":
@@ -395,12 +415,25 @@ def files_of(build=None, vision=True, mtp=True):
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
+# strata_cli/route_move_cmd.py of Strata 0.2.33 (shortened): Compact still on strata-q4-lite, Balanced moved already
+FAKE_ROUTE_MOVE = """
+def check(cfg_path, **kw):
+    if cfg_path.endswith("compact.json"):
+        return {"needed": True, "build": "Compact", "minutes": 2, "pictures": True, "need_gb": 9.7, "free_gb": 476.5,
+                "disk_ok": True, "reader_ok": True, "ok": True, "reason": None, "note": None, "converted": False, "pictures_dropped": False}
+    return None
+"""
 FAKE_QWEN4 = """
 PLE_FILES = {"Q4": "Qwen4-35B-A3B-PLE-Q4.gguf", "Q8": "Qwen4-35B-A3B-PLE-Q8_0.gguf"}
 LOOP_FILE = "Qwen4-35B-A3B-Loop.safetensors"
 FILES = {"Qwen4-35B-A3B-PLE-Q8_0.gguf": (21, "h"), "Qwen4-35B-A3B-Loop.safetensors": (2, "i"), "Qwen4-35B-A3B-Compact.strata": (11, "a"), "Qwen4-35B-A3B-PLE-Q4.gguf": (12, "b"), "Qwen4-35B-A3B-Vision.strata": (1, "c"),
          "Qwen4-35B-A3B-MTP.strata": (3, "d")}
 MODEL_FILES = {"Compact": "Qwen4-35B-A3B-Compact.strata", "Balanced": "Qwen4-35B-A3B-Balanced.strata"}
+TAG = "qwen4-35b-a3b-"
+BUILDS = ("Compact", "Balanced", "Ultra")
+def main_paths(models_folder, build):
+    import os
+    return {"dir": os.path.join(models_folder, "main", build.lower())}
 GGUF_MTP_RT = "mtp-rt"
 GGUF_PROFILE_FILE = "expert-profile-40x256.bin"
 def is_gguf_build(build):
@@ -452,6 +485,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/hy4_family.py", FAKE_HY4), ("strata_control/inkling_family.py", FAKE_INKLING),
                               ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
                               ("strata_control/qwen4_family.py", FAKE_QWEN4),
+                              ("strata_cli/route_move_cmd.py", FAKE_ROUTE_MOVE),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -534,6 +568,10 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(q4["GSQ-RCO-IQ2_S"]["gguf_made"],
                          {"trunk": "trunk40-GSQ-RCO-IQ2_S.gguf", "mtp_rt": "mtp-rt-blk40", "profile": "expert-profile-40x256.bin"})
         self.assertIsNone(rows["hy4-flash"]["gguf_made"])
+        # Strata 0.2.32/0.2.33: the folder a .strata build is converted into for Strata's main engine
+        self.assertEqual(q4["Compact"]["main_made"], "main/compact")
+        self.assertIsNone(q4["UD-IQ3_XXS"]["main_made"])
+        self.assertIsNone(rows["hy4-flash"]["main_made"])
         # Strata 0.2.30: a Compact still on the v2 file has update_available; v3 has the same name, Strata's hint is kept
         self.assertEqual(q4["Compact"]["tier_update"],
                          {"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 11, "hint": "v3 may run slower on this PC."})
@@ -548,6 +586,19 @@ class ProbeTest(unittest.TestCase):
         self.assertFalse(q4["UD-IQ3_XXS"]["dflash2"])           # no fit row: no backend, the fake says no
         self.assertTrue(q4["Compact"]["dflash2"])               # the fit row says yes
         self.assertIsNone(rows["hy4-flash"]["dflash2"])
+        # Strata 0.2.33: an installed .strata build still on strata-q4-lite that Strata would move to its main engine
+        self.assertEqual(q4["Compact"]["route_move"], {"file": "Qwen4-35B-A3B-Compact.strata", "minutes": 2, "need_gb": 9.7,
+                                                       "free_gb": 476.5, "ok": True, "note": None, "pictures_dropped": False})
+        self.assertIsNone(q4["Balanced"]["route_move"])         # installed, nothing to move
+        self.assertIsNone(q4["UD-IQ3_XXS"]["route_move"])       # not installed
+        self.assertIsNone(rows["hy4-flash"]["route_move"])
+        # Strata 0.2.33: its own line beside DFlash2 (why not here, or slower on this card), passed on unchanged
+        self.assertFalse(q4["UkisAI-GSQ-RCO-IQ2_S"]["dflash2"])
+        self.assertEqual(q4["UkisAI-GSQ-RCO-IQ2_S"]["dflash2_note"], "DFlash2 isn't on this AMD card yet.")
+        self.assertEqual(q4["Compact"]["dflash2_hint"], "DFlash2 is usually slower than MTP on this card.")
+        self.assertIsNone(q4["Compact"]["dflash2_note"])
+        self.assertEqual((q4["UD-IQ3_XXS"]["dflash2_note"], q4["UD-IQ3_XXS"]["dflash2_hint"]), (None, None))
+        self.assertEqual((rows["hy4-flash"]["dflash2_note"], rows["hy4-flash"]["dflash2_hint"]), (None, None))
         self.assertEqual([(f["name"], f["bytes"]) for f in q4["UD-IQ3_XXS"]["files"]],
                          [("Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", 17), ("Qwen4-35B-A3B-00002-of-00002.gguf", 7),
                           ("mmproj-Qwen4-35B-A3B.gguf", 1)])

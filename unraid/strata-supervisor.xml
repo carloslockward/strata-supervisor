@@ -22,7 +22,15 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.1&#xD;
+  <Changes>### v1.1.2&#xD;
+- [NEW] Qwen4-35B-A3B models on AMD that Strata can run on its faster main engine now show a faster engine available badge on the dashboard and config pages.&#xD;
+- [NEW] The Models page can move those Qwen4 models to the faster main engine when no model is loaded, with progress, moving badges, and completion messages.&#xD;
+- [NEW] The top bar and banners now say moving when a Qwen4 model is being moved to the faster main engine.&#xD;
+- [NEW] The Models page lists Qwen4 files converted for the faster main engine under the model's main folder.&#xD;
+- [NEW] DFlash2 drafting can be chosen on more cards, and the settings form shows Strata's note when it is unavailable or slower.&#xD;
+- Built on Strata 0.2.33.&#xD;
+&#xD;
+### v1.1.1&#xD;
 - [BUG] Fixed an issue where buttons could ignore clicks when the page updated.&#xD;
 - [BUG] Fixed an issue where Load and Unload did not show immediate loading or unloading state and could be clicked twice.&#xD;
 - [BUG] Fixed an issue where the Models page and config list waited for a slow model list before showing their current list.&#xD;

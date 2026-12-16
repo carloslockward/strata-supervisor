@@ -5,17 +5,20 @@ import { el, icon, badge, cardHead, meter, patch } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, nativeKind, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
-import { offeredBadge } from "../model-state.js";
+import { offeredBadge, updateLabel } from "../model-state.js";
 
 const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
+const MOVING_TITLE = "Moving: Strata prepares the model for its faster engine";
 
 // "Strata info: text" as two lines: who says it, bold, then the text (core/messages.py prefixes).
 function taggedBlock(text) {
   const m = /^(Strata(?: Supervisor)? (?:info|error):)\s*(.*)$/s.exec(text || "");
   return m ? el("div", {}, el("b", {}, m[1]), el("div", {}, m[2])) : el("div", {}, text);
 }
-const updateInfo = (entry) => el("div", { class: "info-box" }, ...[entry.update.strata, entry.update.supervisor].map(taggedBlock));
+const updateInfo = (entry) => el("div", { class: "info-box" }, ...[entry.update.strata, entry.update.supervisor].filter(Boolean).map(taggedBlock));
 const configs = () => (state.models ? state.models.configs : []);
+// "<family folder>/<rest>": the rest is a file, a folder, or main/<build> (Qwen4 on Strata's main engine, 0.2.33).
+const splitName = (name) => { const i = name.indexOf("/"); return i < 0 ? [name, ""] : [name.slice(0, i), name.slice(i + 1)]; };
 const sizeOf = (entries) => entries.reduce((n, e) => n + e.size_bytes, 0);
 
 // `#/models/<entry name>` (the dashboard's "update available"): scroll to that entry and mark it for a few seconds.
@@ -61,16 +64,22 @@ export function modelFilesPage(focus = null) {
 
   /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs). */
   function updateButton(entry, blocked) {
+    const u = entry.update;
     if (updatingNow(entry)) {
-      return el("button", { class: "icon ok updating", title: UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
+      return el("button", { class: "icon ok updating", title: u.move ? MOVING_TITLE : UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
     }
-    return el("button", { class: "icon ok", title: blocked || "Update: download the newer file", disabled: Boolean(blocked),
-      onclick: () => update(entry) }, icon("download"));
+    // the move: greyed while Strata says it cannot start now (its note above says why)
+    const stop = blocked || (u.move && !u.ok ? "Strata cannot move it now; see its note." : "");
+    return el("button", { class: "icon ok", title: stop || (u.move ? "Move: prepare it once for Strata's faster engine" : "Update: download the newer file"),
+      disabled: Boolean(stop), onclick: () => update(entry) }, icon("download"));
   }
 
   async function update(entry) {
     const u = entry.update;
-    const text = u.tier
+    const text = u.move
+      ? `${u.strata ? u.strata + "\n\n" : ""}${u.supervisor}\n\nMove ${u.family} ${u.model} to Strata's main engine now? Strata makes `
+        + "its files for that engine once from the ones on the disk and then runs the model there; the run settings it had stay as a .bak file."
+      : u.tier
       ? `${u.strata}\n\n${u.supervisor}\n\nUpdate ${u.family} ${u.model} to the v3 file now? Strata updates its Qwen4 engine first `
         + `when needed, downloads v3 next to ${entry.name}, checks it and puts it in place; the v2 file is deleted last.`
       : `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
@@ -118,8 +127,10 @@ export function modelFilesPage(focus = null) {
 
   // One folder per family, listed file by file ("hy4-flash/Hy4-Flash-SQ-64.strata"); Hy4-Flash's Engram file is shared.
   function usesNativeFile(cfg, row, entry) {
-    const [folder, file] = entry.name.split("/");
+    const [folder, file] = splitName(entry.name);
     if (!folder || !file || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
+    // Qwen4's .strata build converted for Strata's main engine (probe field main_made, "main/compact")
+    if (row.native === "qwen4" && row.main_made && file === row.main_made) return true;
     const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
     // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
     // it), and the Loop file is there only with Loop on.
@@ -151,7 +162,7 @@ export function modelFilesPage(focus = null) {
 
   // Drafter files Strata no longer uses (Inkling-2-Mini 0.2.23: DSpark and mtp.safetensors gave way to DFlash 2).
   function retiredFile(entry) {
-    const [folder, file] = entry.name.split("/");
+    const [folder, file] = splitName(entry.name);
     return Boolean(file) && (state.models ? state.models.catalog.rows : []).some((r) =>
       String(r.folder || "").toLowerCase() === folder.toLowerCase() && (r.retired_files || []).includes(file));
   }
@@ -191,9 +202,9 @@ export function modelFilesPage(focus = null) {
     const out = [];
     const done = new Set();
     const folded = foldedGroups();
-    const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => e.name.split("/")[0]))];
+    const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => splitName(e.name)[0]))];
     for (const folder of folders) {
-      const inFolder = entries.filter((e) => e.name.split("/")[0] === folder);
+      const inFolder = entries.filter((e) => splitName(e.name)[0] === folder);
       const builds = nativeRows.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
       if (!builds.length) continue;
       const listedBy = filesListedBy(builds);
@@ -205,7 +216,9 @@ export function modelFilesPage(focus = null) {
         // UD-Q4_K_XL, trunk40-<build>.gguf for the others), so it goes with the build; the expert profile and the
         // draft layer folder are used by several builds and stay shared.
         if (row.native === "qwen4" && row.gguf_made) names.push(row.gguf_made.trunk);
-        const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
+        // its .strata builds: the folder setup converts them into for Strata's main engine (main/<build>, 0.2.32/0.2.33)
+        if (row.native === "qwen4" && row.main_made) names.push(row.main_made);
+        const own = inFolder.filter((e) => !done.has(e) && names.includes(splitName(e.name)[1]));
         if (!own.length) continue;
         own.forEach((e) => done.add(e));
         body.push(buildRow(row, own));
@@ -231,7 +244,8 @@ export function modelFilesPage(focus = null) {
         "data-key": `head:${key}` },
         el("span", { class: "caret" }, icon("caret")),
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
-        entries.some((e) => updatingNow(e)) ? badge("updating", "ok") : entries.some((e) => e.update) ? badge("update available", "ok") : null,
+        entries.some((e) => updatingNow(e)) ? badge(updateLabel(entries.find((e) => updatingNow(e)).update, true), "ok")
+          : entries.some((e) => e.update) ? badge(updateLabel(entries.find((e) => e.update).update, false), "ok") : null,
         entries.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
         badge(gib(sizeOf(entries) / GIB), "plain")),
       ...(isFolded ? [] : body)];
@@ -270,7 +284,7 @@ export function modelFilesPage(focus = null) {
     return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n"), "data-key": `build:${row.family}/${row.model}` },
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
-        el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
+        el("div", { class: "sub mono" }, own.map((e) => splitName(e.name)[1]).join(", ")),
         upd ? updateInfo(upd) : null,
         upd ? updateProgress(upd) : null),
       own.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,

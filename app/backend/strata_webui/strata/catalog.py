@@ -180,6 +180,20 @@ def gguf_made(kind, model):
         return {"trunk": mod.gguf_trunk_view(model), "mtp_rt": rt, "profile": mod.GGUF_PROFILE_FILE}
     except Exception:
         return None
+def main_made(kind, model):
+    # Qwen4-35B-A3B's .strata builds (Strata 0.2.32/0.2.33): the folder setup converts the build into for Strata's
+    # main engine, relative to the family folder (qwen4_family.main_paths: "main/compact"). None for the GGUF builds
+    # and every other family.
+    if kind != "qwen4":
+        return None
+    mod = family_module(kind)
+    try:
+        if model not in getattr(mod, "BUILDS", ()) or not hasattr(mod, "main_paths"):
+            return None
+        d = mod.main_paths("m", model)["dir"]
+        return os.path.relpath(str(d), "m").replace(os.sep, "/")
+    except Exception:
+        return None
 def build_files(kind, model):
     # Files of one build whose names do not carry the build id: UkisAI's Swift GGUFs (Strata 0.2.31) are downloaded
     # as "Swift-Qwen4-35B-A3B-GSQ-RCO-<quant>-00001-of-00002.gguf" for the build "UkisAI-GSQ-RCO-<quant>"
@@ -208,9 +222,30 @@ def tier_update(kind, model, size, nfit):
         return None
     hint = nfit.get("update_hint") if isinstance(nfit, dict) else None
     return {"file": name, "new_bytes": new_bytes, "hint": hint if isinstance(hint, str) and hint else None}
+def route_move(kind, model, size):
+    # Qwen4-35B-A3B Compact, Balanced, Ultra (Strata 0.2.33): an installed run config still on strata-q4-lite that
+    # Strata's route rule now sends to its main engine (AMD: RX 6000, 7000, 9000, Strix Halo). Only the desktop app's
+    # Load, `strata update` and `strata models move-to-main` move it; `strata launch` keeps it where it is. Strata's own
+    # check (route_move_cmd.check, qwen4_move.of_config): minutes, free disk, whether it can start now, its note when not.
+    if kind != "qwen4" or not size.get("installed"):
+        return None
+    mod = family_module(kind)
+    try:
+        from strata_cli import route_move_cmd
+        path = cat.installed_config(mod.TAG + str(model).lower())
+        info = route_move_cmd.check(path) if path else None
+        if not isinstance(info, dict) or not info.get("needed"):
+            return None
+        note = info.get("note")
+        return {"file": mod.MODEL_FILES[model], "minutes": info.get("minutes"), "need_gb": info.get("need_gb"),
+                "free_gb": info.get("free_gb"), "ok": bool(info.get("ok")), "note": note if isinstance(note, str) and note else None,
+                "pictures_dropped": bool(info.get("pictures_dropped"))}
+    except Exception:
+        return None  # an older Strata without the move
 def qwen4_dflash2(kind, model, nfit):
-    # Qwen4-35B-A3B (Strata 0.2.29): DFlash2 drafting is offered on NVIDIA cards from the RTX 20 series up, judged by the
-    # installed engine (qwen4_family.dflash2_ready). None where Strata cannot say (older Strata, other families).
+    # Qwen4-35B-A3B (Strata 0.2.29): whether DFlash2 drafting can be chosen, judged by Strata with the card and the
+    # installed engine (qwen4_family.dflash2_ready; 0.2.33: also AMD by card class, Pascal/Volta, Intel, the Mac).
+    # None where Strata cannot say (older Strata, other families).
     if kind != "qwen4":
         return None
     if isinstance(nfit, dict) and isinstance(nfit.get("dflash2_ready"), bool):
@@ -222,11 +257,19 @@ def qwen4_dflash2(kind, model, nfit):
         return bool(mod.dflash2_ready(model, nfit.get("backend") if isinstance(nfit, dict) else None))
     except Exception:
         return None
+def qwen4_dflash2_lines(kind, nfit):
+    # Strata 0.2.33: the one line its Drafting menu shows beside DFlash2 (strata_mcp.py fit row): dflash2_note why it
+    # cannot be chosen here, dflash2_hint where it can but was measured slower. Passed on unchanged; None when absent.
+    if kind != "qwen4" or not isinstance(nfit, dict):
+        return None, None
+    note, hint = nfit.get("dflash2_note"), nfit.get("dflash2_hint")
+    return (note if isinstance(note, str) and note else None), (hint if isinstance(hint, str) and hint else None)
 def qwen4_engine(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.28): whether a build reads pictures and how many requests it serves at once depend on
     # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and parallel_offered.
     # The .strata builds take up to PARALLEL_MAX on strata-q4-lite (AMD) and MAIN_PARALLEL_MAX on the main engine (NVIDIA,
-    # 0.2.32); the GGUF builds and older engines one at a time.
+    # 0.2.32); the GGUF builds and older engines one at a time. On AMD 0.2.33 runs one request on the main engine and
+    # several still on strata-q4-lite (qwen4_family.parallel_offered), so the limit there stays PARALLEL_MAX.
     if kind != "qwen4":
         return None, None
     mod = family_module(kind)
@@ -237,7 +280,7 @@ def qwen4_engine(kind, model, nfit):
         pictures = None
     try:
         # Strata 0.2.32: on NVIDIA the .strata builds run on the main strata engine, which takes at most
-        # MAIN_PARALLEL_MAX (8); strata-q4-lite (AMD) keeps PARALLEL_MAX
+        # MAIN_PARALLEL_MAX (8); on AMD several requests run on strata-q4-lite, which keeps PARALLEL_MAX
         if hasattr(mod, "main_parallel_offered") and mod.main_parallel_offered(model, backend):
             parallel = int(mod.MAIN_PARALLEL_MAX)
         else:
@@ -282,6 +325,7 @@ for fam in cat.strata.model_table(hw):
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "tier_update": tier_update(kind, size.get("model"), size, nfit),
+            "route_move": route_move(kind, size.get("model"), size),
             "build_files": build_files(kind, size.get("model")),
             # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
@@ -290,7 +334,9 @@ for fam in cat.strata.model_table(hw):
             "manual_download": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "gguf_made": gguf_made(kind, size.get("model")),
+            "main_made": main_made(kind, size.get("model")),
             "dflash2": qwen4_dflash2(kind, size.get("model"), nfit),
+            "dflash2_note": qwen4_dflash2_lines(kind, nfit)[0], "dflash2_hint": qwen4_dflash2_lines(kind, nfit)[1],
             "folder": str(fam.get("family") or "") if kind
                 else (families.get(fam.get("family")) or {}).get("tag", "") + str(size.get("model") or ""),
             "contexts": contexts,

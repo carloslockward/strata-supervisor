@@ -160,8 +160,8 @@ class _Launch:
     started: float
     exit_code: int | None = None
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
-    what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
-    progress: dict | None = None   # tier_update(): the last figures of `strata models update` (install_state())
+    what: str = "setup"        # install runs only: "setup" (install()), "tier" (tier_update()) or "move" (route_move())
+    progress: dict | None = None   # tier_update(), route_move(): Strata's last figures (install_state())
 
 
 class Launcher:
@@ -403,9 +403,38 @@ class Launcher:
             self._install = install
         threading.Thread(target=self._follow_tier_update, args=(install, self._install_output), daemon=True).start()
 
+    def route_move(self, label: str, model: str) -> None:
+        """Move an installed Qwen4-35B-A3B Compact, Balanced or Ultra from strata-q4-lite to Strata's main engine, in
+        the background: `strata models move-to-main <model> --output jsonl` (strata_cli/route_move_cmd.py, Strata
+        0.2.33), the same code as the desktop app's first Load and `strata update`. It converts the files that are on
+        the disk once (nothing is downloaded) and writes the run config only when that worked (the earlier one stays
+        as .bak). `strata launch` does not do it. Same rules as install(): only while nothing is loaded."""
+        with self._lock:
+            if self._busy or self.launch_running() or self._active is not None:
+                raise LaunchError("A model is loaded or loading. Unload it first.")
+            if self.install_running():
+                raise LaunchError("Strata's setup is already updating model files.")
+            args = [self._strata, "models", "move-to-main", model, "--output", "jsonl"]
+            env = dict(self._env)
+            env.pop("STRATA_LAUNCH_KEY", None)
+            self._install_output = deque(maxlen=OUTPUT_LINES)
+            self._output = self._install_output
+            self._output_label = f"move of {label}"
+            try:
+                process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           text=True, errors="replace", env=env, start_new_session=True)
+            except OSError as exc:
+                raise LaunchError(f"Could not start Strata's `strata models move-to-main`: {exc}") from exc
+            install = _Launch(label, process, self._clock(), what="move")
+            self._install = install
+        threading.Thread(target=self._follow_tier_update, args=(install, self._install_output), daemon=True).start()
+
     def _follow_tier_update(self, launch: _Launch, out: deque) -> None:
-        """Turn the JSON lines of `strata models update` into log lines; its result decides the error. The command
-        ends with exit code 0 also when the update failed: then the result has updated false and Strata's note."""
+        """Turn the JSON lines of `strata models update` or `strata models move-to-main` into log lines; its result
+        decides the error. Both end with exit code 0 also when they failed: then the result has updated (moved) false
+        and Strata's note."""
+        command = "strata models move-to-main" if launch.what == "move" else "strata models update"
+        done_key = "moved" if launch.what == "move" else "updated"
         assert launch.process.stdout is not None
         result: dict | None = None
         shown = -1
@@ -422,7 +451,7 @@ class Launcher:
                     continue
                 kind = event.get("event")
                 if kind == "progress" and isinstance(event.get("done"), int) and isinstance(event.get("total"), int) and event["total"] > 0:
-                    launch.progress = {"label": "Checking the v3 file" if checking else str(event.get("step") or "Updating").rstrip("…. "),
+                    launch.progress = {"label": "Checking the v3 file" if checking and launch.what == "tier" else str(event.get("step") or "Updating").rstrip("…. "),
                                        "done": event["done"], "total": event["total"]}
                     pct = event["done"] * 100 // event["total"]
                     if pct // 5 != shown // 5 or event["done"] >= event["total"]:   # one log line per 5 %
@@ -436,19 +465,19 @@ class Launcher:
                     result = event
                     out.append("[result] " + json.dumps({k: v for k, v in event.items() if k not in ("schema_version", "ok", "event")}))
                 elif event.get("ok") is False:
-                    result = {"updated": False, "note": str((event.get("error") or {}).get("message") or "")}
+                    result = {done_key: False, "note": str((event.get("error") or {}).get("message") or "")}
                     out.append(f"strata: {result['note']}")
                 else:
                     out.append(line)
         launch.exit_code = launch.process.wait()
-        out.append(f"[strata models update ended with exit code {launch.exit_code}]")
-        if result is not None and not result.get("updated") and result.get("needed", True) is not False:
-            launch.error = str(result.get("note") or "") or "The update did not finish; the log says more."
+        out.append(f"[{command} ended with exit code {launch.exit_code}]")
+        if result is not None and not result.get(done_key) and result.get("needed", True) is not False:
+            launch.error = str(result.get("note") or "") or f"`{command}` did not finish; the log says more."
             launch.exit_code = launch.exit_code or 1   # the page tells a finished update by exit code 0
         elif launch.exit_code:
-            launch.error = failure_message(list(out), launch.exit_code, "strata models update")
+            launch.error = failure_message(list(out), launch.exit_code, command)
         elif result is None:
-            launch.error = "`strata models update` gave no result; the log says more."
+            launch.error = f"`{command}` gave no result; the log says more."
             launch.exit_code = 1
 
     def install_state(self) -> dict:
@@ -458,7 +487,7 @@ class Launcher:
             return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": [], "what": None}
         return {"label": install.name, "started": install.started, "running": install.process.poll() is None, "exit_code": install.exit_code,
                 "error": install.error, "lines": list(self._install_output)[-40:], "what": install.what,
-                "progress": install.progress if install.what == "tier" else setup_progress(list(self._install_output)[-20:])}
+                "progress": install.progress if install.what in ("tier", "move") else setup_progress(list(self._install_output)[-20:])}
 
     def _follow(self, launch: _Launch, out: deque | None = None, what: str = "strata launch") -> None:
         assert launch.process.stdout is not None
