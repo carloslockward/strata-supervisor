@@ -1,7 +1,7 @@
 // The frame around every page: sidebar, top bar, banners, breadcrumb, and the offline mark of the tab.
 import { state } from "./state.js";
 import { api, refreshModels } from "./api.js";
-import { $, el, icon, go, banner } from "./dom.js";
+import { $, el, icon, go, banner, patch } from "./dom.js";
 import { modelState, stateText, unloadActive } from "./model-state.js";
 
 // A small icon button at the right end of a sidebar link. It does its own thing instead of following the link.
@@ -30,8 +30,8 @@ export function renderShell() {
   const first = location.hash.slice(2).split("/")[0];
   const route = ["configs", "models", "new", "logs", "hardware"].includes(first) ? first : "dashboard";
   document.querySelectorAll(".nav[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
-  $("model-nav").replaceChildren(...(state.models ? state.models.configs : []).map((c) =>
-    el("a", { class: "nav" + (onConfigPage(c.name) ? " active" : ""), href: `#/configs/${c.name}`, title: c.name },
+  patch($("model-nav"), ...(state.models ? state.models.configs : []).map((c) =>
+    el("a", { class: "nav" + (onConfigPage(c.name) ? " active" : ""), href: `#/configs/${c.name}`, title: c.name, "data-key": c.name },
       el("span", { class: "dot " + modelState(c.name) }), el("span", { class: "name" }, c.name),
       navAction("edit", "Settings", () => go(`#/configs/${c.name}/settings`)),
       navAction("trash", "Delete", () => deleteConfig(c.name)))));
@@ -51,18 +51,17 @@ function renderTopBar() {
   $("top-state").className = "badge " + (updating ? "loading" : st);
   $("top-state").textContent = updating ? `updating ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
   // Cancel or unload from every page, not only from the model's own page (DESIGN.md, section 3, point 10).
-  const label = st === "unloading" ? "Unloading…" : st === "loading" ? "Cancel loading" : "Unload";
-  $("top-action").replaceChildren(...(m.active && st !== "stopped" ? [el("button", { class: "danger", title: label,
-    disabled: st === "unloading", onclick: unloadActive }, icon("stop"), label)] : []));
+  const label = st === "unloading" || state.pendingUnload ? "Unloading…" : st === "loading" ? "Cancel loading" : "Unload";
+  patch($("top-action"), ...(m.active && st !== "stopped" ? [el("button", { class: "danger", title: label,
+    disabled: st === "unloading" || state.pendingUnload, onclick: unloadActive }, icon("stop"), label)] : []));
 }
 
 function renderBanners() {
   const status = state.status;
   const m = status.model;
   const run = status.update_run || {};
-  const box = $("banners");
-  box.replaceChildren();
-  const add = (kind, text) => box.append(banner(kind, text));
+  const list = [];
+  const add = (kind, text) => list.push(banner(kind, text));
   status.checks.errors.forEach((t) => add("error", t));
   if (status.placeholder.error && !m.active) add("error", status.placeholder.error);
   if (status.gpu_error) add("error", status.gpu_error);
@@ -78,6 +77,7 @@ function renderBanners() {
   if (result && result.state !== "stopped") {
     add("error", `Strata error: Unload did not finish: the model is ${result.state}. A new model can be loaded only after it is stopped.`);
   }
+  patch($("banners"), ...list);
 }
 
 export function setCrumb(...parts) {

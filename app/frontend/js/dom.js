@@ -27,11 +27,23 @@ export const ICONS = {
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 
+// Handlers given to el() ("onclick", ...) are kept in node.__on and called through one listener per event type, so
+// patch() can hand an element on the page the handlers of its newer copy (they see the newer data).
+function onEvent(e) {
+  const fn = this.__on && this.__on[e.type];
+  return fn ? fn.call(this, e) : undefined;
+}
+function setHandler(node, type, fn) {
+  if (!node.__on) node.__on = {};
+  if (!(type in node.__on)) node.addEventListener(type, onEvent);
+  node.__on[type] = fn;
+}
+
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "class") node.className = v;
-    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (k.startsWith("on")) setHandler(node, k.slice(2), v);
     else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? "" : v);
   }
   for (const child of children.flat()) {
@@ -39,6 +51,83 @@ export function el(tag, attrs = {}, ...children) {
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return node;
+}
+
+// ---- patch: bring what is on the page up to date with a newly built copy, changing only what differs
+//
+// The pages build their content from the data on every poll. Putting those new elements in place of the old ones made
+// every button a new one each poll: a click whose press and release fell on two different elements was lost (user,
+// 2026-12-16). patch() keeps the elements on the page and changes only text, attributes and classes that differ; a
+// part that is the same is not touched at all. Children are matched by data-key where a list sets one (rows of
+// configs, files, cards), else by their place. Left alone on purpose: what the person changed (the value of a field,
+// an open <details>) and the classes set while dragging or for a short mark (TRANSIENT).
+
+const TRANSIENT = ["dragging", "drop-here", "focused"];
+const keyOf = (n) => (n.nodeType === 1 && n.hasAttribute("data-key") ? n.getAttribute("data-key") : null);
+const sameKind = (a, b) => a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.tagName === b.tagName && a.namespaceURI === b.namespaceURI));
+
+function patchAttributes(old, now) {
+  for (const a of [...old.attributes]) {
+    if (now.hasAttribute(a.name)) continue;
+    if (a.name === "open" && old.tagName === "DETAILS") continue;   // opened or closed by the person
+    old.removeAttribute(a.name);
+  }
+  for (const a of [...now.attributes]) {
+    let v = a.value;
+    if (a.name === "class") v = [v, ...TRANSIENT.filter((c) => old.classList.contains(c) && !now.classList.contains(c))].filter(Boolean).join(" ");
+    if (old.getAttribute(a.name) !== v) old.setAttribute(a.name, v);
+  }
+  // A bar (meter()) glides from where it stands to its new width: set the width it should reach last.
+  const to = now.getAttribute("data-to");
+  if (to !== null) {
+    old.style.width = `${to}%`;
+    const key = now.getAttribute("data-bar");
+    if (key !== null) lastBar.set(key, { fill: old, target: Number(to) });
+  }
+}
+
+function patchNode(old, now) {
+  if (old.nodeType !== 1) {
+    if (old.nodeValue !== now.nodeValue) old.nodeValue = now.nodeValue;
+    return;
+  }
+  patchAttributes(old, now);
+  if (now.__on) for (const [type, fn] of Object.entries(now.__on)) setHandler(old, type, fn);
+  if (old.__on) for (const type of Object.keys(old.__on)) if (!now.__on || !(type in now.__on)) old.__on[type] = null;
+  patchList(old, [...now.childNodes]);
+}
+
+function patchList(parent, wanted) {
+  const olds = [...parent.childNodes];
+  const keyed = new Map();
+  for (const n of olds) { const k = keyOf(n); if (k !== null && !keyed.has(k)) keyed.set(k, n); }
+  const plain = olds.filter((n) => keyOf(n) === null);
+  let next = 0;
+  const result = wanted.map((n) => {
+    const k = keyOf(n);
+    let old = null;
+    if (k !== null) { old = keyed.get(k) || null; keyed.delete(k); }
+    else if (next < plain.length) old = plain[next++];
+    if (old && sameKind(old, n)) { patchNode(old, n); return old; }
+    return n;
+  });
+  const keep = new Set(result);
+  for (const n of olds) if (!keep.has(n)) n.remove();
+  result.forEach((n, i) => { if (parent.childNodes[i] !== n) parent.insertBefore(n, parent.childNodes[i] || null); });
+}
+
+/** Make `parent`'s children look like `children` (nodes, text, null left out), changing only what differs. */
+export function patch(parent, ...children) {
+  const wanted = children.flat().filter((c) => c !== null && c !== undefined && c !== false)
+    .map((c) => (c instanceof Node ? c : document.createTextNode(String(c))));
+  patchList(parent, wanted);
+}
+
+/** Make the element `old` look like `now` (same tag), keeping `old` on the page. Returns the element that is shown. */
+export function patchElement(old, now) {
+  if (!sameKind(old, now)) { old.replaceWith(now); return now; }
+  patchNode(old, now);
+  return old;
 }
 
 export function icon(name) {
@@ -113,7 +202,7 @@ export function meter(pct, key) {
   const target = clampPct(pct);
   const before = key !== undefined ? lastBar.get(key) : undefined;
   const from = before ? (shownPct(before.fill) ?? before.target) : target;
-  const fill = el("div", { style: `width:${from.toFixed(1)}%` });
+  const fill = el("div", { style: `width:${from.toFixed(1)}%`, "data-to": target.toFixed(1), "data-bar": key });
   if (key !== undefined) {
     lastBar.set(key, { fill, target });
     // two frames: the bar must be in the page with its start width before the change, or nothing animates

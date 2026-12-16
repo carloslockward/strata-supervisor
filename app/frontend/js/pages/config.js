@@ -1,7 +1,7 @@
 // One config's page: its header with load and progress, and the tabs Overview, Chat, Logs and Settings.
 import { state, backend } from "../state.js";
 import { api } from "../api.js";
-import { el, badge, banner, card, cardHead, facts } from "../dom.js";
+import { el, badge, banner, card, cardHead, facts, patch, patchElement } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, draftingOf, familyOptionText,
   ramModeLabel, reserveText, titleOf } from "../catalog.js";
@@ -33,12 +33,12 @@ export function configPage(name, tab) {
 
   function updateHeader() {
     const st = modelState(name);
-    head.replaceWith(head = cardHead({ title: titleOf(entry.config, name), big: true, extra: [
+    head = patchElement(head, cardHead({ title: titleOf(entry.config, name), big: true, extra: [
       el("span", { class: "mono muted" }, name), picturesBadge(entry.config), stateBadge(st), el("div", { class: "grow" }), loadButton(name, true)] }));
     const prog = st === "loading" ? progressOf(state.activeLaunch) : null;
     const own = st === "loading" ? ownDownload() : null;
     headProgress.classList.toggle("hidden", !prog && !own);
-    if (prog || own) headProgress.replaceChildren(progressBlock(prog, own));
+    if (prog || own) patch(headProgress, progressBlock(prog, own));
   }
   updateHeader();
   const inner = tab === "logs" ? configLogsTab(body, name) : tab === "settings" ? settingsForm(body, name, entry)
@@ -83,9 +83,9 @@ function overviewTab(body, name, entry) {
     memHint.textContent = !measured ? "not loaded yet" : live ? "measured: running now" : `measured: last run, ${m.started || "?"}`;
     if (est && est.native) {
       if (!measured) memHint.textContent = "Strata's figures";
-      memBody.replaceChildren(...nativeMemory(est, m, Boolean(measured), engine));
+      patch(memBody, ...nativeMemory(est, m, Boolean(measured), engine));
     } else {
-      memBody.replaceChildren(...flashMemory(est, m, cfg, live));
+      patch(memBody, ...flashMemory(est, m, cfg, live));
     }
   }
   async function loadMeasured() {

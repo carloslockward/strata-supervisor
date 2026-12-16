@@ -1,6 +1,6 @@
 // The Model configs page: every saved config in one list.
 import { state } from "../state.js";
-import { el, icon, go, badge, banner, cardHead, meter } from "../dom.js";
+import { el, icon, go, badge, banner, cardHead, meter, patch, patchElement } from "../dom.js";
 import { titleOf, ramModeLabel, catalogRow } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, offeredBadge, loadButton, unloadActive } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
@@ -14,7 +14,7 @@ export function configsPage() {
   function configRow(c) {
     const st = modelState(c.name);
     const prog = st === "loading" ? progressOf(state.activeLaunch) : null;
-    return el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`) },
+    return el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), "data-key": c.name },
       el("div", { class: "grow" },
         el("div", { class: "title" }, titleOf(c.config, c.name)),
         el("div", { class: "sub" }, c.error ? el("span", { class: "error-text" }, c.error)
@@ -33,7 +33,7 @@ export function configsPage() {
     const status = state.status;
     const list = state.models ? state.models.configs : [];
     const ready = list.filter((c) => modelState(c.name) === "ready").length;
-    head.replaceWith(head = cardHead({ title: "Model configs", extra: [
+    head = patchElement(head, cardHead({ title: "Model configs", extra: [
       el("span", { class: "count" }, `(${list.length})`),
       ready ? badge("1 ready", "ok") : badge("none loaded"),
       el("div", { class: "grow" }),
@@ -44,7 +44,7 @@ export function configsPage() {
       `Ignored in /config/models: ${ignored.join(", ")}. Model names use lowercase letters, digits, '-' and '_' and start `
       + "with a letter. Rename the file to use it.")) : null;
     const items = list.length ? list.map(configRow) : [el("div", { class: "empty" }, "No model configs yet. Use “New config”.")];
-    rows.replaceChildren(...[...items, ignoredNote].filter(Boolean));
+    patch(rows, ...items, ignoredNote);
   }
   update();
   return { update };
