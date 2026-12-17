@@ -229,6 +229,8 @@ template asks for are welcome and get looked at; feature requests too, but witho
 For problems with Strata itself (model quality, speed, engine crashes), please check the
 [Strata repository](https://github.com/Niko1221/Strata) first.
 
+Build with usage of AI (Claude, Local AI Models).
+
 ## License
 
 Copyright (c) 2026 sognix, MIT License, see [`LICENSE`](LICENSE).
