@@ -176,9 +176,13 @@ class StartupTest(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(kept.exists())
         self.assertTrue(broken.exists())
-        removed = [n for n in report.notes if "run settings" in n]
+        removed = [n for n in report.current_notes() if "run settings" in n]
         self.assertEqual(len(removed), 1)
         self.assertIn("strata-old.json", removed[0])
+        self.assertTrue(removed[0].startswith("Strata Supervisor info: "))
+        # once Strata wrote the file again (the model's next load), the note no longer applies and goes
+        stale.write_text(json.dumps({"engine": {"path": "/opt/strata/components/engine/new-124/bin"}}))
+        self.assertFalse([n for n in report.current_notes() if "run settings" in n])
 
     def test_not_mounted_warns(self) -> None:
         self.write_mounts()

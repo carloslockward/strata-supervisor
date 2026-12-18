@@ -22,7 +22,15 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.2&#xD;
+  <Changes>### v1.1.3&#xD;
+- [BUG] Fixed an issue where a startup note about removed run settings could stay after Strata wrote the file again.&#xD;
+- [NEW] Startup notes about removed run settings now say Strata writes them again at the next load of that model.&#xD;
+- [NEW] Qwen4 .strata builds on AMD now show a maximum of 8 parallel requests.&#xD;
+- [NEW] Qwen4 models no longer show a faster engine available badge or move button on the Models page.&#xD;
+- [NEW] The top bar and banners no longer show moving states for Qwen4 model moves.&#xD;
+- Built on Strata 0.2.34.&#xD;
+&#xD;
+### v1.1.2&#xD;
 - [NEW] Qwen4-35B-A3B models on AMD that Strata can run on its faster main engine now show a faster engine available badge on the dashboard and config pages.&#xD;
 - [NEW] The Models page can move those Qwen4 models to the faster main engine when no model is loaded, with progress, moving badges, and completion messages.&#xD;
 - [NEW] The top bar and banners now say moving when a Qwen4 model is being moved to the faster main engine.&#xD;

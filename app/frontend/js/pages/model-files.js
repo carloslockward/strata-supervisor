@@ -8,7 +8,6 @@ import { setCrumb, showView, addNote } from "../shell.js";
 import { offeredBadge, updateLabel } from "../model-state.js";
 
 const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
-const MOVING_TITLE = "Moving: Strata prepares the model for its faster engine";
 
 // "Strata info: text" as two lines: who says it, bold, then the text (core/messages.py prefixes).
 function taggedBlock(text) {
@@ -64,22 +63,16 @@ export function modelFilesPage(focus = null) {
 
   /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs). */
   function updateButton(entry, blocked) {
-    const u = entry.update;
     if (updatingNow(entry)) {
-      return el("button", { class: "icon ok updating", title: u.move ? MOVING_TITLE : UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
+      return el("button", { class: "icon ok updating", title: UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
     }
-    // the move: greyed while Strata says it cannot start now (its note above says why)
-    const stop = blocked || (u.move && !u.ok ? "Strata cannot move it now; see its note." : "");
-    return el("button", { class: "icon ok", title: stop || (u.move ? "Move: prepare it once for Strata's faster engine" : "Update: download the newer file"),
-      disabled: Boolean(stop), onclick: () => update(entry) }, icon("download"));
+    return el("button", { class: "icon ok", title: blocked || "Update: download the newer file",
+      disabled: Boolean(blocked), onclick: () => update(entry) }, icon("download"));
   }
 
   async function update(entry) {
     const u = entry.update;
-    const text = u.move
-      ? `${u.strata ? u.strata + "\n\n" : ""}${u.supervisor}\n\nMove ${u.family} ${u.model} to Strata's main engine now? Strata makes `
-        + "its files for that engine once from the ones on the disk and then runs the model there; the run settings it had stay as a .bak file."
-      : u.tier
+    const text = u.tier
       ? `${u.strata}\n\n${u.supervisor}\n\nUpdate ${u.family} ${u.model} to the v3 file now? Strata updates its Qwen4 engine first `
         + `when needed, downloads v3 next to ${entry.name}, checks it and puts it in place; the v2 file is deleted last.`
       : `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
@@ -244,8 +237,8 @@ export function modelFilesPage(focus = null) {
         "data-key": `head:${key}` },
         el("span", { class: "caret" }, icon("caret")),
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
-        entries.some((e) => updatingNow(e)) ? badge(updateLabel(entries.find((e) => updatingNow(e)).update, true), "ok")
-          : entries.some((e) => e.update) ? badge(updateLabel(entries.find((e) => e.update).update, false), "ok") : null,
+        entries.some((e) => updatingNow(e)) ? badge(updateLabel(true), "ok")
+          : entries.some((e) => e.update) ? badge(updateLabel(false), "ok") : null,
         entries.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
         badge(gib(sizeOf(entries) / GIB), "plain")),
       ...(isFolded ? [] : body)];

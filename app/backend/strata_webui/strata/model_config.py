@@ -54,10 +54,10 @@ LING = "ling-3.2-air"
 QWEN4 = "qwen4-35b-a3b"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
-# (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 64 (qwen4_family.PARALLEL_MAX, Strata 0.2.28: its
-# .strata builds on strata-q4-lite, AMD; since 0.2.32 at most 8 on NVIDIA's main engine, MAIN_PARALLEL_MAX, which the form
-# takes from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 64}
+# (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 8 (qwen4_family.MAIN_PARALLEL_MAX: its .strata
+# builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
+# from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); the others up to 8.
+MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,

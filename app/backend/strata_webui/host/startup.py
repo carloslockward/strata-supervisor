@@ -77,6 +77,9 @@ class Report:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Run settings of Strata removed at start (path, note): the note stands only until Strata writes the file again at
+    # the model's next load (user, 2026-12-18: a message goes once it no longer applies). current_notes() filters.
+    removed_run_configs: list[tuple[Path, str]] = field(default_factory=list)
     backend: str | None = None
     engine_usable: bool = False
     memory_limit_bytes: int | None = None
@@ -87,6 +90,11 @@ class Report:
     @property
     def can_load(self) -> bool:
         return not self.errors
+
+    def current_notes(self) -> list[str]:
+        """The notes of the start checks that still apply: every one of `notes`, and a removed run settings file's
+        only while Strata has not written that file again."""
+        return self.notes + [note for path, note in self.removed_run_configs if not path.exists()]
 
 
 # Runs a command given as an argument list and returns (exit code, stdout). Never a shell.
@@ -187,10 +195,10 @@ def _drop_stale_run_configs(paths: Paths, report: Report) -> None:
         except OSError as exc:
             report.warnings.append(f"Could not remove {run_config.name}, which names {missing} that this image does not have ({exc}).")
             continue
-        report.notes.append(
-            f"Removed the run settings {run_config.name}: they name {missing}, which this image does not have "
-            "(made by an image for another card or engine version). Strata writes them again; the model files are kept."
-        )
+        report.removed_run_configs.append((run_config, (
+            f"{SUPERVISOR_INFO} Removed the run settings {run_config.name}: they name {missing}, which this image does "
+            "not have (made by an image for another card or engine version). Strata writes them again at the next load "
+            "of that model; the model files are kept.")))
 
 
 def _clear_lost_runtimes(paths: Paths, runner: Runner, report: Report) -> None:

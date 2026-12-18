@@ -159,46 +159,5 @@ class TierUpdateMarkTest(unittest.TestCase):
         self.assertNotIn("update", entries[1])
 
 
-class RouteMoveMarkTest(unittest.TestCase):
-    """Strata 0.2.33: a Qwen4 .strata build still on strata-q4-lite (AMD) gets the button on its own file; a newer v3
-    file comes first, and Strata's note is passed on when the move cannot start."""
-
-    def mark(self, rows):
-        from types import SimpleNamespace
-        from strata_webui.web.api import AppState
-        stub = SimpleNamespace(_catalog_cache=SimpleNamespace(get=lambda: {"rows": rows}))
-        entries = [{"name": "qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "kind": "file"},
-                   {"name": "qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q4.gguf", "kind": "file"}]
-        AppState._mark_updates(stub, entries)
-        return entries
-
-    def row(self, **extra):
-        return {"family": "qwen4-35b-a3b", "model": "Compact", "folder": "qwen4-35b-a3b", "installed": True, "update": False,
-                "old_files": [], "files": [], "route_move": {"file": "Qwen4-35B-A3B-Compact.strata", "minutes": 2, "need_gb": 9.7,
-                                                            "free_gb": 476.5, "ok": True, "note": None, "pictures_dropped": False}, **extra}
-
-    def test_move_is_marked(self) -> None:
-        entries = self.mark([self.row()])
-        up = entries[0]["update"]
-        self.assertEqual((up["model"], up["move"], up["ok"], up["strata"]), ("Compact", True, True, None))
-        self.assertIn("about 2 min, 9.7 GB of disk", up["supervisor"])
-        self.assertIn("strata models move-to-main", up["supervisor"])
-        self.assertNotIn("update", entries[1])
-
-    def test_note_when_it_cannot_start(self) -> None:
-        note = "The faster engine needs 15 GB of free disk space once, and 3 GB is free on /data."
-        row = self.row()
-        row["route_move"] = {**row["route_move"], "ok": False, "note": note}
-        up = self.mark([row])[0]["update"]
-        self.assertFalse(up["ok"])
-        self.assertEqual(up["strata"], "Strata info: " + note)
-
-    def test_v3_update_first(self) -> None:
-        row = self.row(update=True, tier_update={"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 15_262_613_504, "hint": None})
-        up = self.mark([row])[0]["update"]
-        self.assertTrue(up["tier"])
-        self.assertNotIn("move", up)
-
-
 if __name__ == "__main__":
     unittest.main()
