@@ -28,7 +28,7 @@ PYTHON_BIN = Path("/opt/strata/terminal/python/bin/python3")
 
 
 def print_report(report: Report) -> None:
-    for note in report.notes:
+    for note in report.current_notes():
         log("[i]", note)
     for warning in report.warnings:
         log("[!]", warning)

@@ -222,26 +222,6 @@ def tier_update(kind, model, size, nfit):
         return None
     hint = nfit.get("update_hint") if isinstance(nfit, dict) else None
     return {"file": name, "new_bytes": new_bytes, "hint": hint if isinstance(hint, str) and hint else None}
-def route_move(kind, model, size):
-    # Qwen4-35B-A3B Compact, Balanced, Ultra (Strata 0.2.33): an installed run config still on strata-q4-lite that
-    # Strata's route rule now sends to its main engine (AMD: RX 6000, 7000, 9000, Strix Halo). Only the desktop app's
-    # Load, `strata update` and `strata models move-to-main` move it; `strata launch` keeps it where it is. Strata's own
-    # check (route_move_cmd.check, qwen4_move.of_config): minutes, free disk, whether it can start now, its note when not.
-    if kind != "qwen4" or not size.get("installed"):
-        return None
-    mod = family_module(kind)
-    try:
-        from strata_cli import route_move_cmd
-        path = cat.installed_config(mod.TAG + str(model).lower())
-        info = route_move_cmd.check(path) if path else None
-        if not isinstance(info, dict) or not info.get("needed"):
-            return None
-        note = info.get("note")
-        return {"file": mod.MODEL_FILES[model], "minutes": info.get("minutes"), "need_gb": info.get("need_gb"),
-                "free_gb": info.get("free_gb"), "ok": bool(info.get("ok")), "note": note if isinstance(note, str) and note else None,
-                "pictures_dropped": bool(info.get("pictures_dropped"))}
-    except Exception:
-        return None  # an older Strata without the move
 def qwen4_dflash2(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.29): whether DFlash2 drafting can be chosen, judged by Strata with the card and the
     # installed engine (qwen4_family.dflash2_ready; 0.2.33: also AMD by card class, Pascal/Volta, Intel, the Mac).
@@ -266,10 +246,9 @@ def qwen4_dflash2_lines(kind, nfit):
     return (note if isinstance(note, str) and note else None), (hint if isinstance(hint, str) and hint else None)
 def qwen4_engine(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.28): whether a build reads pictures and how many requests it serves at once depend on
-    # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and parallel_offered.
-    # The .strata builds take up to PARALLEL_MAX on strata-q4-lite (AMD) and MAIN_PARALLEL_MAX on the main engine (NVIDIA,
-    # 0.2.32); the GGUF builds and older engines one at a time. On AMD 0.2.33 runs one request on the main engine and
-    # several still on strata-q4-lite (qwen4_family.parallel_offered), so the limit there stays PARALLEL_MAX.
+    # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and main_parallel_offered.
+    # The .strata builds take up to MAIN_PARALLEL_MAX on the main engine (NVIDIA since 0.2.32, AMD since 0.2.34, which
+    # dropped strata-q4-lite); the GGUF builds and older engines one at a time.
     if kind != "qwen4":
         return None, None
     mod = family_module(kind)
@@ -279,12 +258,7 @@ def qwen4_engine(kind, model, nfit):
     except Exception:
         pictures = None
     try:
-        # Strata 0.2.32: on NVIDIA the .strata builds run on the main strata engine, which takes at most
-        # MAIN_PARALLEL_MAX (8); on AMD several requests run on strata-q4-lite, which keeps PARALLEL_MAX
-        if hasattr(mod, "main_parallel_offered") and mod.main_parallel_offered(model, backend):
-            parallel = int(mod.MAIN_PARALLEL_MAX)
-        else:
-            parallel = int(mod.PARALLEL_MAX) if mod.parallel_offered(model, backend) else 1
+        parallel = int(mod.MAIN_PARALLEL_MAX) if mod.main_parallel_offered(model, backend) else 1
     except Exception:
         parallel = None
     return pictures, parallel
@@ -325,7 +299,6 @@ for fam in cat.strata.model_table(hw):
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "tier_update": tier_update(kind, size.get("model"), size, nfit),
-            "route_move": route_move(kind, size.get("model"), size),
             "build_files": build_files(kind, size.get("model")),
             # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load

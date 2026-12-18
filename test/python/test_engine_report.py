@@ -73,10 +73,7 @@ class EngineReportTest(unittest.TestCase):
         self.assertEqual(all_vram, {"vram_experts_gib": 19.8, "ram_experts_gib": 0.0})
 
     def test_qwen4_and_ling_lines(self) -> None:
-        # strata-q4-lite: the line of a local run (Strata 0.2.27, Qwen4 Compact); strata-ling32: worded as its source prints it
-        q4 = engine_report.parse(["experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory (0.00 GiB), ranked by STRP profile; card free before 20.17 GiB (elastic)"])
-        self.assertEqual(q4, {"vram_experts_gib": 8.0, "ram_experts_gib": 0.0})
-        # Qwen4 on the main engine (NVIDIA, Strata 0.2.32): worded as its source prints it
+        # Qwen4 on the main engine (every card since Strata 0.2.34): worded as its source prints it; strata-ling32 the same
         main = engine_report.parse(["strata generate: expert cache 5120 slots, 9.75 GiB of VRAM; policy is",
                                     "strata generate: Q4S page-locked tier: 4096 experts (1024 without a slot, then the coldest the prompt path "
                                     "borrows; 4096 asked), 6.50 GiB of RAM, 3.1 s; the decode window reads the misses over PCIe"])

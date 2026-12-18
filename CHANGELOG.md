@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.3] - 2026-12-18
+
+Built on Strata `0.2.34`.
+
+- [BUG] Fixed an issue where a startup note about removed run settings could stay after Strata wrote the file again.
+- [NEW] Startup notes about removed run settings now say Strata writes them again at the next load of that model.
+- [NEW] Qwen4 .strata builds on AMD now show a maximum of 8 parallel requests.
+- [NEW] Qwen4 models no longer show a faster engine available badge or move button on the Models page.
+- [NEW] The top bar and banners no longer show moving states for Qwen4 model moves.
+
 ## [v1.1.2] - 2026-12-16
 
 Built on Strata `0.2.33`.

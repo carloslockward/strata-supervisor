@@ -185,32 +185,6 @@ class LauncherTest(LauncherTestBase):
         with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
             ctl.tier_update("x/a", "qwen4-35b-a3b", "Balanced")
 
-    def test_route_move_runs_strata_models_move_to_main(self) -> None:
-        # Strata 0.2.33: Qwen4 on strata-q4-lite to the main engine, the same JSON lines as `strata models update`
-        ctl = self.make()
-        ctl.route_move("qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "Compact")
-        with self.assertRaisesRegex(launcher.LaunchError, "already"):
-            ctl.tier_update("x/a", "qwen4-35b-a3b", "Compact")
-        self.wait_install_done(ctl)
-        state = ctl.install_state()
-        self.assertEqual((state["exit_code"], state["error"], state["what"]), (0, None, "move"))
-        self.assertEqual(state["progress"], {"label": "Preparing the model for the faster engine", "done": 2_000_000_000, "total": 4_000_000_000})
-        self.assertIn("[strata models move-to-main ended with exit code 0]", state["lines"])
-        call = next(c for c in self.calls() if c["args"][:2] == ["models", "move-to-main"])
-        self.assertEqual(call["args"], ["models", "move-to-main", "Compact", "--output", "jsonl"])
-        self.assertFalse(call["key_env"])
-
-    def test_route_move_failure_is_stratas_note(self) -> None:
-        ctl = self.make(FAKE_MOVE_RESULT="failed")
-        ctl.route_move("x/a", "Compact")
-        self.wait_install_done(ctl)
-        state = ctl.install_state()
-        self.assertEqual(state["error"], "The model could not be prepared for the faster engine. Nothing was changed, and the next Load tries again.")
-        self.assertEqual(state["exit_code"], 1)   # the command itself ends with 0
-        ctl.start("m1", [])
-        with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
-            ctl.route_move("x/a", "Compact")
-
     def test_setup_progress(self) -> None:
         lines = ["Downloading ...", "  Inkling-2-Mini-Vision-v2.strata:   0.31 / 0.64 GB (48%)   ", "x"]
         self.assertEqual(launcher.setup_progress(lines),

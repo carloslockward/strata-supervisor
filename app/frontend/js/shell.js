@@ -49,7 +49,7 @@ function renderTopBar() {
   const updating = !m.active && run.running;
   $("top-dot").className = "dot " + (updating ? "loading" : st);
   $("top-state").className = "badge " + (updating ? "loading" : st);
-  $("top-state").textContent = updating ? `${run.what === "move" ? "moving" : "updating"} ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
+  $("top-state").textContent = updating ? `updating ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
   // Cancel or unload from every page, not only from the model's own page (DESIGN.md, section 3, point 10).
   const label = st === "unloading" || state.pendingUnload ? "Unloading…" : st === "loading" ? "Cancel loading" : "Unload";
   patch($("top-action"), ...(m.active && st !== "stopped" ? [el("button", { class: "danger", title: label,
@@ -71,7 +71,7 @@ function renderBanners() {
   if (m.active && m.launch_info) add("note", m.launch_info);   // under Strata's refusal: how to get a build it cannot download
   if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
-  if (run.error && !run.running) add("error", `${run.error} (${run.what === "move" ? "move" : "update"} of ${run.label})`);
+  if (run.error && !run.running) add("error", `${run.error} (update of ${run.label})`);
   const result = status.unload.result;
   if (result && result.error) add("error", result.error);
   if (result && result.state !== "stopped") {

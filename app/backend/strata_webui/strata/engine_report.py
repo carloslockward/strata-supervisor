@@ -45,12 +45,9 @@ PATTERNS = {
     "q36_all_vram": re.compile(r"strata-q36: every routed expert in VRAM \(([\d.]+) GiB\)"),
     # "strata-q36: hybrid experts: 120 of 256 per layer in VRAM (9.30 GiB), all 19.80 GiB in pinned host memory, ..."
     "q36_hybrid": re.compile(r"strata-q36: hybrid experts: \d+ of \d+ per layer in VRAM \(([\d.]+) GiB\), all ([\d.]+) GiB in \S+ host memory"),
-    # Qwen4-35B-A3B's .strata builds on strata-q4-lite (engine/src/q4lite/q4_main.cpp, seen in a local run with Strata 0.2.27):
-    # "experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory (0.00 GiB), ranked by STRP profile; ..."
-    "q4_experts": re.compile(r"^experts: \d+ in VRAM \(([\d.]+) GiB\), \d+ in pinned host memory \(([\d.]+) GiB\)"),
-    # Qwen4-35B-A3B's .strata builds on the main strata engine (NVIDIA since Strata 0.2.32; taken from its source,
-    # engine/src/program/generate.cpp, not from a real log yet): the card's share is the usual "expert cache N slots"
-    # line, the RAM's share this one:
+    # Qwen4-35B-A3B's .strata builds on the main strata engine (every card since Strata 0.2.34, which dropped
+    # strata-q4-lite; taken from its source, engine/src/program/generate.cpp): the card's share is the usual
+    # "expert cache N slots" line, the RAM's share this one:
     # "strata generate: Q4S page-locked tier: 4096 experts (1024 without a slot, then the coldest the prompt path borrows;
     #  4096 asked), 6.50 GiB of RAM, 3.1 s; ..."
     "q4s_tier": re.compile(r"Q4S page-locked tier: \d+ experts \(.*?\), ([\d.]+) GiB of RAM"),
@@ -107,7 +104,7 @@ def parse(lines: list[str]) -> dict:
             elif key == "q36_all_vram":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = 0.0
-            elif key in ("q4_experts", "ling_tiers"):
+            elif key == "ling_tiers":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = float(m.group(2))
             elif key == "q36_hybrid":

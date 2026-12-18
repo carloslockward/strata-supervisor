@@ -36,12 +36,6 @@ SUPERVISOR_UPDATE_TEXT = "Update will re-run the setup for it."
 STRATA_TIER_UPDATE_TEXT = ("Update available: v3 ({gb} GB). The v2 file you have keeps working until the new one is "
                            "downloaded and checked; it is deleted last.")
 SUPERVISOR_TIER_UPDATE_TEXT = "Update runs Strata's command strata models update for it."
-# A Qwen4-35B-A3B .strata build still on strata-q4-lite that Strata's route rule sends to its main engine (Strata
-# 0.2.33, AMD). Strata has no sentence for it outside its desktop app's Load; its note when the move cannot start
-# (short disk, no picture reader) is passed on instead. {minutes} and {gb} are Strata's figures (qwen4_move.of_config).
-SUPERVISOR_MOVE_TEXT = ("Strata can prepare this model once for its faster main engine (about {minutes} min, {gb} GB of "
-                        "disk; nothing is downloaded, the files you have stay). Strata's own launch does not do it, so "
-                        "the button runs Strata's command strata models move-to-main for it.")
 
 
 class FileError(ValueError):

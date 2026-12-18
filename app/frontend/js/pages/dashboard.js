@@ -92,8 +92,8 @@ export function dashboardPage() {
     const now = Boolean(run && run.running && run.label === entry.name);
     const link = el("a", { href: `#/models/${encodeURIComponent(entry.name)}`, onclick: (e) => e.stopPropagation(),
       title: now ? "Strata is updating this model. Open the Models page."
-        : `${entry.update.strata || entry.update.supervisor}\n\nOpen the Models page to ${entry.update.move ? "move" : "update"} it.` },
-    badge(updateLabel(entry.update, now), "acc"));
+        : `${entry.update.strata || entry.update.supervisor}\n\nOpen the Models page to update it.` },
+    badge(updateLabel(now), "acc"));
     if (!now) return [null, link];
     const p = run.progress;
     const text = p && p.total ? progressText(p) : "Strata's setup is updating…";
@@ -113,7 +113,7 @@ export function dashboardPage() {
     const p = run.progress;
     return el("div", { class: "line" },
       el("div", { class: "grow col-6" },
-        el("div", {}, el("b", {}, entry && entry.update && entry.update.move ? `Moving ${what} to Strata's faster engine` : `Updating ${what}`)),
+        el("div", {}, el("b", {}, `Updating ${what}`)),
         users.length ? el("div", { class: "small" }, "Affected configs:",
           el("ul", { class: "affected" }, ...users.map((n) => el("li", {}, el("a", { href: `#/configs/${n}`, class: "mono" }, n))))) : null,
         el("div", { class: "small muted" }, p && p.total ? progressText(p) : "Strata's setup is updating…"),

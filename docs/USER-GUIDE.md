@@ -293,9 +293,9 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   `GSQ-RCO-IQ3_XXS-abliterated` (fewer refusals) and UkisAI's Swift fine-tune `UkisAI-GSQ-RCO-IQ2_S`, `-Q2_K_XL`,
   `-IQ3_XXS` and `-IQ3_S` (its model file is named `Swift-Qwen4-35B-A3B-…`), all
   up to 1M context. KV format: `int8` (Strata's default), `fp16`, `k8v4`, `q4_0`, and on NVIDIA `fp8`. All builds read
-  pictures. Strata's own builds answer several requests at once (on NVIDIA up to 8, since Strata 0.2.32 runs them on
-  its main engine there; on AMD up to 64; with "Parallel requests" at 0 Strata fits the number to the card on NVIDIA
-  and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer one at a time.
+  pictures. Strata's own builds answer up to 8 requests at once on its main engine (with "Parallel requests" at 0
+  Strata fits the number to the card on NVIDIA and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer
+  one at a time.
   Both need Strata's newer Qwen4 engine (0.1.75), which this image brings; with an older one the form says so. The GGUF
   builds share their second file (the PLE table) where Unsloth made it the same: `UD-IQ3_XXS`, `UD-IQ4_XS` and
   `UD-Q4_K_XL` use one, `UD-Q6_K_XL`, `UD-Q8_K_XL` and the three `GSQ-RCO` builds another, `UD-Q5_K_XL` its own; the Models page lists a shared
@@ -310,15 +310,13 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   Qwen4 engine first when needed, downloads v3 next to v2, checks it, puts it in place and deletes v2 last. If anything
   fails, v2 keeps working. A bar under the file shows the download and then the check. On AMD cards where v3 no longer
   fits the card, Strata adds "v3 may run slower on this PC."; then it is your choice.
-- **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.33): on AMD cards of the RX 6000, RX 7000 and RX 9000 series
-  (also Radeon AI PRO R9700 and Strix Halo) Strata now runs `Compact`, `Balanced` and `Ultra` on its main engine,
-  which reads prompts faster (NVIDIA does so since Strata 0.2.32). For that Strata converts the build once from the
-  files on the disk into the folder `main/<build>` beside them (about 2 minutes and 10 GB for `Compact`, nothing is
-  downloaded). A new download and the v3 update do it by themselves. A build that is still set up for the older engine
-  keeps working there; its config shows "faster engine available", and on the Models page its model file has the
-  green arrow, which runs Strata's own move (`strata models move-to-main`). When the disk is too full, Strata's note
-  says so and the arrow is greyed out. With several requests at once Strata keeps the older engine on AMD. The Models
-  page lists `main/<build>` with its build; deleting it makes Strata convert again at the next load.
+- **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.34): Strata runs `Compact`, `Balanced` and `Ultra` on its
+  main engine on every card (NVIDIA since Strata 0.2.32, AMD since 0.2.34), also with several requests at once. For
+  that Strata converts the build once from the files on the disk into the folder `main/<build>` beside them (about
+  1 to 2 minutes and 10 GB for `Compact`, nothing is downloaded). A new download and the v3 update do it by themselves;
+  a build that was set up for Strata's older engine is converted at its next load (the Logs page shows Strata's lines
+  for it). The Models page lists `main/<build>` with its build; deleting it makes Strata convert again at the next
+  load.
 
 ## 7. Loading, unloading, switching
 

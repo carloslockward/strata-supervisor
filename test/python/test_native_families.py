@@ -70,10 +70,10 @@ class NativeFlagsTest(unittest.TestCase):
             cfg(model="SQ-20", family="inkling-2-mini", parallel=65)
         with self.assertRaises(mc.ConfigError):
             cfg(model="Q2_0", family="qwen", parallel=9)  # Flash-Next keeps its limit of 8
-        # Qwen4-35B-A3B: up to 64 (qwen4_family.PARALLEL_MAX, Strata 0.2.28)
-        self.assertIn("64", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", parallel=64)))
+        # Qwen4-35B-A3B: up to 8 on the main engine (qwen4_family.MAIN_PARALLEL_MAX; Strata 0.2.34 dropped strata-q4-lite)
+        self.assertIn("8", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", parallel=8)))
         with self.assertRaises(mc.ConfigError):
-            cfg(model="Compact", family="qwen4-35b-a3b", parallel=65)
+            cfg(model="Compact", family="qwen4-35b-a3b", parallel=9)
 
     def test_flash_next_unchanged(self) -> None:
         flags = mc.to_flags(cfg(model="Q2_0", family="qwen", mtp="off", vram_reserve_mib=512))
@@ -415,14 +415,6 @@ def files_of(build=None, vision=True, mtp=True):
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
-# strata_cli/route_move_cmd.py of Strata 0.2.33 (shortened): Compact still on strata-q4-lite, Balanced moved already
-FAKE_ROUTE_MOVE = """
-def check(cfg_path, **kw):
-    if cfg_path.endswith("compact.json"):
-        return {"needed": True, "build": "Compact", "minutes": 2, "pictures": True, "need_gb": 9.7, "free_gb": 476.5,
-                "disk_ok": True, "reader_ok": True, "ok": True, "reason": None, "note": None, "converted": False, "pictures_dropped": False}
-    return None
-"""
 FAKE_QWEN4 = """
 PLE_FILES = {"Q4": "Qwen4-35B-A3B-PLE-Q4.gguf", "Q8": "Qwen4-35B-A3B-PLE-Q8_0.gguf"}
 LOOP_FILE = "Qwen4-35B-A3B-Loop.safetensors"
@@ -446,10 +438,7 @@ def dflash2_ready(build, backend=None, archs=None, components=None):
     return backend == "cuda"
 def vision_ready(build, backend=None):
     return is_gguf_build(build)
-PARALLEL_MAX = 64
 MAIN_PARALLEL_MAX = 8
-def parallel_offered(build=None, backend=None):
-    return not is_gguf_build(build)
 def main_parallel_offered(build=None, backend=None):
     return backend == "cuda" and not is_gguf_build(build)
 def ple_choice_words(build=None):
@@ -485,7 +474,6 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/hy4_family.py", FAKE_HY4), ("strata_control/inkling_family.py", FAKE_INKLING),
                               ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
                               ("strata_control/qwen4_family.py", FAKE_QWEN4),
-                              ("strata_cli/route_move_cmd.py", FAKE_ROUTE_MOVE),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -586,12 +574,6 @@ class ProbeTest(unittest.TestCase):
         self.assertFalse(q4["UD-IQ3_XXS"]["dflash2"])           # no fit row: no backend, the fake says no
         self.assertTrue(q4["Compact"]["dflash2"])               # the fit row says yes
         self.assertIsNone(rows["hy4-flash"]["dflash2"])
-        # Strata 0.2.33: an installed .strata build still on strata-q4-lite that Strata would move to its main engine
-        self.assertEqual(q4["Compact"]["route_move"], {"file": "Qwen4-35B-A3B-Compact.strata", "minutes": 2, "need_gb": 9.7,
-                                                       "free_gb": 476.5, "ok": True, "note": None, "pictures_dropped": False})
-        self.assertIsNone(q4["Balanced"]["route_move"])         # installed, nothing to move
-        self.assertIsNone(q4["UD-IQ3_XXS"]["route_move"])       # not installed
-        self.assertIsNone(rows["hy4-flash"]["route_move"])
         # Strata 0.2.33: its own line beside DFlash2 (why not here, or slower on this card), passed on unchanged
         self.assertFalse(q4["UkisAI-GSQ-RCO-IQ2_S"]["dflash2"])
         self.assertEqual(q4["UkisAI-GSQ-RCO-IQ2_S"]["dflash2_note"], "DFlash2 isn't on this AMD card yet.")
@@ -603,11 +585,10 @@ class ProbeTest(unittest.TestCase):
                          [("Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", 17), ("Qwen4-35B-A3B-00002-of-00002.gguf", 7),
                           ("mmproj-Qwen4-35B-A3B.gguf", 1)])
         # Strata 0.2.28: pictures and parallel requests per build, from the installed engine (vision_ready,
-        # parallel_offered); here the .strata build's engine is older than 0.1.75
-        # Strata 0.2.32: on NVIDIA (fit row backend cuda) the .strata builds run on the main engine, at most 8 at once;
-        # without the main route (here no backend, as on AMD's strata-q4-lite) still 64
+        # main_parallel_offered); here the .strata build's engine is older than 0.1.75
+        # the .strata builds on the main engine (fit row backend cuda) at most 8 at once; without it one at a time
         self.assertEqual((q4["Compact"]["reads_pictures"], q4["Compact"]["parallel_max"]), (False, 8))
-        self.assertEqual(q4["Balanced"]["parallel_max"], 64)
+        self.assertEqual(q4["Balanced"]["parallel_max"], 1)
         self.assertEqual((q4["UD-IQ3_XXS"]["reads_pictures"], q4["UD-IQ3_XXS"]["parallel_max"]), (True, 1))
         self.assertEqual((ling["reads_pictures"], ling["parallel_max"]), (None, None))
 
