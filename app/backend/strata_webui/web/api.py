@@ -55,15 +55,20 @@ def versions(env: dict[str, str] | None = None) -> dict:
 def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
     """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
     Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on, and for its GGUF
-    builds with the choice the table chosen (default or bf16, in place of shard 2)
-    (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
+    builds with the choice the table chosen (default or bf16, in place of shard 2), NemoChonk-Nano-95B-A7B's DMTP5
+    drafter only with mtp on (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
     out = list(files)
+    extra = row.get("option_files") or {}
+    if cfg.family == mc.NEMOCHONK:
+        dmtp5 = extra.get("dmtp5")
+        if cfg.mtp == "on" and isinstance(dmtp5, dict) and isinstance(dmtp5.get("bytes"), int):
+            out.append(dmtp5)
+        return out
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
         out = [f for f in out if "-mtp." not in str(f.get("name", "")).lower()]
     elif cfg.mtp == "off":
         # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter)
         out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.")]
-    extra = row.get("option_files") or {}
     ple = extra.get(cfg.ple) if cfg.ple else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
         if ple.get("replaces"):  # a GGUF build's table (Strata 0.2.32: default or bf16) in place of its shard 2

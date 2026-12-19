@@ -117,11 +117,14 @@ function nativeEstimate(row) {
   const p = fit.placement;
   if (!p || typeof p.vram_gb !== "number") return null;
   const n = typeof fit.context === "number" ? fit.context : null;
-  // Qwen4-35B-A3B (strata_mcp.py qwen4_fit_row): what the whole build needs on the card and in RAM, in GiB, and a
-  // mode word ("drive": part is read from the SSD). The others: where the experts go, in GB.
-  const scale = row.native === "qwen4" ? 1 : GB_PER_GIB;
+  // Qwen4-35B-A3B (strata_mcp.py qwen4_fit_row) and NemoChonk-Nano-95B-A7B (nemochonk_fit_row, Strata 0.2.35): what
+  // the whole build needs on the card and in RAM, in GiB (NemoChonk's RAM part: the experts not on the card and the
+  // picture reader on the CPU), and a mode word ("drive", "cross_tier_ssd": part is read from the SSD). The others:
+  // where the experts go, in GB.
+  const whole = row.native === "qwen4" || row.native === "nemochonk";
+  const scale = whole ? 1 : GB_PER_GIB;
   return { native: row.native, onCards: p.vram_gb / scale, inRam: (p.ram_gb || 0) / scale, ssd: (p.ssd_gb || 0) / scale,
-    wholeModel: row.native === "qwen4", ssdMode: ["cross_tier_ssd", "drive"].includes(fit.mode),
+    wholeModel: whole, ssdMode: ["cross_tier_ssd", "drive"].includes(fit.mode),
     mode: fit.mode || "", contextText: n ? (n % 1024 === 0 ? `${n / 1024}K` : String(n)) : "its default" };
 }
 

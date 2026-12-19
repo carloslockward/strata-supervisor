@@ -45,10 +45,10 @@ try:
 except Exception:
     own = {}
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later): Tencent Hy4-Flash
-# ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25) and Qwen4-35B-A3B ("qwen4",
-# 0.2.26). own_families() marks them with that key. Every build of such a family lives in one folder,
-# models/<family> (Catalog.model_folder, strata_mcp.expected_files).
-NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4")
+# ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25), Qwen4-35B-A3B ("qwen4",
+# 0.2.26) and Mistral 5 NemoChonk-Nano-95B-A7B ("nemochonk", 0.2.35). own_families() marks them with that key.
+# Every build of such a family lives in one folder, models/<family> (Catalog.model_folder, strata_mcp.expected_files).
+NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk")
 def loadable(size, fam):
     if size.get("offered", True) is not False:
         return True
@@ -100,7 +100,14 @@ def planned_files(kind, model, nfit):
         return None
 def option_files(kind, model):
     # Qwen4-35B-A3B's .strata builds: the files that follow the form's options (--ple q4|q8, --loop on), so the download
-    # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE).
+    # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE). NemoChonk-Nano-95B-A7B (Strata 0.2.35):
+    # the DMTP5 drafter, fetched only with `--mtp on` (nemochonk_family.DMTP5_FILE, DEFAULT_DMTP5 off outside the Mac).
+    if kind == "nemochonk":
+        mod = family_module(kind)
+        try:
+            return {"dmtp5": {"name": mod.DMTP5_FILE, "bytes": mod.size_of(mod.DMTP5_FILE)}}
+        except Exception:
+            return None
     if kind != "qwen4":
         return None
     mod = family_module(kind)
@@ -157,6 +164,8 @@ def native_files(kind, model):
                     for n in mod.gguf_files_of(True, False, model)]
         if kind == "inkling":
             names = mod.files_of(model, True, drafter=True)
+        elif kind == "nemochonk":
+            names = mod.files_of(model, True, False)  # the DMTP5 drafter only with --mtp on: option_files
         elif kind in ("ling32", "qwen4"):
             names = mod.files_of(model, True, True)
         else:
@@ -262,6 +271,14 @@ def qwen4_engine(kind, model, nfit):
     except Exception:
         parallel = None
     return pictures, parallel
+def shared_dirs(kind):
+    # Folders in the family folder that every build uses: NemoChonk-Nano-95B-A7B's tokenizer/ (Strata 0.2.35,
+    # nemochonk_family.TOKENIZER_DIR; setup.py nemochonk_fetch puts tekken.json, tokenizer.json and the rest there) and
+    # tokenizer-serve/, which Strata's server makes from it at the first start (SERVE_TOKENIZER_DIR).
+    if kind != "nemochonk":
+        return []
+    mod = family_module(kind)
+    return [str(d) for d in (getattr(mod, "TOKENIZER_DIR", None), getattr(mod, "SERVE_TOKENIZER_DIR", None)) if d]
 def native_old_files(kind, model):
     # Names an older Strata wrote that this one still uses when they are on disk (Inkling-2-Mini 0.2.23: the
     # 0.2.22 picture reader, the 0.2.22 SQ-20 file), and drafter files it no longer uses (DSpark, mtp.safetensors).
@@ -300,6 +317,7 @@ for fam in cat.strata.model_table(hw):
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "tier_update": tier_update(kind, size.get("model"), size, nfit),
             "build_files": build_files(kind, size.get("model")),
+            "shared_dirs": shared_dirs(kind),
             # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)

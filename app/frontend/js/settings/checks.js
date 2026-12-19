@@ -1,6 +1,6 @@
 // Checks while typing: a field turns red as soon as its value is wrong, and back when it is right. The rules mirror
 // model_config.py, so most mistakes show before Save. Hovering a red field tells why.
-import { ALL_FAMILY_OPTIONS } from "../catalog.js";
+import { FAMILY_OPTIONS } from "../catalog.js";
 
 const whole = (v, lo, hi) => /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
 
@@ -9,8 +9,8 @@ export function formChecks(ctx, err) {
   const { model, run, memory, advanced, cards } = ctx;
   const rules = new Map([
     ...model.rules(), ...run.rules(), ...memory.rules(), ...advanced.rules(),
-    ...ALL_FAMILY_OPTIONS.filter((o) => o.number).map((o) => [ctx.familyControls[o.name],
-      (v) => v === "" || whole(v, o.number[0], o.number[1]) ? "" : `Empty, 0 or a whole number up to ${o.number[1]} ${o.unit}.`]),
+    ...Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.filter((o) => o.number).map((o) => [ctx.familyControls[kind][o.name],
+      (v) => v === "" || whole(v, o.number[0], o.number[1]) ? "" : `Empty, 0 or a whole number up to ${o.number[1]} ${o.unit}.`])),
   ]);
 
   /** Check one field; marks it red with the reason as tooltip, or clears the mark. Returns the reason or "". */
@@ -37,8 +37,8 @@ export function formChecks(ctx, err) {
       [/^drafting |no drafter to choose/, r.drafting]];
     const hit = map.find(([re]) => re.test(t));
     if (hit) return hit[1];
-    const opt = ALL_FAMILY_OPTIONS.find((o) => t.startsWith(o.name + " "));
-    return opt ? ctx.familyControls[opt.name] : null;
+    const opt = (FAMILY_OPTIONS[ctx.engine.id] || []).find((o) => t.startsWith(o.name + " "));
+    return opt ? ctx.familyControls[ctx.engine.id][opt.name] : null;
   }
 
   /** An error of Save or Plan: the text beside the buttons, and its field marked, opened and in view. */

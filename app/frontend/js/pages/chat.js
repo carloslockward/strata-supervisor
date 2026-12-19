@@ -9,6 +9,7 @@ import { el, icon, banner, card, patch } from "../dom.js";
 import { seesPictures } from "../catalog.js";
 import { modelState } from "../model-state.js";
 import { renderMarkdown } from "../markdown.js";
+import { explainChatError } from "../chat-errors.js";
 
 const chats = new Map();  // config name -> { list: [{ role, content, reasoning, stats, error }], queue: [user messages] }
 
@@ -57,6 +58,7 @@ function botBubble(m, redraw) {
   if (m.content) parts.push(answerBody(m));
   if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted" }, "…"));
   if (m.error) parts.push(banner("error", m.error));
+  if (m.error && explainChatError(m.error)) parts.push(banner("note", explainChatError(m.error)));
   const toggle = m.content ? el("button", { class: "link small", title: m.showSource ? "Show the answer formatted" : "Show the answer as the model wrote it (to copy it as is)",
     onclick: () => { m.showSource = !m.showSource; redraw(); } }, m.showSource ? "Formatted" : "Source") : null;
   if (m.stats || toggle) parts.push(el("div", { class: "line small muted" }, m.stats || "", el("div", { class: "grow" }), toggle));

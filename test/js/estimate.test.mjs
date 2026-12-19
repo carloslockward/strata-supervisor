@@ -159,3 +159,22 @@ test("fit verdicts", () => {
   state.status.limits = {};
   assert.equal(fitOf(cfg), null);
 });
+
+test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand (Strata 0.2.35)", () => {
+  const nc = { family: "nemochonk", model: "Compact", native: "nemochonk", folder: "nemochonk",
+    native_fit: { context: 131072, mode: "ram_vram_zero_ssd", placement: { vram_gb: 22.5, ram_gb: 14, ssd_gb: 0 } },
+    files: [{ name: "NemoChonk-Nano-95B-A7B-Compact.strata", bytes: 38e9 }, { name: "NemoChonk-Nano-95B-A7B-Vision.strata", bytes: 2e9 }],
+    option_files: { dmtp5: { name: "NemoChonk-Nano-95B-A7B-DMTP5.strata", bytes: 1e9 } } };
+  const engine = engineOf(nc);
+  assert.equal(engine.id, "nemochonk");
+  assert.equal(engine.oneCard, false);
+  assert.equal(engine.cardLimit("cuda"), 2);
+  assert.equal(maxParallel(nc), 1);
+  assert.equal(kvChoices(nc, "cuda"), null);
+  assert.equal(engine.drafter.canTurnOn, true);
+  assert.deepEqual(drafterFact(nc, ""), ["Drafter", "Strata's choice (off)"]);
+  assert.deepEqual(drafterFact(nc, "on"), ["Drafter", "on"]);
+  assert.equal(downloadGb(nc, { vision: "on", mtp: "" }), 40);
+  assert.equal(downloadGb(nc, { vision: "off", mtp: "on" }), 39);
+  assert.equal(draftingOf(nc), null);
+});

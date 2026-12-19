@@ -42,7 +42,7 @@ export function cardsSection(ctx) {
     gpuTiles.classList.remove("invalid");
     gpuTiles.replaceChildren(...list.map(tile));
     cardsNote.textContent = autoRoles ? AUTO_TEXT : ctx.engine.cardsNote;
-    cardsNote.classList.toggle("hidden", !autoRoles && (!oneCard() || list.length < 2));
+    cardsNote.classList.toggle("hidden", !autoRoles && (!ctx.engine.cardsNote || list.length < 2));
     // Hy4-Flash and Inkling-2-Mini use only so many cards; Strata drops the last ones, and the main card is last.
     const inUse = list.filter((g) => (roles[g.index] || "off") !== "off").length;
     const limit = ctx.engine.cardLimit(backend());

@@ -124,6 +124,11 @@ export function modelFilesPage(focus = null) {
     if (!folder || !file || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
     // Qwen4's .strata build converted for Strata's main engine (probe field main_made, "main/compact")
     if (row.native === "qwen4" && row.main_made && file === row.main_made) return true;
+    // a folder every build of the family uses (NemoChonk's tokenizer/, probe field shared_dirs, Strata 0.2.35)
+    if ((row.shared_dirs || []).includes(file)) return true;
+    // NemoChonk's DMTP5 drafter: fetched and used only with the drafter on (probe field option_files)
+    const dmtp5 = row.native === "nemochonk" && row.option_files && row.option_files.dmtp5;
+    if (dmtp5 && file === dmtp5.name) return cfg.mtp === "on";
     const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
     // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
     // it), and the Loop file is there only with Loop on.

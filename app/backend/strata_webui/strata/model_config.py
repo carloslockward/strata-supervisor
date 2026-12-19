@@ -27,7 +27,10 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # so the same two. Inkling-2-Mini's default since Strata 0.2.24 is "auto": fp8 on NVIDIA cards, fp16 elsewhere. Hy4-Flash: none. A Flash-Next value left in such a file (int8, the old default) also means Strata's
 # default: it is accepted and not passed on. Qwen4-35B-A3B (Strata 0.2.26): int8 (its default), fp16, k8v4, q4_0, and fp8
 # on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
-# (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4).
+# (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
+# (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), but only a community GGUF file runs
+# with them; Strata's own .strata builds plan their cache themselves and the launch drops --kv for them
+# (runner.py apply_nemochonk_choices), so the form offers none for those.
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
@@ -35,6 +38,7 @@ OWN_KV_FORMATS = {
     "hy4-flash": (),
     "qwen4-35b-a3b": ("int8", "fp16", "k8v4", "q4_0", "fp8"),
     "ling-3.2-air": (),
+    "nemochonk": ("bf16", "q8_0", "q4_0"),
 }
 VISION_MODES = ("off", "on", "gpu", "cpu")
 MTP_MODES = ("", "on", "off", "auto")
@@ -49,21 +53,29 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # Ling-3.2-Air (Strata 0.2.25) and Qwen4-35B-A3B (0.2.26) are such families too, but their drafter is an MTP sidecar
 # file switched with `--mtp auto|on|off` (auto, the default, lets the engine decide at the start; runner.py reads
 # s.mtp for them, not --drafting).
-NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b"})
+# NemoChonk-Nano-95B-A7B (Strata 0.2.35) too: its drafter is the DMTP5 file, switched with `--mtp on|off` (runner.py
+# reads s.mtp; no auto). Off by default outside the Mac (nemochonk_family.DEFAULT_DMTP5): `on` fetches the 1 GB file.
+NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk"})
 LING = "ling-3.2-air"
 QWEN4 = "qwen4-35b-a3b"
+NEMOCHONK = "nemochonk"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
+MTP_FLAG_FAMILIES = MTP_SIDECAR_FAMILIES | {NEMOCHONK}  # the native families whose drafter `--mtp` switches
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
 # (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 8 (qwen4_family.MAIN_PARALLEL_MAX: its .strata
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
-# from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8}
+# from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
+# one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); the others up to 8.
+MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
 # --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --ple, --loop (--ple default|bf16 since 0.2.32 for the K-quant
-# builds and GSQ-RCO-IQ3_S, qwen4_family.gguf_ple_options; q4|q8 for the .strata builds). The drafter (--drafting) is
-# offered to two families, so it has its own table below.
+# builds and GSQ-RCO-IQ3_S, qwen4_family.gguf_ple_options; q4|q8 for the .strata builds). NemoChonk-Nano-95B-A7B
+# (Strata 0.2.35): --effort (off/low/high/xhigh; Strata turns xhigh into the model's "max", nemochonk_family.REASONING_ALIASES).
+# Its --tier is left out: Strata's .strata builds plan the tiers themselves and the launch does not pass it to the engine.
+# An option can belong to several families (effort). The drafter (--drafting) is offered to two families, so it has its
+# own table below.
 THINKING_MODES = ("", "on", "off")
 TIER_MODES = ("", "A", "B", "C")
 TURBO_SSD_MODES = ("", "on")
@@ -74,8 +86,9 @@ LOOP_MODES = ("", "on", "off")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
     QWEN4: ("effort", "ple", "loop"),
+    NEMOCHONK: ("effort",),
 }
-FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B"}
+FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B"}
 # `strata launch --drafting` (strata_cli/launch/settings.py DRAFTING_MODES), offered per family. "" = Strata's choice.
 # Qwen4-35B-A3B (0.2.29): dflash2 instead of the MTP file, NVIDIA RTX 20 and newer (qwen4_family.dflash2_ready).
 # Qwen3.8-Flash-Next Coder (0.2.32, drafting.NAMED_ONLY_FAMILIES): Auto starts DFlash2 on RTX 4090 and RTX 50
@@ -126,7 +139,7 @@ class ModelConfig:
     turbo_ssd: str = ""
     expert_skip: str = ""
     cpu_coexec: int = 0
-    # Qwen4-35B-A3B only
+    # Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B
     effort: str = ""
     drafting: str = ""
     ple: str = ""
@@ -238,12 +251,14 @@ def _family_options(cfg: ModelConfig) -> None:
             raise ConfigError(f"{name} must be 0 (Strata's choice) or 1 to 4096 GiB.")
     if not 0 <= cfg.cpu_coexec <= 64:
         raise ConfigError("cpu_coexec must be 0 (off) or 1 to 64 threads.")
+    owners: dict[str, list[str]] = {}
     for family, names in FAMILY_OPTIONS.items():
-        if cfg.family == family:
-            continue
         for name in names:
-            if getattr(cfg, name):
-                raise ConfigError(f"{name} is only for {FAMILY_TITLES[family]}; leave it empty for this model.")
+            owners.setdefault(name, []).append(family)
+    for name, families in owners.items():
+        if cfg.family not in families and getattr(cfg, name):
+            titles = " and ".join(FAMILY_TITLES[f] for f in families)
+            raise ConfigError(f"{name} is only for {titles}; leave it empty for this model.")
 
 
 def _is_int(value: object) -> bool:
@@ -305,9 +320,9 @@ def to_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.kv in own_kv:
         flags += ["--kv", cfg.kv]  # else Strata's default for this family
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
-    if cfg.family in MTP_SIDECAR_FAMILIES:
+    if cfg.family in MTP_FLAG_FAMILIES:
         if cfg.mtp:
-            flags += ["--mtp", cfg.mtp]  # the MTP sidecar file; else Strata's default (auto)
+            flags += ["--mtp", cfg.mtp]  # the MTP sidecar file, NemoChonk's DMTP5 file; else Strata's default
     elif native and cfg.mtp == "off":
         flags += ["--drafting", "off"]  # the drafter (DFly2, DFlash 2); else Strata's default (inkling_kind.wants_drafter)
     elif cfg.mtp and not native:
@@ -327,6 +342,10 @@ def to_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
         if cfg.vram_reserve_later_mib is not None:
             flags += ["--set", f"vram-reserve-later-mib={cfg.vram_reserve_later_mib}"]
+    elif cfg.family == NEMOCHONK and cfg.vram_reserve_mib is not None:
+        # "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): kept free on each card the
+        # engine uses (--vram-gib, --vram-gib1); without it the engine fills the card up to its own small margin
+        flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
     flags += _family_flags(cfg)
     for entry in cfg.extra_set:
         flags += ["--set", entry]
@@ -334,8 +353,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 
 def _family_flags(cfg: ModelConfig) -> list[str]:
-    """Ling-3.2-Air's and Qwen4-35B-A3B's own `strata launch` flags, and the drafter (DRAFTING_MODES); nothing for an
-    empty option."""
+    """Ling-3.2-Air's, Qwen4-35B-A3B's and NemoChonk-Nano-95B-A7B's own `strata launch` flags, and the drafter
+    (DRAFTING_MODES); nothing for an empty option."""
     flags: list[str] = []
     if cfg.drafting and cfg.family in DRAFTING_MODES:
         flags += ["--drafting", cfg.drafting]  # DFlash2 or the draft layer by name; Strata fetches DFlash2's drafter once
@@ -361,6 +380,9 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--ple", cfg.ple]
         if cfg.loop:
             flags += ["--loop", cfg.loop]
+    elif cfg.family == NEMOCHONK:
+        if cfg.effort:
+            flags += ["--effort", cfg.effort]
     return flags
 
 

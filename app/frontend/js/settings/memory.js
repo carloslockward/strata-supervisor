@@ -63,18 +63,30 @@ export function memorySection(ctx) {
   }
 
   function updateReserveLabels() {
+    if (ctx.engine.reserveEach) {  // NemoChonk: one number for every card it uses (catalog.js, ENGINES)
+      reserveFirst.textContent = "GPU memory for other apps";
+      reserveLater.textContent = "VRAM reserve, later cards";
+      return;
+    }
     const order = engineOrder(ctx.cards.rolesText());
     const nm = (g) => `card ${g.index} (${g.name})`;
     reserveFirst.textContent = order.length ? `VRAM reserve, ${nm(order[0])}` : "VRAM reserve, first card";
     reserveLater.textContent = order.length > 1 ? `VRAM reserve, ${order.slice(1).map(nm).join(", ")}` : "VRAM reserve, later cards (none with these roles)";
   }
 
-  /** Qwen3.6 and the native families have no RAM modes and no VRAM reserve: their engines place the experts themselves. */
+  /**
+   * Qwen3.6 and the native families have no RAM modes and no VRAM reserve: their engines place the experts themselves.
+   * NemoChonk-Nano-95B-A7B (Strata 0.2.35) takes one reserve for every card it uses (engine.reserveEach).
+   */
   function sync(engine) {
     const own = engine.own;
-    for (const n of [reserve, reserveLaterInput]) n.disabled = own;
-    reserveFirstExplain.textContent = own ? "not used by this model" : "first card in Strata's order · empty = Strata's default";
+    const each = Boolean(engine.reserveEach);
+    reserve.disabled = own && !each;
+    reserveLaterInput.disabled = own;
+    reserveFirstExplain.textContent = each ? "MiB kept free on each card it uses, for the desktop or other programs · empty = none"
+      : own ? "not used by this model" : "first card in Strata's order · empty = Strata's default";
     reserveLaterExplain.textContent = own ? "not used by this model" : "later cards · empty = Strata's default";
+    updateReserveLabels();
     ramTiles.classList.toggle("hidden", own);
     ramHint.classList.toggle("hidden", own);
     ownRamNote.textContent = engine.ramNote;
@@ -90,7 +102,7 @@ export function memorySection(ctx) {
       return {
         ram_mode: mode && !engine.own ? mode.value : "normal",
         ram_budget_gib: mode && !engine.own && mode.value === "budget" ? Number(budgetInput.value || 0) : 0,
-        vram_reserve_mib: engine.own ? null : num(reserve.value),
+        vram_reserve_mib: engine.own && !engine.reserveEach ? null : num(reserve.value),
         vram_reserve_later_mib: engine.own ? null : num(reserveLaterInput.value),
       };
     },

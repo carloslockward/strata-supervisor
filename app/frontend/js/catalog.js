@@ -42,7 +42,8 @@ export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster 
   + "little slower";
 
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's
-// choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family).
+// choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family). Two
+// families may have an option of the same name (effort: Qwen4 and NemoChonk); each gets its own field (fields.js).
 export const FAMILY_OPTIONS = {
   ling32: [
     { name: "thinking", label: "Thinking", basic: true, choices: [["", "Strata's choice (off)"], ["on", "on"], ["off", "off"]],
@@ -74,6 +75,13 @@ export const FAMILY_OPTIONS = {
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
       hint: "the model goes over its reasoning a second time; Strata's own builds only" },
   ],
+  // NemoChonk-Nano-95B-A7B (Strata 0.2.35): the model card's levels low, high and max (Strata takes xhigh for max,
+  // nemochonk_family.REASONING_ALIASES); off answers without the reasoning block.
+  nemochonk: [
+    { name: "effort", label: "Thinking effort", basic: true,
+      choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "max"]],
+      hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
+  ],
 };
 export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 
@@ -85,8 +93,8 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 //   flash    Qwen3.8-Flash-Next and its editions: Strata's main engine, everything in the form applies.
 //   own      Qwen3.6-35B-A3B and Ornith (catalog own_path, Strata 0.2.16 and later): an engine path of its own on the
 //            main card only (its engine takes the first visible card, so a helper would take the main card's place).
-//   hy4, inkling, ling32, qwen4: families with an engine program and model files of their own (catalog native,
-//            Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
+//   hy4, inkling, ling32, qwen4, nemochonk: families with an engine program and model files of their own (catalog
+//            native, Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
 //
 // Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. Inkling-2-Mini's is DFlash 2 (Strata
 // 0.2.23), a file Strata downloads beside every build (dflash2.safetensors); without it the model starts without a
@@ -97,6 +105,11 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // Several cards (setup.py, install_hy4_flash and install_inkling2, v0.2.20): Hy4-Flash up to 4 on every backend,
 // Inkling-2-Mini up to 4 on CUDA and 2 elsewhere. Strata keeps the first ones of helpers + main (main last), so more cards
 // than that would cut the main card.
+// NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
+// most VRAM). The stronger one computes, the other holds more experts (--peer-device, nemochonk_fit.asymmetric_pair);
+// Strata decides which, not the main role. One request at a time. Its drafter is the DMTP5 file, off by default
+// (`--mtp on` fetches it, 1.1 GB). Strata's .strata builds plan the cache and the memory tiers themselves, so no KV
+// format and no tier.
 //
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
@@ -106,6 +119,13 @@ export const FLASH_KV = [["int8", "int8 (default)"], ["k8v4", "k8v4 (23 % less t
 const isCuda = (b) => b === "cuda";
 const DEFAULT_PARALLEL_HINT = (top) => `0 = fit to the cards · up to ${top}`;
 const NO_KV_HINT = "not used: this model's engine keeps its own cache format";
+
+const NEMOCHONK_RAM_TEXT = "This model runs on its own engine program with its own model files. It places the experts "
+  + "itself: the most-used ones on the card, the rest in RAM, and only what fits in neither is read from the SSD. There "
+  + "are no RAM modes. \"GPU memory for other apps\" keeps that much free on each card it uses; empty lets it fill the "
+  + "card. The memory figures on the model page are Strata's own.";
+const NEMOCHONK_CARD_TEXT = "Strata uses up to two cards for this model: the stronger one computes, the other holds more "
+  + "experts. Strata decides which card computes, not the main role.";
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -190,6 +210,17 @@ export const ENGINES = {
       ? "this build reads no pictures with the installed engine: Strata switches them off"
       : NATIVE.pictureHint()),
   },
+  nemochonk: {
+    // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
+    // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
+    ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
+    ramNote: NEMOCHONK_RAM_TEXT,
+    drafter: { label: "Drafter (DMTP5)", overviewLabel: "Drafter", auto: "Strata's choice (off)", off: "off", canTurnOn: true,
+      hint: "a small file that drafts several words per step; the answer stays the same · on fetches it once (1.1 GB); "
+        + "Strata leaves it off by default" },
+    pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); Strata reads pictures on the CPU on "
+      + "a card under 24 GB, else on the card",
+  },
 };
 
 export const nativeKind = (row) => (row && row.native) || null;
@@ -216,7 +247,7 @@ export function maxParallel(row) {
 export function drafterFact(row, mtp) {
   const engine = engineOf(row);
   const d = engine.drafter;
-  if (engine.sidecar) return [d.overviewLabel, mtp || d.auto];
+  if (engine.sidecar || d.canTurnOn) return [d.overviewLabel, mtp || d.auto];
   if (engine.native) return [d.overviewLabel, mtp === "off" ? "off" : d.overviewAuto || d.auto];
   return [d.overviewLabel, mtp || d.auto];
 }
@@ -305,14 +336,15 @@ export function titleOf(cfg, name) {
 
 /**
  * GB a native build downloads with these settings: Strata's file list for this computer, changed by the options the
- * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, catalog.py option_files). Mirrors
- * _with_options in web/api.py. The catalog's figure for every other row.
+ * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, NemoChonk's DMTP5 file with mtp on,
+ * catalog.py option_files). Mirrors _with_options in web/api.py. The catalog's figure for every other row.
  */
 export function downloadGb(row, cfg) {
   if (!row.native || !Array.isArray(row.files) || !row.files.every((x) => typeof x.bytes === "number")) return row.download_gb;
   let files = row.files.filter((x) => cfg.vision !== "off" || !/vision/i.test(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
   const extra = row.option_files || {};
+  if (row.native === "nemochonk" && cfg.mtp === "on" && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
   const ple = cfg.ple && extra[cfg.ple];
   if (ple && ple.replaces) files = [...files.filter((x) => x.name !== ple.replaces && x.name !== ple.name), ple];  // GGUF build: default or bf16 (0.2.32)
   else if (ple) files = [...files.filter((x) => !/-ple-/i.test(x.name)), ple];
