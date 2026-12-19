@@ -139,7 +139,8 @@ function settingsFacts(cfg, row, name) {
     ...(draftingOf(row) ? [["Drafter", familyOptionText(draftingOf(row), cfg.drafting)]] : []),
     ["Parallel requests", cfg.parallel || "fit to the cards"], ["Cards", roleText()],
     ["RAM mode", engine.own ? unused() : ramModeLabel(cfg)],
-    ["VRAM reserve", engine.own ? unused() : reserveText(cfg)],
+    ["VRAM reserve", engine.reserveEach ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
+      : engine.own ? unused() : reserveText(cfg)],
     // the family's own options (FAMILY_OPTIONS), each with Strata's choice when empty
     ...(FAMILY_OPTIONS[engine.id] || []).map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
     ["Advanced", cfg.extra_set.length ? mono(cfg.extra_set.join(" ")) : "—"],
@@ -165,15 +166,20 @@ function nativeMemory(est, m, measured, engine) {
     [`${what} on the card`, `≈ ${gib(est.onCards)}`, typeof m.native_vram_cap_gib === "number" ? cap(m.native_vram_cap_gib) : seen(m.vram_experts_gib) || "—"],
     [`${what} in RAM`, `≈ ${gib(est.inRam)}`, ramNow],
     ["Read from the SSD", est.ssd > 0 ? `≈ ${gib(est.ssd)}` : est.ssdMode ? "a part" : "nothing", ssdNow]];
-  const text = (est.wholeModel
+  const text = (est.wholeModel && engine.id === "qwen4"
     ? `What Strata plans for the whole build on this computer (weights, PLE table, context cache), at a context of ${est.contextText}, `
       + "with the PLE table Strata would choose. "
+    : est.wholeModel
+    ? `What Strata plans for the whole build on this computer (weights, experts, context cache, picture reader), at a context of ${est.contextText}. `
     : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
       + "and with pictures on. The engine, its buffers and the context cache come on top. ")
     + (est.ssd > 0 ? "What does not fit in VRAM and RAM is read from the SSD while the model answers: that is much slower. " : "")
     + (engine.id === "hy4" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. " : "")
     + (engine.sidecar
       ? "After a load, the right column shows where the engine put the experts, from its log."
+      : engine.id === "nemochonk"
+      ? "After a load, the right column shows the RAM Strata let the experts take at that start (it works this out from "
+        + "the free RAM at every start). The engine fills the card with experts itself."
       : "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
         + "On several cards Strata sets none and the engine places the experts itself.");
   return [

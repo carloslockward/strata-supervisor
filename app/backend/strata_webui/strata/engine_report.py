@@ -17,9 +17,12 @@ CONVERSATION_FLAG = re.compile(r"\s--conversation-cache-mib (\d+)(?:\s|$)")
 # Hy4-Flash and Inkling-2-Mini: the expert limits Strata's setup worked out for this computer, also in the arguments of
 # that line (setup.py install_hy4_flash / inkling_expert_flags, Strata 0.2.22). strata-inkling reads both as GiB (#6792);
 # --ssd-experts: what fits in neither is read from the SSD. Left out on a layer split or unified memory.
+# NemoChonk-Nano-95B-A7B's .strata builds (Strata 0.2.35, serve/nemochonk_kind.py memory_args, taken from its source,
+# not from a real log yet): Strata writes "--ram-gib X" (the RAM the experts may pin, worked out at every start) and,
+# only with a VRAM reserve, "--vram-gib N" for the first card ("--vram-gib1" for the second, not read here).
 NATIVE_FLAGS = {
-    "native_vram_cap_gib": re.compile(r"\s--vram-experts-gb ([\d.]+)(?:\s|$)"),
-    "native_ram_cap_gib": re.compile(r"\s--ram-experts-gb ([\d.]+)(?:\s|$)"),
+    "native_vram_cap_gib": re.compile(r"\s--(?:vram-experts-gb|vram-gib) ([\d.]+)(?:\s|$)"),
+    "native_ram_cap_gib": re.compile(r"\s--(?:ram-experts-gb|ram-gib) ([\d.]+)(?:\s|$)"),
 }
 SSD_FLAG = re.compile(r"\s--ssd-experts(?:\s|$)")
 PATTERNS = {
@@ -51,6 +54,9 @@ PATTERNS = {
     # "strata generate: Q4S page-locked tier: 4096 experts (1024 without a slot, then the coldest the prompt path borrows;
     #  4096 asked), 6.50 GiB of RAM, 3.1 s; ..."
     "q4s_tier": re.compile(r"Q4S page-locked tier: \d+ experts \(.*?\), ([\d.]+) GiB of RAM"),
+    # NemoChonk-Nano-95B-A7B's .strata builds on strata-nemochonk (its ncx engine, seen in a local run with Strata 0.2.35):
+    # "[ncx] experts: POOL 6974 exact-size hot slots + 128 scratch x 3.19 MiB (16.73 GiB VRAM), pinned RAM 30.48 GiB, ..."
+    "ncx_pool": re.compile(r"\[ncx\] experts: POOL \d+ .*?\(([\d.]+) GiB VRAM\)(?:, pinned RAM ([\d.]+) GiB)?"),
     # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
     # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
     "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
@@ -104,6 +110,10 @@ def parse(lines: list[str]) -> dict:
             elif key == "q36_all_vram":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = 0.0
+            elif key == "ncx_pool":
+                out["vram_experts_gib"] = float(m.group(1))
+                if m.group(2):
+                    out["ram_experts_gib"] = float(m.group(2))
             elif key == "ling_tiers":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = float(m.group(2))

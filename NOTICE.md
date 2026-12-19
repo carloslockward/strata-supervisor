@@ -39,7 +39,7 @@ SOFTWARE.
 ## markdown-it (the chat's Markdown)
 
 `app/frontend/js/vendor/markdown-it.js` is `dist/browser/markdown-it.esm.min.mjs` of the npm package
-`markdown-it` 15.1.0, unchanged (https://github.com/markdown-it/markdown-it). It bundles the npm packages
+`markdown-it` 15.1.1, unchanged (https://github.com/markdown-it/markdown-it). It bundles the npm packages
 `linkify-it`, `mdurl`, `uc.micro`, `punycode.js` (all MIT) and `entities` (BSD-2-Clause), and four small helper
 functions of `@oxc-project/runtime` (`typeof`, `toPrimitive`, `toPropertyKey`, `defineProperty`; MIT, taken from
 Babel's helpers) that its build tool adds.

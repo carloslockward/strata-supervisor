@@ -63,6 +63,15 @@ class EngineReportTest(unittest.TestCase):
         both = engine_report.parse([line + " --ram-experts-gb 3.25 --ssd-experts"])
         self.assertEqual((both["native_ram_cap_gib"], both["native_ssd"]), (3.25, True))
 
+    def test_nemochonk_pack_limits(self) -> None:
+        # NemoChonk-Nano-95B-A7B's .strata builds (Strata 0.2.35): serve writes --ram-gib at every start, --vram-gib
+        # only with a VRAM reserve (serve/nemochonk_kind.py memory_args; worded from its source, the numbers made up)
+        line = ("[strata] 2026-12-19 18:00:00 engine started: /opt/strata/components/shapes/nemochonk/engine/strata-nemochonk --serve "
+                "--model /data/NemoChonk-Nano-95B-A7B-Compact.strata --ctx 131072 --ram-gib 17.5")
+        self.assertEqual(engine_report.parse([line]), {"started": "2026-12-19 18:00:00", "native_ram_cap_gib": 17.5})
+        both = engine_report.parse([line + " --vram-gib 20 --vram-gib1 14"])
+        self.assertEqual(both["native_vram_cap_gib"], 20.0)
+
     def test_qwen36_lines(self) -> None:
         # Worded as engine/src/qwen35/q36_engine.cu prints them (Strata v0.2.17); the numbers are made up.
         hybrid = ["strata-q36: 2 sessions (--batch): 1.51 GiB of VRAM each at a context of 32768 (3.02 GiB in all), 12.00 GiB free before them",

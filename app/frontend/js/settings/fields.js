@@ -12,14 +12,15 @@ export const explained = (label, control, explain) => el("label", { class: "f" }
 
 /**
  * The fields of every family's own options (FAMILY_OPTIONS), basic or advanced. All are built hidden; form.js shows
- * those of the chosen family. Each control goes into `controls` (option name -> input), where formConfig reads it.
+ * those of the chosen family. Each control goes into `controls` (engine kind -> option name -> input), where formConfig
+ * reads it; two families can have an option of the same name (effort), each with its own field.
  */
 export function familyFields(cfg, basic, controls) {
   return Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.filter((o) => Boolean(o.basic) === basic).map((o) => {
     const control = o.number
       ? input({ name: o.name, class: "mono", type: "number", min: o.number[0], max: o.number[1], placeholder: o.unit, value: cfg[o.name] || "" })
       : select(o.name, cfg[o.name] || "", o.choices);
-    controls[o.name] = control;
+    (controls[kind] = controls[kind] || {})[o.name] = control;
     return el("label", { class: "f hidden", "data-family-kind": kind }, el("b", {}, o.label), control, el("i", {}, o.hint));
   }));
 }

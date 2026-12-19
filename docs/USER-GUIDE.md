@@ -318,6 +318,31 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   for it). The Models page lists `main/<build>` with its build; deleting it makes Strata convert again at the next
   load.
 
+### Mistral 5 NemoChonk-Nano-95B-A7B
+
+A model on an engine program of its own (Strata 0.2.35). Strata offers it only where an engine for your card ships:
+in this image NVIDIA cards (`cuda13`, `cuda12`) and AMD RX 7000 and RX 6000 (`rocm-gfx110x`); not on RX 9000 / R9700
+and Strix Halo under Linux yet. Like the other models with an engine of their own it has no RAM modes and no VRAM
+reserve, pictures are on or off, and both builds are in one folder (`/data/Strata-data/models/nemochonk`).
+
+- **Builds:** `Ultra` (about 51 GB, closest to the full model) and `Compact` (about 38 GB). The picture reader
+  (1.7 GB) is downloaded with pictures on; Strata runs it on the CPU on a card under 24 GB, else on the card. A
+  folder `tokenizer` (about 55 MB) belongs to both builds. Context up to 1M (`128k` is Strata's default). It answers
+  one request at a time.
+- **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. It is off unless
+  you turn it on (Strata's choice), and only then downloaded.
+- **Thinking effort** (section 2): off, low, high or max; high by default. A request to the API can still ask for
+  another level.
+- **Memory:** the engine fills the card with the most-used experts and keeps the rest in RAM; it reads from the SSD
+  only when the card and RAM together are too small. There is no KV format and no memory tier to choose: Strata's
+  builds plan both themselves.
+- **GPU memory for other apps** (section 4, the first VRAM field): MiB kept free on each card the model uses. Empty
+  lets the engine fill the card almost completely. If the card also drives a display or other programs use it, set
+  1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
+- **Cards:** up to two. The stronger card computes, the other one holds more experts. Strata decides which card
+  computes, not the "main" role. With more than two cards on, the form warns: Strata then keeps the two with the most
+  VRAM.
+
 ## 7. Loading, unloading, switching
 
 - **Load** (▶): starts the model. Only possible while no other model is loaded.
@@ -422,9 +447,9 @@ notes = ""
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
-- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B keep all their builds in one folder. There the page
-  shows a heading per family, one row per build below it and then the files the builds share (picture reader,
-  drafter, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
+- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B keep all their builds in one
+  folder. There the page shows a heading per family, one row per build below it and then the files the builds share
+  (picture reader, drafter, NemoChonk's `tokenizer` folder, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
   downloads follow under "Other models". The trash can on a build deletes only that build's files; shared files are
   deleted one by one. A download that has not
   finished shows as one entry, "download not finished"; deleting it removes all its pieces, and the next load

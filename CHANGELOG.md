@@ -3,6 +3,19 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.4] - 2026-12-19
+
+Built on Strata `0.2.35`.
+
+- [NEW] NemoChonk-Nano-95B-A7B models can now be added, configured, and run.
+- [NEW] NemoChonk-Nano-95B-A7B settings show thinking effort, drafter, picture reader, card use, and GPU memory for other apps.
+- [NEW] NemoChonk-Nano-95B-A7B can use up to two cards, with a note that Strata chooses the computing card, and it runs one request at a time.
+- [NEW] GPU memory for other apps for NemoChonk-Nano-95B-A7B keeps that much free on each card it uses.
+- [NEW] Turning on the NemoChonk-Nano-95B-A7B drafter fetches the 1.1 GB DMTP5 file and includes it in the download size and file list.
+- [NEW] NemoChonk-Nano-95B-A7B model files list shows shared tokenizer folders.
+- [NEW] NemoChonk-Nano-95B-A7B model pages show memory estimates and after-load memory figures from Strata.
+- [NEW] Chat errors for NemoChonk-Nano-95B-A7B picture requests now show a plain explanation below the error.
+
 ## [v1.1.3] - 2026-12-18
 
 Built on Strata `0.2.34`.

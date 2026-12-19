@@ -30,7 +30,7 @@ project.*
   an answer runs wait in a queue. Configs that read pictures take pictures too (button, paste or drag and
   drop; a click shows one bigger); they are marked `pictures` wherever configs are listed. Nothing is saved.
 - **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next,
-  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
+  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
 - **Multi-GPU through roles** (main, helper, off), passed as `--gpu-roles`. Card numbers come from
   `nvidia-smi`, never from the code.
@@ -209,6 +209,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   Several cards are not tested yet.
 - Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card. Their own
   settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
+- NemoChonk-Nano-95B-A7B (Strata 0.2.35) runs on an engine of its own, on up to two cards (the second one holds
+  more experts). Strata offers it on NVIDIA and on AMD RX 7000 / RX 6000; two cards are not tested yet.
 - Hy4-Flash's GGUF builds (NVIDIA only) cannot be downloaded by Strata's launch. Download them by hand and use
   them as your own GGUF folder.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.

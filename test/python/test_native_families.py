@@ -171,6 +171,70 @@ class SidecarFamiliesTest(unittest.TestCase):
         self.assertIn('effort = "xhigh"', text)
 
 
+class NemoChonkTest(unittest.TestCase):
+    """Mistral 5 NemoChonk-Nano-95B-A7B (Strata 0.2.35): its own engine and .strata files, the DMTP5 drafter switched
+    with --mtp on|off, --effort shared with Qwen4, one request at a time, no tier and no KV format for its own builds."""
+
+    def test_flags(self) -> None:
+        flags = mc.to_flags(cfg(model="Compact", family="nemochonk", context="128k", kv="int8", vision="on", mtp="on",
+                                effort="xhigh", gpu_roles="0=main,1=helper", ram_mode="budget", ram_budget_gib=20,
+                                vram_reserve_mib=512))
+        self.assertEqual(flags, ["--model", "Compact", "--family", "nemochonk", "--context", "128k", "--vision", "on",
+                                 "--mtp", "on", "--gpu-roles", "0=main,1=helper",
+                                 "--set", "vram-reserve-mib=512", "--effort", "xhigh"])
+        # "GPU memory for other apps": the first card's reserve, for every card it uses; no RAM mode, no later-card reserve
+        flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", mtp="off"))
+        self.assertEqual(flags[flags.index("--mtp") + 1], "off")
+        self.assertNotIn("--drafting", flags)
+        plain = mc.to_flags(cfg(model="Ultra", family="nemochonk"))
+        for flag in ("--mtp", "--effort", "--kv", "--drafting"):
+            self.assertNotIn(flag, plain)
+
+    def test_values(self) -> None:
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Ultra", family="nemochonk", mtp="auto")        # Strata reads only on and off for it
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Ultra", family="nemochonk", parallel=2)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Ultra", family="nemochonk", vision="gpu")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Ultra", family="nemochonk", tier="A")          # Ling's tier: the .strata builds plan their own
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Ultra", family="nemochonk", ple="q8")
+        # its KV formats are accepted (a community GGUF takes them) and passed on
+        flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", kv="q8_0"))
+        self.assertEqual(flags[flags.index("--kv") + 1], "q8_0")
+
+    def test_effort_shared_with_qwen4(self) -> None:
+        self.assertIn('effort = "low"', mc.dumps(cfg(model="Ultra", family="nemochonk", effort="low")))
+        cfg(model="Compact", family="qwen4-35b-a3b", effort="low")
+        with self.assertRaises(mc.ConfigError) as caught:
+            cfg(model="SQ-20", family="inkling-2-mini", effort="low")
+        self.assertIn("Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B", str(caught.exception))
+
+    def test_dmtp5_counts_only_when_on(self) -> None:
+        from strata_webui.web import api
+        row = {"files": [{"name": "NemoChonk-Nano-95B-A7B-Compact.strata", "bytes": 38}, {"name": "NemoChonk-Nano-95B-A7B-Vision.strata", "bytes": 2}],
+               "option_files": {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}}}
+        names = lambda **v: [f["name"] for f in api._with_options(row["files"], row, cfg(model="Compact", family="nemochonk", **v))]  # noqa: E731
+        self.assertEqual(names(), ["NemoChonk-Nano-95B-A7B-Compact.strata", "NemoChonk-Nano-95B-A7B-Vision.strata"])
+        self.assertEqual(names(mtp="off"), names())
+        self.assertEqual(names(mtp="on")[-1], "NemoChonk-Nano-95B-A7B-DMTP5.strata")
+
+    def test_folder_with_tokenizer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data, own = Path(tmp) / "Strata-data", Path(tmp) / "models"
+            own.mkdir()
+            nc = data / "models" / "nemochonk"
+            (nc / "tokenizer").mkdir(parents=True)
+            (nc / "tokenizer" / "tekken.json").write_bytes(b"t" * 3)
+            (nc / "NemoChonk-Nano-95B-A7B-Compact.strata").write_bytes(b"c" * 38)
+            (nc / "NemoChonk-Nano-95B-A7B-Compact.strata.done").write_bytes(b"d")
+            entries = {e["name"]: e for e in model_files.listing(data, own)["strata"]}
+            self.assertEqual(sorted(entries), ["nemochonk/NemoChonk-Nano-95B-A7B-Compact.strata", "nemochonk/tokenizer"])
+            self.assertEqual((entries["nemochonk/tokenizer"]["kind"], entries["nemochonk/tokenizer"]["size_bytes"]), ("folder", 3))
+
+
 class OptionFilesTest(unittest.TestCase):
     """The download progress counts the files this config's options fetch (web/api.py _with_options)."""
 
@@ -324,7 +388,7 @@ class _Strata:
     def own_families(self):
         return {"qwen36": {"own_path": True}, "hy4-flash": {"own_path": True, "hy4": True},
                 "inkling-2-mini": {"own_path": True, "inkling": True}, "ling-3.2-air": {"own_path": True, "ling32": True},
-                "qwen4-35b-a3b": {"own_path": True, "qwen4": True}}
+                "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True}}
     def model_table(self, hw):
         return [
             {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [{"model": "Q2_0", "download_gb": 70.0}]},
@@ -344,6 +408,8 @@ class _Strata:
                 {"model": "UkisAI-GSQ-RCO-IQ2_S", "qwen4": {"backend": "hip", "dflash2_ready": False,
                                                           "dflash2_note": "DFlash2 isn't on this AMD card yet."}},
                 {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
+            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"},
+                {"model": "Compact", "nemochonk": {"placement": {"vram_gb": 22.5, "ram_gb": 14.0, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -354,7 +420,7 @@ class Catalog:
     def tables(self):
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
                      "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
-                     "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}}, {}, None)
+                     "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}, "nemochonk": {"tag": "nemochonk-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
     def installed_config(self, tag):
@@ -464,6 +530,21 @@ def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
 
+# strata_control/nemochonk_family.py of Strata 0.2.35 (shortened)
+FAKE_NEMOCHONK = """
+DMTP5_FILE = "NemoChonk-Nano-95B-A7B-DMTP5.strata"
+VISION_FILE = "NemoChonk-Nano-95B-A7B-Vision.strata"
+TOKENIZER_DIR = "tokenizer"
+SERVE_TOKENIZER_DIR = "tokenizer-serve"
+FILES = {"NemoChonk-Nano-95B-A7B-Ultra.strata": (50, "a"), "NemoChonk-Nano-95B-A7B-Compact.strata": (38, "b"),
+         DMTP5_FILE: (1, "c"), VISION_FILE: (2, "d")}
+DEFAULT_DMTP5 = False
+def files_of(build=None, vision=True, dmtp5=DEFAULT_DMTP5):
+    return ["NemoChonk-Nano-95B-A7B-%s.strata" % (build or "Ultra")] + ([VISION_FILE] if vision else []) + ([DMTP5_FILE] if dmtp5 else [])
+def size_of(name):
+    return FILES[name][0] if name in FILES else None
+"""
+
 
 class ProbeTest(unittest.TestCase):
     def test_native_rows(self) -> None:
@@ -473,7 +554,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_cli/launch/catalog.py", FAKE_CATALOG), ("strata_control/__init__.py", ""),
                               ("strata_control/hy4_family.py", FAKE_HY4), ("strata_control/inkling_family.py", FAKE_INKLING),
                               ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
-                              ("strata_control/qwen4_family.py", FAKE_QWEN4),
+                              ("strata_control/qwen4_family.py", FAKE_QWEN4), ("strata_control/nemochonk_family.py", FAKE_NEMOCHONK),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -591,6 +672,15 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(q4["Balanced"]["parallel_max"], 1)
         self.assertEqual((q4["UD-IQ3_XXS"]["reads_pictures"], q4["UD-IQ3_XXS"]["parallel_max"]), (True, 1))
         self.assertEqual((ling["reads_pictures"], ling["parallel_max"]), (None, None))
+        # Strata 0.2.35: NemoChonk-Nano-95B-A7B, one folder, the DMTP5 drafter only as an option, the tokenizer folder shared
+        nc = {r["model"]: r for r in all_rows if r["family"] == "nemochonk"}
+        self.assertEqual((nc["Compact"]["native"], nc["Compact"]["folder"], nc["Compact"]["own_path"]), ("nemochonk", "nemochonk", False))
+        self.assertEqual([(f["name"], f["bytes"]) for f in nc["Compact"]["files"]],
+                         [("NemoChonk-Nano-95B-A7B-Compact.strata", 38), ("NemoChonk-Nano-95B-A7B-Vision.strata", 2)])
+        self.assertEqual(nc["Ultra"]["option_files"], {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}})
+        self.assertEqual(nc["Ultra"]["shared_dirs"], ["tokenizer", "tokenizer-serve"])
+        self.assertEqual(nc["Compact"]["native_fit"]["placement"]["vram_gb"], 22.5)
+        self.assertEqual(rows["qwen4-35b-a3b"]["shared_dirs"], [])
 
 
 if __name__ == "__main__":

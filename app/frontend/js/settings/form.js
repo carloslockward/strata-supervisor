@@ -4,7 +4,7 @@
 // ctx, shared by the sections:
 //   cfg, entry, name, cat   the saved settings (with defaults), its /api/models entry, its name, Strata's catalog
 //   row, engine             the chosen version's catalog row and engine kind (catalog.js, ENGINES), set by sync()
-//   familyControls          family option name -> its input (fields.js, familyFields)
+//   familyControls          engine kind -> family option name -> its input (fields.js, familyFields)
 //   model, run, cards, memory, advanced, checks   the sections
 //   sync(), formConfig()    below
 import { state } from "../state.js";
@@ -89,7 +89,7 @@ export function settingsForm(body, name, entry) {
    * build does not take stays selected with a note.
    */
   function syncPle(row) {
-    const ple = ctx.familyControls.ple;
+    const ple = (ctx.familyControls.qwen4 || {}).ple;
     if (!ple || ctx.engine.id !== "qwen4") return;
     const allowed = (row && row.ple_choices) || [];
     for (const o of ple.options) if (o.value) o.hidden = o.disabled = !allowed.includes(o.value) && o.value !== ple.value;
@@ -107,11 +107,13 @@ export function settingsForm(body, name, entry) {
     ...ctx.cards.values(),
     ...ctx.memory.values(ctx.engine),
     ...ctx.advanced.values(),
-    // the options of the chosen family; every other family's stay empty (model_config refuses them)
-    ...Object.fromEntries(Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.map((o) => {
-      const raw = kind === ctx.engine.id ? ctx.familyControls[o.name].value.trim() : "";
+    // every family option empty, then those of the chosen family (model_config refuses the others' values); an
+    // option two families share (effort) takes the chosen family's field
+    ...Object.fromEntries(Object.values(FAMILY_OPTIONS).flat().map((o) => [o.name, o.number ? 0 : ""])),
+    ...Object.fromEntries((FAMILY_OPTIONS[ctx.engine.id] || []).map((o) => {
+      const raw = ctx.familyControls[ctx.engine.id][o.name].value.trim();
       return [o.name, o.number ? Number(raw || 0) : raw];
-    }))),
+    })),
   });
 
   /** All checks, then the name and the settings. */
@@ -153,7 +155,8 @@ export function settingsForm(body, name, entry) {
   form.addEventListener("submit", save);
   ctx.model.wire();
   ctx.run.wire();
-  if (ctx.familyControls.ple) ctx.familyControls.ple.addEventListener("change", () => syncPle(ctx.row));
+  const pleControl = (ctx.familyControls.qwen4 || {}).ple;
+  if (pleControl) pleControl.addEventListener("change", () => syncPle(ctx.row));
   ctx.memory.wire();
   for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
   ctx.model.start();

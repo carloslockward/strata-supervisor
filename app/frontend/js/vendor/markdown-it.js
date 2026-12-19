@@ -1,4 +1,4 @@
-/*! markdown-it 15.1.0 https://github.com/markdown-it/markdown-it @license MIT */
+/*! markdown-it 15.1.1 https://github.com/markdown-it/markdown-it @license MIT */
 // \0rolldown/runtime.js
 var e = Object.defineProperty, t = (t, n) => {
 	let r = Object.setPrototypeOf({}, null);
