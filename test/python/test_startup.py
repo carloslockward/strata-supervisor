@@ -213,6 +213,36 @@ class StartupTest(unittest.TestCase):
         for env in ({"PORT": "abc"}, {"UI_PORT": "70000"}, {"PORT": "8081"}):
             self.assertFalse(self.run_checks(env={**self.env, **env}).can_load, env)
 
+    def test_on_demand_is_off_unless_asked(self) -> None:
+        report = self.run_checks(env={**self.env, "KEEP_ALIVE": "not a time"})
+        self.assertFalse(report.on_demand)
+        self.assertTrue(report.can_load, "settings of a feature that is off do not block loading")
+        self.assertEqual(report.keep_alive_s, 300)
+
+    def test_on_demand_settings(self) -> None:
+        report = self.run_checks(env={**self.env, "ON_DEMAND": "1", "KEEP_ALIVE": "10m", "LOAD_TIMEOUT": "90s",
+                                      "MAX_QUEUE": "64", "IDLE_UNLOAD": "0"})
+        self.assertTrue(report.can_load, report.errors)
+        self.assertTrue(report.on_demand)
+        self.assertEqual((report.keep_alive_s, report.load_timeout_s, report.max_queue), (600, 90, 64))
+        self.assertFalse(report.idle_unload)
+        self.assertTrue(any("unload after never (IDLE_UNLOAD is off)" in note for note in report.notes), report.notes)
+
+    def test_on_demand_defaults_and_forever(self) -> None:
+        report = self.run_checks(env={**self.env, "ON_DEMAND": "yes", "KEEP_ALIVE": "-1", "LOAD_TIMEOUT": "0"})
+        self.assertTrue(report.can_load, report.errors)
+        self.assertEqual(report.keep_alive_s, float("inf"))
+        self.assertEqual(report.load_timeout_s, float("inf"))
+        self.assertTrue(report.idle_unload)
+        self.assertTrue(any("unload after never" in note for note in report.notes))
+
+    def test_on_demand_bad_values_are_errors(self) -> None:
+        for env in ({"ON_DEMAND": "maybe"}, {"ON_DEMAND": "1", "KEEP_ALIVE": "5 minutes"},
+                    {"ON_DEMAND": "1", "LOAD_TIMEOUT": "soon"}, {"ON_DEMAND": "1", "MAX_QUEUE": "0"},
+                    {"ON_DEMAND": "1", "MAX_QUEUE": "20000"}, {"ON_DEMAND": "1", "IDLE_UNLOAD": "sometimes"}):
+            with self.subTest(env=env):
+                self.assertFalse(self.run_checks(env={**self.env, **env}).can_load)
+
     def test_generated_key_is_kept(self) -> None:
         first = self.run_checks()
         self.assertEqual(len(first.api_key), 48)
