@@ -194,6 +194,26 @@ jobs:
             || { echo "::error::placeholder /v1/models wrong"; ok=0; }
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/v1/chat/completions)
           [ "$code" = "503" ] || { echo "::error::placeholder answered $code instead of 503"; ok=0; }
+          # ON_DEMAND (own container, own key): the model list and the refusals need no GPU, no model.
+          docker run -d --name smoke-od -e ON_DEMAND=1 -e API_KEY=smoke-key-0123456789 -p 8082:8081 "$IMAGE_ID" >/dev/null
+          od=0
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8082/api/health >/dev/null; then od=1; break; fi
+            sleep 2
+          done
+          [ "$od" = "1" ] || { echo "::error::ON_DEMAND container never became healthy"; ok=0; }
+          curl -sf -H 'Authorization: Bearer smoke-key-0123456789' http://localhost:8082/v1/models \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["object"] == "list" and d["data"] == [], d' \
+            || { echo "::error::on-demand /v1/models wrong"; ok=0; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/models)
+          [ "$code" = "401" ] || { echo "::error::on-demand /models without key answered $code"; ok=0; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer smoke-key-0123456789' \
+            -H 'Content-Type: application/json' -d '{"model":"nope","messages":[]}' \
+            http://localhost:8082/v1/chat/completions)
+          [ "$code" = "404" ] || { echo "::error::on-demand unknown model answered $code instead of 404"; ok=0; }
+          docker logs smoke-od 2>&1 | tail -5
+          docker rm -f smoke-od >/dev/null
+
           # docker stop must stay well under Unraid's default 10 s.
           start=$(date +%s)
           docker stop smoke >/dev/null
