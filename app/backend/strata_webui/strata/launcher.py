@@ -39,7 +39,9 @@ STATUS_TIMEOUT_S = 30
 PLAN_TIMEOUT_S = 180
 UNLOAD_STOP_TIMEOUT_S = 200  # `launch --stop` waits up to 180 s per profile itself
 UNLOAD_POLL_S = 1.0
-UNLOAD_SETTLE_S = 20
+# The owner answers no status question while it stops the engine, which can take several seconds for a large model.
+# Once it has answered the stop, a status read is immediate, so this only bounds a failed stop.
+UNLOAD_SETTLE_S = 60
 
 # Interactive unload: as patient as the official entrypoint.
 CANCEL_INT_WAIT_S = 30
