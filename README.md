@@ -150,6 +150,11 @@ and `dev-<flavor>` follow the main branch and are for testing.
 | `API_KEY` / `API_KEY_FILE` | empty | Inference key, 16 characters or more. Empty: one is made once and kept in `/data/state/api-key` |
 | `ALLOWED_HOSTS` | empty | Host names or IPs the UI answers to, comma separated (not for `/v1`, which Strata checks). Recommended, see [Security](#security) |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files written to `/config` |
+| `ON_DEMAND` | empty (off) | `1`: a model that is not loaded loads for the next API request, and unused models unload again ([Loading on demand](#loading-on-demand)) |
+| `KEEP_ALIVE` | `5m` | With `ON_DEMAND`: how long an unused model stays loaded (`5m`, `1h`, `300`); `-1` keeps it until unloaded by hand |
+| `IDLE_UNLOAD` | `1` | With `ON_DEMAND`: `0` turns the idle unload off completely |
+| `LOAD_TIMEOUT` | `5m` | With `ON_DEMAND`: how long a request waits for its model to load; `0` waits without a limit |
+| `MAX_QUEUE` | `512` | With `ON_DEMAND`: requests that may wait for a model at once; more get a busy error |
 
 | Path | Content |
 | --- | --- |
@@ -179,6 +184,15 @@ extra_set = ["prefill=65536"]
 ```
 
 Changes to the loaded model apply at its next load.
+
+### Loading on demand
+
+With `ON_DEMAND=1`, the API loads a model when a request names it and it is not loaded, the way Ollama does. Only one
+model is loaded at a time: a request for another model waits until the running requests have ended, then swaps.
+A model that no request has used for `KEEP_ALIVE` unloads again (`IDLE_UNLOAD=0` turns that off). The model list
+(`/v1/models`) shows which model is loaded, so OpenWebUI's green dot and Eject work with the **llama.cpp**
+connection type. Models are never downloaded by a request: load each one once from the web UI first. The
+details are in the [User guide](docs/USER-GUIDE.md#loading-on-demand-openwebui-and-other-apps).
 
 ## Security
 
