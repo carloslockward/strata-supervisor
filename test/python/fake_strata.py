@@ -16,6 +16,8 @@ Knobs (environment):
   FAKE_BACKEND          backend `components engine` reports (default cuda)
   FAKE_CHILD_PID_FILE   path: the launch starts a child (like setup.py for the download) that ignores
                         nothing and writes its PID here; the launch does not end it on SIGINT
+  FAKE_SERVE            1: a model that reaches ready gets an HTTP server on its port, a detached process of its own
+                        (fake_strata_server.py), as Strata's server is; `launch --stop` stops it
 """
 
 from __future__ import annotations
@@ -23,12 +25,14 @@ from __future__ import annotations
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 STATE = Path(os.environ["FAKE_STRATA_STATE"])
+SERVER = Path(__file__).with_name("fake_strata_server.py")
 
 
 def state_file(profile: str) -> Path:
@@ -54,10 +58,36 @@ def say(text: str) -> None:
     print(text, flush=True)
 
 
+def serve(name: str, port: int) -> None:
+    """Start the model's HTTP server (FAKE_SERVE=1) and wait until it answers on its port."""
+    subprocess.Popen([sys.executable, str(SERVER), str(port), name, str(STATE)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    end = time.time() + 10
+    while time.time() < end:
+        if (STATE / f"serve-{name}.pid").exists():
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                return
+            except OSError:
+                pass
+        time.sleep(0.05)
+
+
+def stop_server(name: str) -> None:
+    pid_file = STATE / f"serve-{name}.pid"
+    try:
+        os.kill(int(pid_file.read_text()), signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    pid_file.unlink(missing_ok=True)
+
+
 def launch(args: list[str]) -> int:
     if "--stop" in args:
         profile = "launch-" + arg_after(args, "--preset")
         time.sleep(float(os.environ.get("FAKE_STOP_SECONDS", "0")))
+        if os.environ.get("FAKE_STOP_FAILS") != "1":
+            stop_server(profile[len("launch-"):])
         if read_state(profile) in ("ready", "starting", "failed", "stale") and os.environ.get("FAKE_STOP_FAILS") != "1":
             write_state(profile, "stopped")
             say(f"Stopped {profile[7:]}.")
@@ -114,6 +144,8 @@ def launch(args: list[str]) -> int:
         say("[!] Cancelled; nothing is running.")
         return 130
     result = os.environ.get("FAKE_LAUNCH_RESULT", "ready")
+    if result == "ready" and os.environ.get("FAKE_SERVE") == "1":
+        serve(profile[len("launch-"):], int(arg_after(args, "--port") or 0))
     write_state(profile, result)
     say("Strata is serving." if result == "ready" else "The engine could not start.")
     return 0

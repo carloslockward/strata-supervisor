@@ -19,9 +19,10 @@ from .core.messages import supervisor_error
 from .core.ownership import Owner, owner_from_env
 from .host.gpus import source_for_backend
 from .host.startup import Paths, Report, run_checks
-from .strata import model_config
+from .strata import model_config, upstream
 from .strata.launcher import Launcher
 from .strata.placeholder import Placeholder
+from .strata.scheduler import OnDemand
 from .web import api, changelog, server
 
 PYTHON_BIN = Path("/opt/strata/terminal/python/bin/python3")
@@ -72,12 +73,25 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         supervisor_error(f"{placeholder.error} The API port placeholder is not running.")
     launch_control = Launcher(paths.strata_bin, port=report.port, data_dir=paths.data / "Strata-data",
                               api_key=report.api_key, placeholder=placeholder)
+    # Own GGUF files: inside /data, or a folder mounted read-only at /models as Strata's DOCKER.md suggests.
+    store = model_config.ConfigStore(paths.models_config, owner, model_path_roots=(paths.data, Path("/models")))
+    on_demand = None
+    if report.on_demand:
+        on_demand = OnDemand(
+            launch_control,
+            flags_for=lambda name: model_config.to_flags(store.load(name)),
+            fetch_activity=lambda: upstream.get_json(report.port, report.api_key, "/v1/status", timeout_s=2.0),
+            keep_alive_s=report.keep_alive_s,
+            idle_unload=report.idle_unload,
+            load_timeout_s=report.load_timeout_s,
+            max_queue=report.max_queue,
+        )
     app = api.AppState(
         report=report,
         launcher=launch_control,
         placeholder=placeholder,
-        # Own GGUF files: inside /data, or a folder mounted read-only at /models as Strata's DOCKER.md suggests.
-        store=model_config.ConfigStore(paths.models_config, owner, model_path_roots=(paths.data, Path("/models"))),
+        store=store,
+        on_demand=on_demand,
         gpu_source=source_for_backend(report.backend, run_command),
         strata_bin=paths.strata_bin,
         python_bin=python_bin,
@@ -95,6 +109,8 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         placeholder.release()
         return 1
     threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+    if on_demand is not None:
+        on_demand.start()
     # Container ports: which host ports Docker maps to them is not visible from inside (USER-GUIDE, "One port or two").
     log("[i]", f"Port {report.ui_port}: web UI, and the API under /v1, passed on to Strata on port {report.port} "
                "(one host port is enough).")
@@ -118,6 +134,8 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         if ticks % 5 == 0:
             launch_control.tick()
     log("[i]", f"Got {signal.Signals(stopping[0]).name}, shutting down.")
+    if on_demand is not None:
+        on_demand.shutdown()
     launch_control.shutdown()
     placeholder.release()
     http_server.shutdown()

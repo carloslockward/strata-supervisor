@@ -23,6 +23,7 @@ from ..strata.engine_report import memory_report
 from ..strata import metrics, model_files, own_models
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher
+from ..strata.scheduler import OnDemand
 from ..strata.placeholder import Placeholder
 from . import changelog, dashboard_groups
 
@@ -105,6 +106,8 @@ class AppState:
     changelog_path: Path = field(default_factory=changelog.default_path)
     unload_result: dict | None = None
     unload_error: str | None = None
+    on_demand: OnDemand | None = None             # ON_DEMAND=1: loads and unloads for the API (strata/scheduler.py)
+    served_cache: dict = field(default_factory=dict, repr=False)   # Strata's entry for the loaded model (web/models_api.py)
     _status_cache: commands.Cached | None = field(default=None, repr=False)
     _models_cache: commands.Cached | None = field(default=None, repr=False)
     _catalog_cache: commands.Cached | None = field(default=None, repr=False)
@@ -301,6 +304,7 @@ class AppState:
             "cpu_load": self._cpu_load.read(),
             "cpu_temp_c": package_temp(),   # None without a coretemp/k10temp driver on the host
             "ports": {"api": r.port, "ui": r.ui_port},
+            "on_demand": self.on_demand.state() if self.on_demand is not None else {"enabled": False},
             "versions": versions(),
         }
 
@@ -516,6 +520,18 @@ class AppState:
                 "memory": memory_report(path) if mtime is not None else None}
 
     # ---- change
+
+    def config_installed(self, name: str) -> bool:
+        """The config's model is on disk: its own file, or Strata's catalog lists the build as installed."""
+        try:
+            cfg = self.store.load(name)
+        except mc.ConfigError:
+            return False
+        if cfg.model_path:
+            return Path(cfg.model_path).exists()
+        rows = self._catalog_cache.get().get("rows") or []
+        return any(r.get("installed") and str(r.get("model", "")).lower() == cfg.model.lower()
+                   and (not cfg.family or r.get("family") == cfg.family) for r in rows)
 
     def _check_budget(self, cfg: mc.ModelConfig) -> None:
         """The RAM budget may be at most the RAM plus swap this container has (DESIGN.md, section 4)."""
