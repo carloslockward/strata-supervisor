@@ -43,7 +43,7 @@ def _drop(headers) -> set[str]:
     return names
 
 
-def _read_body(handler: BaseHTTPRequestHandler) -> bytes | None:
+def read_body(handler: BaseHTTPRequestHandler) -> bytes | None:
     """The request body, also a chunked one. None (and an answer sent) when it is too big or malformed."""
     rfile = handler.rfile
     if "chunked" in (handler.headers.get("Transfer-Encoding") or "").lower():
@@ -94,11 +94,16 @@ def _answer(handler: BaseHTTPRequestHandler, status: int, message: str, close: b
         handler.wfile.write(body)
 
 
-def forward(handler: BaseHTTPRequestHandler, port: int, host: str = "127.0.0.1") -> None:
-    """Pass this request on to Strata on `port` and its answer back to the client."""
-    body = _read_body(handler)
+def forward(handler: BaseHTTPRequestHandler, port: int, host: str = "127.0.0.1") -> bool:
+    """Pass this request on to Strata on `port` and its answer back to the client. True unless Strata did not answer."""
+    body = read_body(handler)
     if body is None:
-        return
+        return True  # the answer (an error of ours) is sent already
+    return forward_body(handler, port, body, host)
+
+
+def forward_body(handler: BaseHTTPRequestHandler, port: int, body: bytes, host: str = "127.0.0.1") -> bool:
+    """Like forward(), with the request body already read (and maybe changed). False when Strata did not answer."""
     drop = _drop(handler.headers) | {"content-length", "host"}
     upstream = http.client.HTTPConnection(host, port, timeout=CONNECT_TIMEOUT_S)
     try:
@@ -106,7 +111,7 @@ def forward(handler: BaseHTTPRequestHandler, port: int, host: str = "127.0.0.1")
             upstream.connect()
         except OSError:
             _answer(handler, 503, NOT_ANSWERING)
-            return
+            return False
         upstream.sock.settimeout(None)  # a long prompt or a big picture can take minutes before the first byte
         upstream.putrequest(handler.command, handler.path, skip_host=True, skip_accept_encoding=True)
         if handler.headers.get("Host") is not None:
@@ -121,8 +126,9 @@ def forward(handler: BaseHTTPRequestHandler, port: int, host: str = "127.0.0.1")
             response = upstream.getresponse()
         except (OSError, http.client.HTTPException):
             _answer(handler, 503, NOT_ANSWERING)
-            return
+            return False
         _pass_back(handler, response)
+        return True
     finally:
         upstream.close()
 

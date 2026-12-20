@@ -81,7 +81,7 @@ class ProxyTest(unittest.TestCase):
         FakeStrata.stream_cut = threading.Event()
         self.api_port = free_port()
         self.ui_port = free_port()
-        app = types.SimpleNamespace(allowed_hosts=frozenset({"tower"}))
+        app = types.SimpleNamespace(allowed_hosts=frozenset({"tower"}), on_demand=None)
         self.ui = server.make_server(app, self.ui_port, host="127.0.0.1", api_port=self.api_port)
         threading.Thread(target=self.ui.serve_forever, daemon=True).start()
         self.addCleanup(self.ui.server_close)
