@@ -4,7 +4,7 @@ import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 import { parseDraftingNote, probeLine } from "../drafter.js";
 
@@ -425,7 +425,10 @@ export function dashboardPage() {
     const m = live && live.name === name ? live.metrics : null;
     const head = { title: "Loaded model", extra, hint: m && m.engine.engine ? m.engine.engine : null };
     const err = liveError || (live && live.error);
-    const show = (...body) => patch(liveBox, card(head, ...body));
+    // ON_DEMAND: what the API does with the loaded model, under its name (strata/scheduler.py state())
+    const od = onDemandText(state.status && state.status.on_demand, Date.now() / 1000);
+    const odLine = od ? [el("div", { class: "muted" }, od)] : [];
+    const show = (...body) => patch(liveBox, card(head, ...odLine, ...body));
     if (!name || st === "stopped") {
       const run = state.status && state.status.update_run;
       // a running update takes the card: title "Update model", no badge (user, 2026-12-15)
