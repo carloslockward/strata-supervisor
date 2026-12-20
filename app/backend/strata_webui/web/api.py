@@ -146,11 +146,16 @@ class AppState:
         state: dict = {"active": active, "launch_running": self.launcher.launch_running(), "busy": self.launcher.busy}
         if active:
             status = self.launcher.status(active)
-            # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py). During our own
-            # unload Strata answers for a moment "The helper program … stopped by itself" (exit 3) while the engine
-            # ends: expected, so it is logged but not shown (user, 2026-12-13).
-            error = maybe(strata_error, status.error, "model-state")
-            state.update(state=status.state, error=None if self.launcher.busy else error,
+            # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py). While an unload
+            # stops the engine, Strata may not answer a status check in time, and it answers "The helper program …
+            # stopped by itself" (exit 3) as the engine ends: both are expected, so they are information, not shown.
+            if self.launcher.busy:
+                note = "Strata is still stopping the model; checking again." if status.error else None
+                maybe(supervisor_info, note, "model-state-unloading")
+                error = None
+            else:
+                error = maybe(strata_error, status.error, "model-state")
+            state.update(state=status.state, error=error,
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")

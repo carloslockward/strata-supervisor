@@ -609,6 +609,8 @@ class OnDemand:
                 if reason == "idle":
                     self._expires_at = self._clock() + UNLOAD_RETRY_S
             self._cond.notify_all()
+        if error is None:
+            self._say(f"{name} is unloaded.")
 
     def _start(self, name: str) -> None:
         try:
