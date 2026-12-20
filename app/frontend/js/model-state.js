@@ -142,3 +142,16 @@ export function progressBlock(prog, own, waiting = null) {
 
 // The badge of a Models page entry with the button (web/api.py _mark_updates): a newer file.
 export const updateLabel = (running) => (running ? "updating" : "update available");
+
+// The on-demand line of the Loaded model card (ON_DEMAND, status.on_demand from strata/scheduler.py state()): what the
+// API is doing with the loaded model. Null when the mode is off or nothing is loaded. `nowS` is unix seconds.
+export function onDemandText(od, nowS) {
+  if (!od || !od.enabled) return null;
+  if (od.phase === "loading") return od.queued ? `${od.queued} API request${od.queued === 1 ? "" : "s"} waiting for this load.` : null;
+  if (od.phase === "unloading") return "Unloading.";
+  if (od.phase !== "ready") return null;
+  if (od.leases > 0) return `In use by ${od.leases} API request${od.leases === 1 ? "" : "s"}.`;
+  if (od.expires_at == null) return od.idle_unload === false ? "Stays loaded until unloaded (IDLE_UNLOAD is off)." : null;
+  const left = Math.max(0, od.expires_at - nowS);
+  return `Unloads in ${left >= 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} when unused.`;
+}
