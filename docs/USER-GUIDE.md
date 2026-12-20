@@ -408,6 +408,46 @@ Good to know:
 - Strata checks requests under `/v1` itself (the API key, its own host-name check), the same way for both
   ports. **Allowed host names** applies to the web UI's own pages and actions, not to `/v1`.
 
+### Loading on demand (OpenWebUI and other apps)
+
+Set `ON_DEMAND=1` in the container (Unraid: the variable **On demand loading**, under the advanced settings). Then an
+app that asks for a model that is not loaded gets it loaded first, the way Ollama does it:
+
+- The request waits while the model loads, then it is answered. The load counts against the request's time limit
+  (`LOAD_TIMEOUT`, 5 minutes by default). A second request for the same model waits for the same load.
+- Only one model is loaded at a time. A request for another model waits until the requests running on the loaded
+  model have ended, unloads it, and loads its own.
+- A model that no request has used for `KEEP_ALIVE` (5 minutes by default) unloads again. `-1` keeps models until you
+  unload them by hand; `IDLE_UNLOAD=0` turns the idle unload off completely. A model you load in the web UI follows
+  the same rule.
+- A model whose files are not on disk is not downloaded by a request: the request gets an error that says so. Load it
+  once from the web UI; then the API can load it.
+- The API key is still needed. Without it, nothing is loaded.
+
+What an app sees: `GET /v1/models` lists every configured model with a `status`: `loaded`, `loading` or `unloaded`
+(`failed: true` after a failed load). Errors are JSON with a `code`: `model_not_found` (404), `model_not_downloaded`
+(404), `model_load_failed` (502, with Strata's message), `model_load_timeout` (504), `server_busy` (503, the queue
+is full), `load_blocked` (503, the start checks failed). A request may name a model with Strata's own id as well
+(the id is in the list as `served_as`). A name that matches no configured model goes to the loaded model, as it
+does when Strata is used directly.
+
+Also on the web UI port, for apps that use the llama.cpp router routes: `GET /models` (the same list),
+`POST /models/load` and `POST /models/unload` with `{"model": "<name>"}` (add `?wait=1` to wait until it is done).
+
+**OpenWebUI** (0.14.x): Admin Settings → Connections → OpenAI → **+**
+
+1. URL: `http://<server>:8081/v1` (the web UI port, see [One port or two](#one-port-or-two))
+2. API key: the key from the web UI's key button, or your `API_KEY`
+3. Provider type: **llama.cpp**
+
+The model picker then shows every configured model. The loaded one has a green dot; admins can **Eject** it.
+Selecting an unloaded model loads it when you send the first message.
+
+Limits: the web UI's Loaded model card shows the idle countdown. OpenWebUI shows the dot and Eject, but no countdown
+(it shows one for Ollama connections only). A
+client that talks to Strata's own port (the second port) does not load models; it gets the usual 503 while nothing is
+loaded, and it keeps a model in use while it sends requests there.
+
 ## 9. Logs
 
 - **A config's Logs tab:** the output of its last load in this container run, and its engine log. The engine

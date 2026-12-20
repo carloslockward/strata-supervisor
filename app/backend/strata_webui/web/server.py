@@ -12,15 +12,19 @@ from __future__ import annotations
 
 import json
 import re
+import select
+import socket
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..core.messages import supervisor_error
 from ..strata import model_config as mc
+from ..strata import scheduler
 from ..strata.launcher import LaunchError, check_model_name
-from . import proxy
+from . import models_api, proxy
 from .api import AppState
 
 
@@ -28,6 +32,12 @@ from .api import AppState
 FRONTEND = Path(__file__).resolve().parents[3] / "frontend"
 
 MAX_REQUEST_BODY = 256 * 1024
+
+# The inference requests the on-demand mode schedules (they load the model they name). Other /v1 paths pass on.
+INFERENCE_PATHS = frozenset({"/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/messages/count_tokens",
+                             "/v1/responses", "/v1/embeddings"})
+# How long POST /models/unload?wait=1 waits for the model to be gone.
+UNLOAD_WAIT_S = 200.0
 
 NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete))?")
 
@@ -123,13 +133,156 @@ class _Handler(BaseHTTPRequestHandler):
         """Pass a /v1 request on to Strata. True when it was one."""
         if self.api_port is None or not proxy.is_api_path(urlsplit(self.path).path):
             return False
+        if self.app.on_demand is None:
+            proxy.forward(self, self.api_port)
+        else:
+            self._api_on_demand(urlsplit(self.path).path.rstrip("/"))
+        return True
+
+    # ---- on-demand loading (ON_DEMAND=1; strata/scheduler.py, web/models_api.py)
+
+    def _api_error(self, status: int, message: str, kind: str, code: str | None = None) -> None:
+        error: dict = {"message": message, "type": kind}
+        if code:
+            error["code"] = code
+        self._send_json(status, {"error": error})
+
+    def _scheduler_error(self, exc: scheduler.OnDemandError) -> None:
+        if isinstance(exc, scheduler.Cancelled):
+            self.close_connection = True
+            return
+        kind = {401: "authentication_error", 404: "invalid_request_error"}.get(
+            exc.status, "service_unavailable" if exc.status == 503 else "server_error")
+        self._api_error(exc.status, supervisor_error(str(exc), key=f"api-{exc.code}"), kind, exc.code)
+
+    def _key_ok(self) -> bool:
+        if models_api.authorized(self.headers, self.app.report.api_key):
+            return True
+        self._api_error(401, "missing or wrong API key", "authentication_error")
+        return False
+
+    def _client_gone(self) -> bool:
+        """True when the client closed its side while a request waits. The body is read already, so nothing else is
+        due on the connection: readable means the peer closed (or sent the next pipelined request)."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _api_on_demand(self, route: str) -> None:
+        app = self.app
+        if self.command in ("GET", "HEAD") and route == "/v1/models":
+            if self._key_ok():
+                self._send_json(200, models_api.listing(app))
+            return
+        if self.command in ("GET", "HEAD") and route.startswith("/v1/models/"):
+            if self._key_ok():
+                try:
+                    self._send_json(200, models_api.retrieve(app, unquote(route[len("/v1/models/"):])))
+                except scheduler.OnDemandError as exc:
+                    self._scheduler_error(exc)
+            return
+        if self.command == "POST" and route in INFERENCE_PATHS:
+            self._inference()
+            return
         proxy.forward(self, self.api_port)
+
+    def _inference(self) -> None:
+        """A request that names a model: load it if needed, wait for it, hold it while the answer is passed on."""
+        app = self.app
+        body = proxy.read_body(self)
+        if body is None:
+            return
+        if not self._key_ok():
+            return
+        try:
+            data = json.loads(body or b"{}")
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or not isinstance(data.get("model"), str):
+            proxy.forward_body(self, self.api_port, body)  # no model named: Strata answers as it does directly
+            return
+        try:
+            target = models_api.resolve(app, data["model"])
+            keep = scheduler.parse_duration(data["keep_alive"]) if "keep_alive" in data else None
+        except scheduler.OnDemandError as exc:
+            self._scheduler_error(exc)
+            return
+        except ValueError as exc:
+            self._api_error(400, supervisor_error(str(exc)), "invalid_request_error")
+            return
+        changed = "keep_alive" in data  # Ollama's per-request keep_alive: not for Strata, so it is dropped
+        data.pop("keep_alive", None)
+        try:
+            lease = app.on_demand.acquire(target.name, keep, cancelled=self._client_gone)
+        except scheduler.OnDemandError as exc:
+            self._scheduler_error(exc)
+            return
+        answered = False
+        try:
+            if not target.passthrough:
+                served = models_api.served_id(app, target.name)
+                if served and served != data["model"]:
+                    data["model"] = served  # Strata's own id: it accepts that one whatever its name rules say
+                    changed = True
+            answered = proxy.forward_body(self, self.api_port, json.dumps(data).encode() if changed else body)
+        finally:
+            app.on_demand.release(lease)
+        if not answered:
+            app.on_demand.mark_unreachable(target.name)
+
+    def _router(self, path: str) -> bool:
+        """llama.cpp's router routes on the web UI port, for OpenWebUI's llama.cpp connection type. Key checked, not
+        the browser's Host and Origin (API clients send neither). True when it was one of them."""
+        route = path.rstrip("/") or "/"
+        if self.app.on_demand is None or route not in ("/models", "/models/load", "/models/unload"):
+            return False
+        app = self.app
+        if route == "/models" and self.command in ("GET", "HEAD"):
+            if self._key_ok():
+                self._send_json(200, models_api.listing(app))
+            return True
+        if route == "/models" and self.command in ("POST", "DELETE"):
+            self.close_connection = True
+            self._api_error(501, "Downloads are managed in the Strata Supervisor web UI, not through this API.",
+                            "server_error")
+            return True
+        if self.command != "POST":
+            self._error(405, "Method not allowed.")
+            return True
+        body = self._read_json()
+        if body is None or not self._key_ok():
+            return True
+        name = body.get("model")
+        if not isinstance(name, str) or not name:
+            self._api_error(400, supervisor_error("The body needs \"model\": the name of a configured model."),
+                            "invalid_request_error")
+            return True
+        wait = parse_qs(urlsplit(self.path).query).get("wait") == ["1"]
+        try:
+            configured = models_api.resolve_config(app, name)
+            if route == "/models/load":
+                models_api.check_loadable(app, configured)
+                app.on_demand.preload(configured, wait=wait, cancelled=self._client_gone)
+            else:
+                if app.on_demand.request_unload(configured) and wait:
+                    deadline = time.monotonic() + UNLOAD_WAIT_S
+                    while app.on_demand.model_status(configured)["value"] != "unloaded":
+                        if time.monotonic() > deadline:
+                            raise scheduler.LoadTimeout(f"{configured} did not unload in time.")
+                        time.sleep(0.5)
+            self._send_json(200, {"success": True})
+        except scheduler.OnDemandError as exc:
+            self._scheduler_error(exc)
         return True
 
     def do_GET(self) -> None:  # noqa: N802
         if self._api():
             return
         path = urlsplit(self.path).path
+        if self._router(path):
+            return
         if path == "/api/health":  # the container health check calls 127.0.0.1, whatever ALLOWED_HOSTS says
             self._send_json(200, {"ok": True})
             return
@@ -186,6 +339,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_OTHER(self) -> None:  # noqa: N802 - PUT, DELETE, PATCH, OPTIONS: only Strata's API takes them
         if self._api():
             return
+        if self._router(urlsplit(self.path).path):
+            return
         self.close_connection = True  # the body, if any, is not read
         self._error(405, "Method not allowed.")
 
@@ -193,6 +348,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         if self._api():
+            return
+        if self._router(urlsplit(self.path).path):
             return
         if not self._host_allowed():
             self._error(403, "This host name is not allowed (ALLOWED_HOSTS).")

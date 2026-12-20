@@ -9,7 +9,7 @@ Target system: Unraid, NVIDIA RTX 3090 (24 GB) + RTX 5060 Ti (16 GB), 48 GB RAM,
 ## Goals and scope
 
 - Small web UI inside the official `cuda13` image: one container, no second container, no Docker socket. Built with `FROM`, no Strata code changed. New Strata versions may change CLI details (section 15). License not checked; only matters if the image is distributed publicly.
-- **Several models managed, only one loaded.** Load and unload only by click. No auto-load, no auto-swap. Nothing loads at container start.
+- **Several models managed, only one loaded.** Load and unload only by click. No auto-load, no auto-swap, unless `ON_DEMAND=1` (section 16). Nothing loads at container start.
 - Flow like llama-swap without automation: the container runs only the supervisor and the UI. Loading starts a Strata instance via `strata launch`; unloading ends it, and another model can follow without a container restart.
 - **Per-model settings** live in `/config/models/<name>.toml`, separate from model data in `/data` (Unraid default `/mnt/user/appdata/strata-supervisor`), editable outside the container. TOML because Python's stdlib reads it (`tomllib`); files are flat, a small own writer saves them. On load they are translated into `strata launch` flags.
 - **The supervisor's own settings** live in `/config/supervisor-settings/`, never beside the model configs (user, 2026-12-15: model configs stay independent of the supervisor's settings; no mount of their own, so the template and old installs need nothing). First file: `dashboard-model-groups.toml`, the dashboard's own groups (`web/dashboard_groups.py`: `[[group]]` tables with `name` and `configs`, names unique without regard to case, a config in at most one group, empty groups kept; written atomically with `PUID`/`PGID`; `GET`/`POST /api/dashboard-groups`, the page sends the whole list; deleting a config takes it out of its group). A file that cannot be read is shown as an error and left as it is.
@@ -533,6 +533,9 @@ Built with two Claude sessions (implementer + reviewer). Moved from a private re
 | `app/backend/strata_webui/host/memory.py` | RAM and swap of the container (`DESIGN.md` section 4) |
 | `app/backend/strata_webui/strata/launcher.py` | load, unload, cancel, stop in 8 s, state only from `runtime status`, group signals, launch output per model, `PYTHONUNBUFFERED=1` |
 | `app/backend/strata_webui/strata/placeholder.py` | 503 placeholder on `PORT` |
+| `app/backend/strata_webui/strata/scheduler.py` | on-demand loading and idle unload (ON_DEMAND): queue, leases, keep-alive timer, the worker that loads and unloads (section 16) |
+| `app/backend/strata_webui/strata/upstream.py` | plain GET to Strata's own port (`/v1/models`, `/v1/status`) |
+| `app/backend/strata_webui/web/models_api.py` | on-demand model list, names, key check, the load checks (section 16) |
 | `app/backend/strata_webui/web/proxy.py` | Strata's API under `/v1` on `UI_PORT`, passed on to `PORT` ("Goals and scope", "One port for web UI and API") |
 | `app/backend/strata_webui/host/system_info.py` | the Hardware page's overview: system, CPU, card details (nvidia-smi `driver_version,power.limit,compute_cap`, AMD KFD and hwmon `power1_cap`) |
 | `app/backend/strata_webui/web/dashboard_groups.py` | the dashboard's own groups in `/config/supervisor-settings/dashboard-model-groups.toml` |
@@ -612,3 +615,49 @@ Last check: `v0.2.35` on 2026-12-19, against `v0.2.34` (sources of the tag compa
 - **`--plan --output json`:** shape `{"ok", "plan": {...}}` or `{"ok": false, "error": {...}}`.
 - **Own GGUF folders** (section 7, "Own GGUF folders"): `strata launch --plan --model-path <folder>` without `--model` must still pick family and version and return them in `plan.model.family`/`plan.model.model`; a refusal in `error.message`.
 - **`runtime status` JSON** (section 5, point 5) and the `strata launch` flags the UI passes (`model_config.py`, `launcher.py`).
+
+## 16. On-demand loading (ON_DEMAND=1)
+
+Opt-in: with `ON_DEMAND` unset nothing below runs, and the placeholder
+and the proxy behave as before.
+
+**Design, after Ollama's scheduler (`server/sched.go`, `server/routes.go`).** One model loaded at a time, as before.
+A request for a configured model that is not loaded waits in a queue (`MAX_QUEUE`) while the model loads; a request
+for the loaded model goes straight through. Each request holds a lease on the loaded model until its answer is
+complete. The model unloads after `KEEP_ALIVE` without leases (the last request's value counts, as in Ollama; a
+request may also send `keep_alive` itself, which is then not passed on to Strata). A swap waits for the leases to end
+and requests for the loaded model queue behind a waiting swap, so one model cannot starve another. One worker
+thread starts, waits for and stops models; the launcher is never called under the scheduler's lock, and the launcher
+never calls back.
+
+**Settings** (`host/startup.py`, read only when `ON_DEMAND` is on): `ON_DEMAND` (1/0), `IDLE_UNLOAD` (1 default, 0
+turns the idle unload off; `request_unload` still works), `KEEP_ALIVE` (`5m`, `300`, `-1` = forever), `LOAD_TIMEOUT`
+(`5m`, `0` = no limit), `MAX_QUEUE` (`512`).
+
+**Routes** (`web/server.py`, `web/models_api.py`), on the web UI port, key checked (`Authorization: Bearer` or
+`x-api-key`, `hmac.compare_digest`) before anything is loaded: `GET /v1/models` and `/models` (llama.cpp status per
+model: `loaded`, `loading`, `unloaded`, `failed`), `GET /v1/models/<id>`, `POST /models/load`, `POST /models/unload`
+(both with `?wait=1`), `POST /models` and `DELETE /models` (501). The inference paths (`/v1/chat/completions`,
+`/v1/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`) are scheduled; other `/v1` paths pass on as
+before. The model's name is replaced by Strata's own served id before the request goes on, because Strata's name
+rules would refuse some config names that look like its catalog ids.
+
+**Model status.** The list is built from the scheduler's own view, plus Strata's entry for the loaded model (cached a
+minute). A failed load marks the model `failed` until a later load succeeds. After a failed load the supervisor
+unloads the model before it tries again. A model that Strata stops answering for is restarted on the next request.
+
+**Decisions and their reasons.**
+- A model the web UI loads expires like any other (the UI's Load button is not special).
+- A client on Strata's own port keeps the model in use: the monitor reads `/v1/status` before an unload.
+- Downloads are never started by a request; the files must be on disk (`config_installed`).
+- A load nobody waits for is finished, not cancelled, as in Ollama.
+- The API does not start models that the start checks refuse (`load_blocked`).
+
+**Not built:** the Ollama-native API (`/api/chat`, `/api/ps`, `/api/tags`) for the "Unloads in N minutes" tooltip in
+OpenWebUI. The llama.cpp connection type shows the dot and Eject only.
+
+**Tests:** `test_scheduler.py` (queue, leases, timers, swaps, failures, timeouts, direct-port activity) with a fake
+launcher and clock; `test_on_demand_web.py` end to end with the real launcher, `fake_strata.py` (`FAKE_SERVE=1`
+starts `fake_strata_server.py` on the model's port, as Strata's server runs detached); `test_models_api.py`;
+`test/js/on-demand.test.mjs` for the dashboard line. Not tested here: a real GPU load, Docker builds (no Docker on the
+development VM) and OpenWebUI itself.

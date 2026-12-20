@@ -27,6 +27,7 @@ from typing import Callable, Iterator
 from ..core.ownership import Owner, make_dirs, owner_from_env
 from ..core.commands import run_command
 from ..core.messages import STRATA, SUPERVISOR_INFO
+from ..strata.scheduler import DEFAULT_KEEP_ALIVE_S, DEFAULT_LOAD_TIMEOUT_S, DEFAULT_MAX_QUEUE, FOREVER, human, parse_duration
 
 # Engine folders inside the image; run settings that point below here must exist.
 COMPONENTS_PREFIX = "/opt/strata/components/"
@@ -86,6 +87,12 @@ class Report:
     port: int = DEFAULT_PORT
     ui_port: int = DEFAULT_UI_PORT
     api_key: str | None = field(default=None, repr=False)
+    # On-demand loading (ON_DEMAND=1, strata/scheduler.py); the rest only matters when it is on
+    on_demand: bool = False
+    idle_unload: bool = True
+    keep_alive_s: float = DEFAULT_KEEP_ALIVE_S
+    load_timeout_s: float = DEFAULT_LOAD_TIMEOUT_S
+    max_queue: int = DEFAULT_MAX_QUEUE
 
     @property
     def can_load(self) -> bool:
@@ -106,6 +113,7 @@ def run_checks(paths: Paths, env: dict[str, str], runner: Runner = run_command) 
     # Ports first: the UI must listen on UI_PORT even when a later check fails, or the page that
     # shows the error cannot be reached.
     _read_ports(env, report)
+    _read_on_demand(env, report)
     if not _prepare_data(paths, report):
         return report
     _warn_if_not_volume(paths, paths.data, "-v /mnt/user/appdata/strata:/data", report)
@@ -137,6 +145,53 @@ def _read_ports(env: dict[str, str], report: Report) -> None:
             report.errors.append(f"{name}={raw!r} is not a port number (1 to 65535).")
     if report.port == report.ui_port:
         report.errors.append(f"PORT and UI_PORT are both {report.port}. The API and the web UI need different ports.")
+
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"", "0", "false", "no", "off"}
+
+
+def _read_on_demand(env: dict[str, str], report: Report) -> None:
+    """ON_DEMAND turns the feature on. The other settings are read only then, so a typo in them does not block a
+    supervisor that does not use the feature."""
+    raw = env.get("ON_DEMAND", "").strip().lower()
+    if raw in _FALSE:
+        return
+    if raw not in _TRUE:
+        report.errors.append(f"ON_DEMAND={raw!r} is not a yes or no value (1 or 0).")
+        return
+    report.on_demand = True
+    idle = env.get("IDLE_UNLOAD", "").strip().lower()
+    if idle == "" or idle in _TRUE:
+        report.idle_unload = True
+    elif idle in _FALSE:
+        report.idle_unload = False
+    else:
+        report.errors.append(f"IDLE_UNLOAD={idle!r} is not a yes or no value (1 or 0).")
+    for name, attr in (("KEEP_ALIVE", "keep_alive_s"), ("LOAD_TIMEOUT", "load_timeout_s")):
+        raw_value = env.get(name, "").strip()
+        if not raw_value:
+            continue
+        try:
+            value = parse_duration(raw_value)
+        except ValueError as exc:
+            report.errors.append(f"{name}: {exc}.")
+            continue
+        if name == "LOAD_TIMEOUT" and value == 0:
+            value = FOREVER  # 0 waits without a limit
+        setattr(report, attr, value)
+    raw_queue = env.get("MAX_QUEUE", "").strip()
+    if raw_queue:
+        if raw_queue.isdigit() and 1 <= int(raw_queue) <= 10000:
+            report.max_queue = int(raw_queue)
+        else:
+            report.errors.append(f"MAX_QUEUE={raw_queue!r} is not a number from 1 to 10000.")
+    if report.errors:
+        return
+    keep = "never (IDLE_UNLOAD is off)" if not report.idle_unload else (
+        "never" if report.keep_alive_s == FOREVER else human(report.keep_alive_s))
+    report.notes.append(f"On-demand loading is on: a model not loaded is loaded for the next API request. "
+                        f"Unused models unload after {keep}.")
 
 
 def _prepare_data(paths: Paths, report: Report) -> bool:
