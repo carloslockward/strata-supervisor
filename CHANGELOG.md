@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.5] - 2026-12-21
+
+Built on Strata `0.2.36`.
+
+- [NEW] NemoChonk-Nano-95B-A7B drafter settings now show whether the card drafts with it, and cards that cannot use it ignore the on setting.
+- [NEW] A NemoChonk-Nano-95B-A7B model installed without the drafter file starts without it until you choose on.
+- [NEW] NemoChonk-Nano-95B-A7B download size, file list, and model files page show the 1.1 GB drafter file when the model will use it.
+- [NEW] NemoChonk-Nano-95B-A7B picture reader can be set to the card or the CPU; the card is faster but uses about 4 GB less room for experts, while the CPU uses about 2 GB more RAM.
+- [NEW] NemoChonk-Nano-95B-A7B card note now says a second card is used only on NVIDIA when the whole model fits in both cards; otherwise it uses the strongest card and keeps the rest in RAM.
+
 ## [v1.1.4.1] - 2026-12-21
 
 Built on Strata `0.2.35`. Fork build of upstream v1.1.4 with on-demand loading.
