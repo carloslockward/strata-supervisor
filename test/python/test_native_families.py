@@ -195,8 +195,13 @@ class NemoChonkTest(unittest.TestCase):
             cfg(model="Ultra", family="nemochonk", mtp="auto")        # Strata reads only on and off for it
         with self.assertRaises(mc.ConfigError):
             cfg(model="Ultra", family="nemochonk", parallel=2)
+        # the picture reader on the card or the CPU (`--vision gpu|cpu`, Strata: "the person's word wins"); the other
+        # native families take on or off only
+        for where in ("gpu", "cpu"):
+            flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", vision=where))
+            self.assertEqual(flags[flags.index("--vision") + 1], where)
         with self.assertRaises(mc.ConfigError):
-            cfg(model="Ultra", family="nemochonk", vision="gpu")
+            cfg(model="SQ-10", family="inkling-2-mini", vision="gpu")
         with self.assertRaises(mc.ConfigError):
             cfg(model="Ultra", family="nemochonk", tier="A")          # Ling's tier: the .strata builds plan their own
         with self.assertRaises(mc.ConfigError):
@@ -212,14 +217,43 @@ class NemoChonkTest(unittest.TestCase):
             cfg(model="SQ-20", family="inkling-2-mini", effort="low")
         self.assertIn("Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B", str(caught.exception))
 
-    def test_dmtp5_counts_only_when_on(self) -> None:
+    def test_dmtp5_on_disk(self) -> None:
+        from types import SimpleNamespace
         from strata_webui.web import api
-        row = {"files": [{"name": "NemoChonk-Nano-95B-A7B-Compact.strata", "bytes": 38}, {"name": "NemoChonk-Nano-95B-A7B-Vision.strata", "bytes": 2}],
+        row = {"native": "nemochonk", "folder": "nemochonk", "installed": True,
                "option_files": {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}}}
-        names = lambda **v: [f["name"] for f in api._with_options(row["files"], row, cfg(model="Compact", family="nemochonk", **v))]  # noqa: E731
-        self.assertEqual(names(), ["NemoChonk-Nano-95B-A7B-Compact.strata", "NemoChonk-Nano-95B-A7B-Vision.strata"])
-        self.assertEqual(names(mtp="off"), names())
-        self.assertEqual(names(mtp="on")[-1], "NemoChonk-Nano-95B-A7B-DMTP5.strata")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = SimpleNamespace(strata_models_dir=Path(tmp))
+            (Path(tmp) / "nemochonk").mkdir()
+            self.assertIs(api.AppState._with_dmtp5_on_disk(app, row)["dmtp5_on_disk"], False)
+            (Path(tmp) / "nemochonk" / "NemoChonk-Nano-95B-A7B-DMTP5.strata").write_bytes(b"x")
+            self.assertIs(api.AppState._with_dmtp5_on_disk(app, row)["dmtp5_on_disk"], True)
+            other = {"native": "qwen4", "folder": "qwen4-35b-a3b"}
+            self.assertEqual(api.AppState._with_dmtp5_on_disk(app, other), other)
+            self.assertEqual(api.AppState._with_dmtp5_on_disk(SimpleNamespace(strata_models_dir=None), row), row)
+
+    def test_dmtp5_counts_when_it_drafts(self) -> None:
+        from strata_webui.web import api
+        base = {"files": [{"name": "NemoChonk-Nano-95B-A7B-Compact.strata", "bytes": 38}, {"name": "NemoChonk-Nano-95B-A7B-Vision.strata", "bytes": 2}],
+                "option_files": {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}}}
+        def names(extra=None, **v):
+            row = {**base, **(extra or {})}
+            return [f["name"] for f in api._with_options(row["files"], row, cfg(model="Compact", family="nemochonk", **v))]
+        plain = ["NemoChonk-Nano-95B-A7B-Compact.strata", "NemoChonk-Nano-95B-A7B-Vision.strata"]
+        drafting = plain + ["NemoChonk-Nano-95B-A7B-DMTP5.strata"]
+        # an older Strata (no probe fields): only on
+        self.assertEqual(names(), plain)
+        self.assertEqual(names(mtp="off"), plain)
+        self.assertEqual(names(mtp="on"), drafting)
+        # Strata 0.2.36: Strata's choice drafts on the cards where it is the default; off always wins
+        self.assertEqual(names({"dmtp5_default": True, "dmtp5_possible": True}), drafting)
+        self.assertEqual(names({"dmtp5_default": True, "dmtp5_possible": True}, mtp="off"), plain)
+        self.assertEqual(names({"dmtp5_default": False, "dmtp5_possible": True}), plain)
+        # a build installed without the file (Strata 0.2.35) starts without it: Strata's choice fetches nothing
+        self.assertEqual(names({"dmtp5_default": True, "dmtp5_possible": True, "installed": True}), plain)
+        self.assertEqual(names({"dmtp5_default": True, "dmtp5_possible": True, "installed": True}, mtp="on"), drafting)
+        # a card that does not draft with it: on is refused and fetches nothing
+        self.assertEqual(names({"dmtp5_default": False, "dmtp5_possible": False}, mtp="on"), plain)
 
     def test_folder_with_tokenizer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -413,10 +447,19 @@ class _Strata:
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
+class _Computer:
+    engine_vendor = "amd"
+    usable_gpus = [{"name": "Radeon RX 7900 XTX", "vram_total_mib": 24576}]
+    gpus = usable_gpus
+    ram_gb = 64.0
 class Catalog:
     strata = _Strata()
     def hardware(self):
         return {}
+    def computer(self, fresh=False):
+        return _Computer()
+    def is_mac(self):
+        return False
     def tables(self):
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
                      "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
@@ -545,6 +588,14 @@ def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
 
+# strata_control/nemochonk_fit.py of Strata 0.2.36 (stand-ins that show what the probe hands over)
+FAKE_NEMOCHONK_FIT = """
+def default_drafting(build, gpus, ram_gib, *, backend="cuda", unified=False, vision=True, ctx=131072):
+    return build == "Compact" and backend == "hip" and gpus[0]["vram_gb"] == 24.0 and ram_gib == 64.0 and not unified
+def drafts_here(backend, card=None, unified=False):
+    return backend == "hip" and card["name"] == "Radeon RX 7900 XTX"
+"""
+
 
 class ProbeTest(unittest.TestCase):
     def test_native_rows(self) -> None:
@@ -555,6 +606,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/hy4_family.py", FAKE_HY4), ("strata_control/inkling_family.py", FAKE_INKLING),
                               ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
                               ("strata_control/qwen4_family.py", FAKE_QWEN4), ("strata_control/nemochonk_family.py", FAKE_NEMOCHONK),
+                              ("strata_control/nemochonk_fit.py", FAKE_NEMOCHONK_FIT),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -679,6 +731,10 @@ class ProbeTest(unittest.TestCase):
                          [("NemoChonk-Nano-95B-A7B-Compact.strata", 38), ("NemoChonk-Nano-95B-A7B-Vision.strata", 2)])
         self.assertEqual(nc["Ultra"]["option_files"], {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}})
         self.assertEqual(nc["Ultra"]["shared_dirs"], ["tokenizer", "tokenizer-serve"])
+        # Strata 0.2.36: the drafter's default and whether the card drafts at all, asked with this computer's cards
+        self.assertEqual((nc["Compact"]["dmtp5_default"], nc["Compact"]["dmtp5_possible"]), (True, True))
+        self.assertEqual((nc["Ultra"]["dmtp5_default"], nc["Ultra"]["dmtp5_possible"]), (False, True))
+        self.assertEqual((rows["qwen4-35b-a3b"]["dmtp5_default"], rows["qwen4-35b-a3b"]["dmtp5_possible"]), (None, None))
         self.assertEqual(nc["Compact"]["native_fit"]["placement"]["vram_gb"], 22.5)
         self.assertEqual(rows["qwen4-35b-a3b"]["shared_dirs"], [])
 

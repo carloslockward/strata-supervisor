@@ -126,9 +126,10 @@ export function modelFilesPage(focus = null) {
     if (row.native === "qwen4" && row.main_made && file === row.main_made) return true;
     // a folder every build of the family uses (NemoChonk's tokenizer/, probe field shared_dirs, Strata 0.2.35)
     if ((row.shared_dirs || []).includes(file)) return true;
-    // NemoChonk's DMTP5 drafter: fetched and used only with the drafter on (probe field option_files)
+    // NemoChonk's DMTP5 drafter on disk: setup wrote it into the run config, so every config but off uses it (Strata
+    // 0.2.36 also drafts by default; a card that does not draft with it ignores it: probe field dmtp5_possible)
     const dmtp5 = row.native === "nemochonk" && row.option_files && row.option_files.dmtp5;
-    if (dmtp5 && file === dmtp5.name) return cfg.mtp === "on";
+    if (dmtp5 && file === dmtp5.name) return cfg.mtp !== "off" && row.dmtp5_possible !== false;
     const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
     // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
     // it), and the Loop file is there only with Loop on.

@@ -100,8 +100,9 @@ def planned_files(kind, model, nfit):
         return None
 def option_files(kind, model):
     # Qwen4-35B-A3B's .strata builds: the files that follow the form's options (--ple q4|q8, --loop on), so the download
-    # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE). NemoChonk-Nano-95B-A7B (Strata 0.2.35):
-    # the DMTP5 drafter, fetched only with `--mtp on` (nemochonk_family.DMTP5_FILE, DEFAULT_DMTP5 off outside the Mac).
+    # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE). NemoChonk-Nano-95B-A7B: the DMTP5 drafter
+    # (nemochonk_family.DMTP5_FILE), fetched with `--mtp on` or, since Strata 0.2.36, by default on the cards that
+    # draft with it (row fields dmtp5_default, dmtp5_possible: nemochonk_drafting).
     if kind == "nemochonk":
         mod = family_module(kind)
         try:
@@ -165,7 +166,7 @@ def native_files(kind, model):
         if kind == "inkling":
             names = mod.files_of(model, True, drafter=True)
         elif kind == "nemochonk":
-            names = mod.files_of(model, True, False)  # the DMTP5 drafter only with --mtp on: option_files
+            names = mod.files_of(model, True, False)  # the DMTP5 drafter follows the drafter choice: option_files
         elif kind in ("ling32", "qwen4"):
             names = mod.files_of(model, True, True)
         else:
@@ -279,6 +280,34 @@ def shared_dirs(kind):
         return []
     mod = family_module(kind)
     return [str(d) for d in (getattr(mod, "TOKENIZER_DIR", None), getattr(mod, "SERVE_TOKENIZER_DIR", None)) if d]
+_here = []
+def nemochonk_drafting(kind, model):
+    # NemoChonk-Nano-95B-A7B's DMTP5 drafter on this computer (Strata 0.2.36): (default, possible). default: does a
+    # load with nothing said draft, so setup fetches the 1.1 GB file at the install (nemochonk_fit.default_drafting,
+    # the card's engine class and VRAM floor; the same call as runner.py nemochonk_dmtp5_default). possible: does this
+    # card draft at all (nemochonk_fit.drafts_here; `--mtp on` elsewhere is refused and fetches nothing). The fit row's
+    # own "dmtp5" is planned without the card, so it is not used. (None, None) for other families or an older Strata.
+    if kind != "nemochonk":
+        return None, None
+    try:
+        from strata_control import nemochonk_fit
+        if not hasattr(nemochonk_fit, "default_drafting"):
+            return None, None
+        if not _here:
+            comp = cat.computer()
+            vendor = str(getattr(comp, "engine_vendor", None) or "").lower()
+            backend = "metal" if cat.is_mac() else {"amd": "hip", "intel": "sycl", "apple": "metal"}.get(vendor, "cuda")
+            gpus = [g for g in (comp.usable_gpus or comp.gpus or []) if isinstance(g, dict)]
+            gpus = [{**g, "vram_gb": g.get("vram_gb") or float(g.get("vram_total_mib") or 0) / 1024.0} for g in gpus]
+            unified = any(g.get("unified_gb") or g.get("uma") for g in gpus)
+            lead = max(gpus, key=lambda g: float(g.get("vram_gb") or 0.0), default=None)
+            _here.append((backend, gpus, unified, float(getattr(comp, "ram_gb", None) or 0.0), lead))
+        backend, gpus, unified, ram, lead = _here[0]
+        default = bool(nemochonk_fit.default_drafting(model, gpus, ram, backend=backend, unified=unified))
+        possible = bool(nemochonk_fit.drafts_here(backend, lead, unified))
+        return default, possible
+    except Exception:
+        return None, None
 def native_old_files(kind, model):
     # Names an older Strata wrote that this one still uses when they are on disk (Inkling-2-Mini 0.2.23: the
     # 0.2.22 picture reader, the 0.2.22 SQ-20 file), and drafter files it no longer uses (DSpark, mtp.safetensors).
@@ -298,6 +327,7 @@ for fam in cat.strata.model_table(hw):
         old_used, old_unused = native_old_files(kind, size.get("model"))
         planned = planned_files(kind, size.get("model"), nfit)
         reads_pictures, parallel_max = qwen4_engine(kind, size.get("model"), nfit)
+        dmtp5_default, dmtp5_possible = nemochonk_drafting(kind, size.get("model"))
         rows.append({
             "family": fam.get("family"), "family_title": fam.get("title"), "model": size.get("model"),
             "about": size.get("about"), "experts_gb": size.get("experts_gb"),
@@ -324,6 +354,7 @@ for fam in cat.strata.model_table(hw):
             "loadable": loadable(size, fam),
             "manual_download": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
+            "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
             "gguf_made": gguf_made(kind, size.get("model")),
             "main_made": main_made(kind, size.get("model")),
             "dflash2": qwen4_dflash2(kind, size.get("model"), nfit),

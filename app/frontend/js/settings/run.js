@@ -2,7 +2,7 @@
 // options. What each field offers follows the chosen version's engine (catalog.js, ENGINES).
 import { backend } from "../state.js";
 import { el, card, field } from "../dom.js";
-import { DFLASH2_HINT, FLASH_KV, draftingOf, maxParallel } from "../catalog.js";
+import { DFLASH2_HINT, FLASH_KV, draftingOf, drafterText, maxParallel } from "../catalog.js";
 import { contextText, contextTokens } from "../units.js";
 import { input, select, explained, familyFields } from "./fields.js";
 
@@ -65,9 +65,11 @@ export function runSection(ctx) {
     kv.value = list.some(([v]) => v === kvWanted) ? kvWanted : list[0][0];
     kv.disabled = !kvList;
     kvExplain.textContent = engine.kvHint(backend());
-    // Pictures: the native engines read them with their own reader, so only on or off.
-    for (const o of vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = engine.native;
-    if (engine.native && (vision.value === "gpu" || vision.value === "cpu")) vision.value = "on";
+    // Pictures: the native engines read them with their own reader, so only on or off; NemoChonk lets the person
+    // put its reader on the card or the CPU (engine.readerChoice).
+    const onOff = engine.native && !engine.readerChoice;
+    for (const o of vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = onOff;
+    if (onOff && (vision.value === "gpu" || vision.value === "cpu")) vision.value = "on";
     visionExplain.textContent = engine.pictureHint(row);
     syncDrafter(engine, row);
     const top = maxParallel(row);
@@ -83,10 +85,10 @@ export function runSection(ctx) {
   function syncDrafter(engine, row) {
     const d = engine.drafter;
     mtpLabel.textContent = d.label;
-    const text = { "": d.auto, on: "on", off: d.off };
+    const text = { "": drafterText(d.auto, row), on: "on", off: d.off };
     for (const o of mtp.options) { o.textContent = text[o.value]; if (o.value === "on") o.hidden = o.disabled = !d.canTurnOn; }
     if (!d.canTurnOn && mtp.value === "on") mtp.value = "";
-    mtpExplain.textContent = d.hint;
+    mtpExplain.textContent = drafterText(d.hint, row);
     syncDrafting(engine, row);
   }
 
@@ -121,7 +123,7 @@ export function runSection(ctx) {
     context: () => context.value.trim(),
     values: (engine) => ({
       context: context.value.trim(), kv: kv.value,
-      vision: engine.native && (vision.value === "gpu" || vision.value === "cpu") ? "on" : vision.value,
+      vision: engine.native && !engine.readerChoice && (vision.value === "gpu" || vision.value === "cpu") ? "on" : vision.value,
       mtp: !engine.drafter.canTurnOn && mtp.value === "on" ? "" : mtp.value,
       drafting: draftingOf(ctx.row) ? drafting.value : "",
       parallel: Number(parallel.value || 0),
