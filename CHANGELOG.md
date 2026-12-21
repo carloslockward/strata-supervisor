@@ -3,6 +3,21 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.5.1] - 2026-12-21
+
+Built on Strata `0.2.36`. Fork build of upstream v1.1.5 with on-demand loading.
+
+- [NEW] NemoChonk-Nano-95B-A7B drafter settings now show whether the card drafts with it, and cards that cannot use it ignore the on setting.
+- [NEW] A NemoChonk-Nano-95B-A7B model installed without the drafter file starts without it until you choose on.
+- [NEW] NemoChonk-Nano-95B-A7B download size, file list, and model files page show the 1.1 GB drafter file when the model will use it.
+- [NEW] NemoChonk-Nano-95B-A7B picture reader can be set to the card or the CPU; the card is faster but uses about 4 GB less room for experts, while the CPU uses about 2 GB more RAM.
+- [NEW] NemoChonk-Nano-95B-A7B card note now says a second card is used only on NVIDIA when the whole model fits in both cards; otherwise it uses the strongest card and keeps the rest in RAM.
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.
+
 ## [v1.1.5] - 2026-12-21
 
 Built on Strata `0.2.36`.
