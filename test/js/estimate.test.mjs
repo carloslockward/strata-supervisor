@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { engineOf, kvChoices, maxParallel, drafterFact, draftingOf, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
+import { engineOf, kvChoices, maxParallel, drafterFact, nemochonkDrafts, draftingOf, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
   FLASH_KV } from "../../app/frontend/js/catalog.js";
 import { parseRoles, defaultRoles, engineOrder, memoryEstimate, fitOf, ramEstimates, conversationCapGib, EST,
   PIN_HEADROOM_GIB } from "../../app/frontend/js/estimate.js";
@@ -172,9 +172,27 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(maxParallel(nc), 1);
   assert.equal(kvChoices(nc, "cuda"), null);
   assert.equal(engine.drafter.canTurnOn, true);
-  assert.deepEqual(drafterFact(nc, ""), ["Drafter", "Strata's choice (off)"]);
+  assert.equal(engine.readerChoice, true);
+  assert.equal(engineOf({ native: "inkling" }).readerChoice, undefined);
+  assert.deepEqual(drafterFact(nc, ""), ["Drafter", "Strata's choice"]);
   assert.deepEqual(drafterFact(nc, "on"), ["Drafter", "on"]);
   assert.equal(downloadGb(nc, { vision: "on", mtp: "" }), 40);
   assert.equal(downloadGb(nc, { vision: "off", mtp: "on" }), 39);
+  // Strata 0.2.36: on by default on the cards that draft with it (probe fields dmtp5_default, dmtp5_possible)
+  const drafts = { ...nc, dmtp5_default: true, dmtp5_possible: true };
+  assert.deepEqual(drafterFact(drafts, ""), ["Drafter", "Strata's choice (on for this card)"]);
+  assert.deepEqual(drafterFact({ ...nc, dmtp5_default: false }, ""), ["Drafter", "Strata's choice (off for this card)"]);
+  assert.equal(downloadGb(drafts, { vision: "on", mtp: "" }), 41);
+  assert.equal(downloadGb(drafts, { vision: "on", mtp: "off" }), 40);
+  assert.equal(downloadGb({ ...nc, dmtp5_default: false, dmtp5_possible: false }, { vision: "on", mtp: "on" }), 40);
+  assert.equal(nemochonkDrafts(drafts, { mtp: "" }), true);
+  assert.equal(nemochonkDrafts(nc, { mtp: "" }), false);
+  // an installed build: its DMTP5 file on disk decides (set up by Strata 0.2.35: none, so it starts without it)
+  assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, ""),
+    ["Drafter", "Strata's choice (off: set up before Strata 0.2.36, choose on)"]);
+  assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: true }, ""), ["Drafter", "Strata's choice (on)"]);
+  assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, "off"), ["Drafter", "off"]);
+  assert.equal(nemochonkDrafts({ ...drafts, installed: true }, { mtp: "" }), false);
+  assert.equal(nemochonkDrafts({ ...drafts, installed: true }, { mtp: "on" }), true);
   assert.equal(draftingOf(nc), null);
 });

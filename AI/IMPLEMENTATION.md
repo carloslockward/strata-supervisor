@@ -257,15 +257,29 @@ Mistral 5 NemoChonk-Nano-95B-A7B (95B, 7B active, 512 experts) on an engine prog
   `cross_tier_ssd` for tier C). The probe has `nemochonk` in `NATIVE_KINDS`, so the native rules apply. It is offered only
   where the feed has an engine for the backend (`nemochonk_family.SHIPPED_BACKENDS`, `engine_offered`): on Linux CUDA
   (`cuda13`, `cuda12`) and HIP for RX 7000 and RX 6000 (packages `hip-rx7900`, `hip-rx6000`); not for our
-  `rocm-gfx120x` and `rocm-gfx1151` flavors yet. The engine is not in Strata's image: the first load fetches it from the
-  update feed (176 MB for `hip-rx7900`).
+  `rocm-gfx120x` and `rocm-gfx1151` flavors yet. Since 0.2.36 the engine is in Strata's image
+  (`/opt/strata/components/shapes/nemochonk/engine/0.1.87-…`, `tools/docker/fetch-engines.py`); a load fetches a
+  newer one from the update feed itself (0.1.88 of the 0.2.36.1 hot fix, seen locally).
 - **Files** (`models/nemochonk`, `nemochonk_family.FILES`): `NemoChonk-Nano-95B-A7B-Ultra.strata` (50.7 GB),
-  `…-Compact.strata` (38.2 GB), `…-Vision.strata` (1.7 GB, with pictures on), `…-DMTP5.strata` (1.1 GB, only with
-  `--mtp on`; `files_of(build, vision, dmtp5)`, `DEFAULT_DMTP5` off outside the Mac), the folder `tokenizer/`
+  `…-Compact.strata` (38.2 GB), `…-Vision.strata` (1.7 GB, with pictures on), `…-DMTP5.strata` (1.1 GB, with the
+  drafter on; `files_of(build, vision, dmtp5)`), the folder `tokenizer/`
   (`tekken.json`, `tokenizer.json`, chat template, about 55 MB, downloaded by setup) and `tokenizer-serve/` (made by the
   server at the first start, `SERVE_TOKENIZER_DIR`). Probe: `files` the build and the picture reader, `option_files`
   `{"dmtp5": …}`, `shared_dirs` the two tokenizer folders (the Models page counts them as used by every NemoChonk
-  config). The download count and `downloadGb()` add DMTP5 only with `mtp = "on"`.
+  config).
+- **Drafter default (0.2.36).** DMTP5 is on by default on the cards whose engine drafts with it
+  (`nemochonk_family.default_dmtp5`, `draft_arch`, `DRAFT_DEFAULT_MIN_VRAM_GIB`: e.g. Ampere and Ada from 24 GB,
+  Blackwell and RDNA4 from 16 GB, RDNA3 from 20 GB, Strix Halo, DGX Spark, Arc B70, the Mac); setup then fetches the
+  file at the install. `--mtp on` on another card is refused (`DRAFT_NOT_ON_THIS_CARD_WORDS`) and fetches nothing. A
+  build installed by 0.2.35 has no DMTP5 file and starts without it, with Strata's line
+  `DRAFT_NOT_DOWNLOADED_WORDS`, until `--mtp on`. The probe asks Strata for this computer (`nemochonk_drafting()`:
+  `nemochonk_fit.default_drafting` and `drafts_here` with `Catalog.computer()`'s cards, as `runner.py`
+  `nemochonk_dmtp5_default` does; the fit row's own `dmtp5` is planned without the card and is always off on a
+  discrete card): row fields `dmtp5_default`, `dmtp5_possible`; `api.models()` adds `dmtp5_on_disk` (the file in the
+  family folder). The form's and the overview's "Strata's choice" says on or off for this card, for an installed build
+  by the file on disk ("off: set up before Strata 0.2.36, choose on" without it); the download count (`downloadGb()`, `api.nemochonk_drafts`) adds DMTP5 with `on` (where the card drafts) and
+  with Strata's choice only for a build not installed yet; the Models page counts a DMTP5 file on disk as used by
+  every NemoChonk config but `off`.
 - **Launch.** `runner.apply_nemochonk_choices`: for our `.strata` builds the engine (`ncx`) takes `--ctx`,
   `--vision FILE --vision-mode cpu|gpu`, `--dmtp5 FILE`, `--peer-device N`, `--vram-gib`, `--ram-gib`; `--kv`, `--tier`
   and `--gpus` are dropped (ncx plans the cache, the tiers and the experts itself; `nemochonk_tier` is only a word in
@@ -274,25 +288,41 @@ Mistral 5 NemoChonk-Nano-95B-A7B (95B, 7B active, 512 experts) on an engine prog
   (`model_config.OWN_KV_FORMATS` still accepts the three values), drafter `--mtp on|off` ("" = Strata's choice, off;
   `model_config.MTP_FLAG_FAMILIES`, no `auto`), `--effort off|low|high|xhigh` (Strata maps `xhigh` to the model's
   `max`, `nemochonk_family.REASONING_ALIASES`; `FAMILY_OPTIONS` shares `effort` with Qwen4, the form keeps one field
-  per family), parallel 1 (`PARALLEL_MAX`). Pictures on or off; Strata picks the reader's device itself (`gpu` on a
-  card of 24 GB or more, else `cpu`; `runner.nemochonk_vision_device`).
+  per family), parallel 1 (`PARALLEL_MAX`). Pictures off, on, or on with the reader on the card or the CPU
+  (`--vision gpu|cpu`; `model_config.READER_CHOICE_FAMILIES`, `readerChoice` in `js/catalog.js`; possible since 0.2.35,
+  `vision_device()` "the person's word wins", offered since 2026-12-21: before, the form had the on/off rule of the
+  other native families by mistake). With `on` Strata picks the device (0.2.36: `gpu` on a discrete card of 40 GB or
+  more and on unified memory, else `cpu`, `VISION_GPU_MIN_GIB`; new launcher flag `--vision-mode cpu|gpu`, an alias).
+  On the card it costs about 4 GiB of experts: the reader (1.68 GiB) and the room `nemochonk_kind` keeps free beside
+  it (`DRAFT_HOLD_VISION_GIB`, 1.9 GiB; seen locally: 16.09 → 12.10 GiB of experts). Strata 0.2.36 no longer runs community GGUF files of the
+  model (`GGUF_UNSUPPORTED_WORDS`), so the `--kv` formats are not used by anything the form offers.
 - **VRAM reserve ("GPU memory for other apps").** `serve/nemochonk_kind.memory_args` builds the memory flags at every
   start: `--ram-gib X` (the experts the card cannot hold, pinned in the RAM free at that moment less the profile's
   reserve, 2 GiB for "performance") and, only when the person set a VRAM reserve, `--vram-gib` (card less the reserve)
   and `--vram-gib1` for the second card. The reserve comes from `--vram-reserve-mib` among the person's own engine
-  options, which `--set vram-reserve-mib=N` puts there. So `to_flags()` passes the first card's reserve for NemoChonk
+  options, which `--set vram-reserve-mib=N` puts there (0.2.36: a drafting start also keeps 0.35 GiB free,
+  `drafting_hold_gib`). So `to_flags()` passes the first card's reserve for NemoChonk
   (the form's first field, "GPU memory for other apps", one number for every card); without it the engine fills the
   card up to its own 0.375 GiB margin, also over what the desktop or other programs use.
-- **Cards.** At most two (`nemochonk_fit.MAX_GPUS`; with more, `launch_plan` keeps the two with the most VRAM). With two,
-  the second is the expert tier (`--peer-device`); of an unequal pair the stronger card computes
-  (`asymmetric_pair()`, by compute, VRAM and bandwidth), whatever the roles say. The form: card limit 2 with the usual
-  warning, a note under the cards. Read from the source; two cards not run.
+- **Cards.** At most two (`nemochonk_fit.MAX_GPUS`; with more, `launch_plan` keeps the two with the most VRAM). Since
+  0.2.36 the second card is used (`--peer-device`) only on CUDA and only when every expert fits in the two cards' VRAM
+  (plan tier `vram`): ncx's peer mode has no pool and stopped (exit 6) or hung otherwise (#10329, #10433). Else Strata
+  runs on the lead card (the stronger of an unequal pair, `asymmetric_pair()`) with the rest in RAM and warns. The
+  engine's new `--peer-pool` (#10437) is not used by Strata's launcher. The form: card limit 2 with the usual warning,
+  a note under the cards. Read from the source; two cards not run.
 - **Engine log lines.** The `engine started` line carries the final arguments (`--ram-gib`, `--vram-gib`; read as
   `native_ram_cap_gib` / `native_vram_cap_gib`, the right column of the memory card), and ncx prints
   `[ncx] experts: POOL N exact-size hot slots + 128 scratch x 3.19 MiB (16.73 GiB VRAM), pinned RAM 30.48 GiB, …`
   (`engine_report` `ncx_pool`) and `[ncx] PLAN: … = 23.61 GiB of budget 23.98 GiB`. `/metrics` has
   `engine.nemochonk` (tier, experts per tier); the dashboard reads the generic keys only.
 - **Local run** (2026-12-19, RX 7900 XTX, `Compact`, details in `AI/HISTORY.md`): without a VRAM reserve the first start failed at the picture reader (`vision load: CUDA: out of memory`: ncx had planned 23.61 of 23.98 GiB while the desktop held about 0.9 GiB); with `vram_reserve_mib = 2048` it loaded with the reader on the card. Text answers right, 78 tok/s after two slow first requests.
+- **Local run** (2026-12-21, Strata 0.2.36, same config: `Compact`, 32K, pictures on, drafter Strata's choice,
+  `vram_reserve_mib = 2048`): Strata fetched engine 0.1.88 at the load, started without the drafter (the 0.2.35 install
+  has no DMTP5 file; Strata's line said so), the picture reader on the CPU (`--vision-mode cpu`, 1.75 GiB RAM),
+  16.09 GiB of experts on the card, ready after 148 s; container 33.9 GB. A picture request (red square, 128×128)
+  answered right ("The picture shows a red square.", 78 tok/s): the 0.2.35 picture bug is fixed. With `vision = "gpu"`
+  (same day): `--vision-mode gpu`, reader on the card (1.68 GiB), 12.10 GiB of experts, the picture answered right
+  (75 tok/s).
 
 ### How the desktop app does it
 
@@ -357,8 +387,9 @@ The Chat tab shows an error of a request as Strata sent it (`Strata error: …`)
 a person, `js/chat-errors.js` (`explainChatError()`) adds a second banner below it, `Strata Supervisor info: …`, in
 plain words (user, 2026-12-19). Matched by Strata's wording, so the line never shows once Strata stops sending that
 error; Strata's text is never changed, and clients of the API get only Strata's answer (the proxy does not touch it).
-Today one entry: NemoChonk-Nano-95B-A7B's `image_token_count N placeholders vs M image tokens` (Strata 0.2.35, every
-picture request on the RX 7900 XTX). Remove an entry once Strata no longer sends that text.
+No entry at the moment: the only one, NemoChonk-Nano-95B-A7B's `image_token_count N placeholders vs M image tokens`
+(Strata 0.2.35), went with Strata 0.2.36, which fixed it (`serve/nemochonk_images.py`; checked locally). Remove an
+entry once Strata no longer sends that text.
 
 ### Live figures from Strata's `/metrics` (2026-12-04)
 
@@ -582,12 +613,12 @@ The UI depends on these places in Strata (written against `v0.2.9`). Check them 
 
 **Read Strata's code from the image, not only from the Git tag** (found 2026-12-05): Strata rebuilt `0.2.27` under the same image tag after a hot fix (Control 0.1.74.4, `/opt/strata/terminal/VERSION`; the Qwen4 engine package 0.1.74.1), and the image's `terminal/` differs from the tag `v0.2.27` (e.g. `runner.py` takes `--drafting off` for Qwen4 only in the image). Copy it out with `docker create` + `docker cp …:/opt/strata/terminal` and diff that. CI builds from the tag name, so it always gets the image as it is at build time.
 
-Last check: `v0.2.35` on 2026-12-19, against `v0.2.34` (sources of the tag compared for the points below; new family NemoChonk-Nano-95B-A7B, section 6, "NemoChonk-Nano-95B-A7B"; catalog check: 65 → 67 models, names, probe and KV formats match; image `terminal/` = tag, Control 0.1.85; `strata install` still refused in the image, `UD-IQ1_S` still refused, the Inkling update arrow works; local load of `Compact`, section 6). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
+Last check: `v0.2.36` on 2026-12-21, against `v0.2.35` (sources of the tag compared for the points below; only NemoChonk changed: drafter on by default on most cards, second card only when everything fits in VRAM, picture reader on the card from 40 GB, picture bug fixed, engine in the image, section 6, "NemoChonk-Nano-95B-A7B"; catalog check: 67 models, names, probe and KV formats match; image `terminal/` = tag, NemoChonk engine 0.1.87 in the image, 0.1.88 fetched at the load; `strata install` still refused in the image, `UD-IQ1_S` still refused, the Inkling update arrow works; local load of `Compact` with a picture request, section 6). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
 
 - **Catalog probe** (`strata/catalog.py`, `CATALOG_PROBE`): `strata_cli.launch.catalog.Catalog`, `.strata.model_table()` (sizes with `context_fit` for own-path families), `.strata.own_families()` (field `own_path`), `.tables()[1]` (field `tag`), `.contexts()`, `.contexts_for()`. `Catalog.rows()` lists every family of `model_table()` (0.2.16 on); the probe must list the same. Qwen4's `vision_ready`, `parallel_offered` and `PARALLEL_MAX` (probe fields `reads_pictures`, `parallel_max`, 0.2.28), `main_parallel_offered` and `MAIN_PARALLEL_MAX` (0.2.32). Qwen4's `ple_choice_words`, `gguf_ple_role`, `gguf_files` (probe fields `ple_choices`, `option_files`, 0.2.32). Qwen4's `is_gguf_build`, `gguf_trunk_view`, `gguf_mtp_rt_name`, `GGUF_PROFILE_FILE` (probe field `gguf_made`, 0.2.29). Since 0.2.28 `setup.py` also imports from `terminal/tools/` (`download_source`); without it `setup.py` fails, and Strata then quietly drops every family of `setup.py`'s tables.
 - **Own-path engine** (`qwen36`, section 6, "Qwen3.6"): one card, the options it skips (`q36_engine.cu`, `strata::qwen35::run`), `own_path_fit.py`, its log lines.
 - **Native `.strata` families** (`hy4-flash`, `inkling-2-mini`, section 6, "Hy4-Flash and Inkling-2-Mini"): the `hy4`/`inkling` keys of `own_families()` and of the `model_table()` sizes (`placement`, `mode`), `hy4_family`/`inkling_family` `files_of` and `size_of`, the folder `models/<family>`, the flags they refuse (`hy4_kind.py`, `inkling_kind.py`), `--drafting`, the parallel limit (`inkling_fit.MAX_PARALLEL`), the GPU rules in `install_hy4_flash`/`install_inkling2`. `model_config.NATIVE_FAMILIES` names them; a new family of this kind needs an entry there and in the probe's `NATIVE_KINDS`. Since 0.2.25/0.2.26 also `ling32` and `qwen4` (`ling32_family`/`qwen4_family` `files_of`, `qwen4_family.gguf_files_of`, the `qwen4` fit row's `files` and `download_gb`, `PLE_FILES`, `LOOP_FILE`), and their `--mtp auto|on|off` sidecar (`runner.py`, `is_ling32`/`is_qwen4`).
-- **NemoChonk-Nano-95B-A7B** (`nemochonk`, section 6, "NemoChonk-Nano-95B-A7B", 0.2.35): `nemochonk_family.FILES`, `DMTP5_FILE`, `TOKENIZER_DIR`, `SERVE_TOKENIZER_DIR`, `files_of()` (probe `files`, `option_files`, `shared_dirs`); `SHIPPED_BACKENDS` and the feed's `strata-nemochonk` rows for our flavors (RX 9000 / Strix Halo on Linux still missing?); `runner.apply_nemochonk_choices` (does a `.strata` build still drop `--kv` and `--tier`, so the form offers neither?); `MAX_GPUS` and `asymmetric_pair()` (card limit 2, note under the cards); `PARALLEL_MAX`; `serve/nemochonk_kind.memory_args` and `person_vram_reserve_mib` (does `--set vram-reserve-mib=N` still become `--vram-gib`?); the `[ncx] experts: POOL …` line (`engine_report`); `REASONING_ALIASES` (xhigh = max).
+- **NemoChonk-Nano-95B-A7B** (`nemochonk`, section 6, "NemoChonk-Nano-95B-A7B", 0.2.35, 0.2.36): `nemochonk_family.FILES`, `DMTP5_FILE`, `TOKENIZER_DIR`, `SERVE_TOKENIZER_DIR`, `files_of()` (probe `files`, `option_files`, `shared_dirs`); `SHIPPED_BACKENDS` and the feed's `strata-nemochonk` rows for our flavors (RX 9000 / Strix Halo on Linux still missing?); `runner.apply_nemochonk_choices` (does a `.strata` build still drop `--kv` and `--tier`, so the form offers neither?); `MAX_GPUS` and `asymmetric_pair()` and when `launch_plan` passes `--peer-device` (card limit 2, note under the cards; does the launcher use `--peer-pool` yet?); `default_dmtp5`, `draft_arch`, `nemochonk_fit.default_drafting` and `drafts_here` (probe `dmtp5_default`, `dmtp5_possible`), `DRAFT_NOT_DOWNLOADED_WORDS`; `VISION_GPU_MIN_GIB` (the picture hint); `PARALLEL_MAX`; `serve/nemochonk_kind.memory_args` and `person_vram_reserve_mib` (does `--set vram-reserve-mib=N` still become `--vram-gib`?); the `[ncx] experts: POOL …` line (`engine_report`); `REASONING_ALIASES` (xhigh = max).
 - **The drafter by name** (`model_config.DRAFTING_MODES`, `DRAFTING` in `js/catalog.js`): `drafting.NAMED_ONLY_FAMILIES`, `AUTO_DFLASH2_NAMED`, `SUPPORTED_FAMILIES` and `settings.DRAFTING_MODES`. A family that gains a drafter menu in Strata's app gets an entry.
 - **Options of one family** (`model_config.FAMILY_OPTIONS`, `FAMILY_OPTIONS` in `js/catalog.js`): the `strata launch` flags in `strata_cli/launch/cmd.py` and `settings.py` (`TIER_MODES`, `EFFORT_MODES`, `PLE_MODES`, `LOOP_MODES`, `THINKING_MODES`, `--expert-skip`, `--cpu-coexec`, the budgets). A new flag a family brings goes into the form (user, 2026-12-05: common ones visible, expert ones under Advanced).
 - **Builds `strata launch` does not download** (Hy4-Flash GGUF, 0.2.25): `strata_cli/launch/cmd.py` raises "… is a Hy4-Flash GGUF build: download it in the app …" for `hy4_gguf.canonical(model)`; the probe marks them `manual_download` and the page adds a `Strata Supervisor info:` under Strata's error. Check whether a newer Strata downloads them, then drop the mark.

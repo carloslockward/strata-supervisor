@@ -2,13 +2,9 @@
 // "Strata error: …"); the line made here goes below it, tagged as the supervisor's own (user, 2026-12-19). Matched by
 // Strata's wording, so a line never shows once Strata stops sending that error. No DOM here (test/js).
 
-const EXPLAINED = [
-  // NemoChonk-Nano-95B-A7B, Strata 0.2.35 (engine strata-nemochonk 0.1.85, seen on an RX 7900 XTX): every request
-  // with a picture ends with "image_token_count 1 placeholders vs N image tokens"; the same on Strata's own port.
-  [/image_token_count \d+ placeholders vs \d+ image tokens/,
-    "Strata Supervisor info: Strata could not read the picture: its engine counted the picture's tokens differently "
-    + "than the request (a known problem of NemoChonk-Nano-95B-A7B in Strata 0.2.35). Text without pictures works."],
-];
+// [Strata's wording as a regular expression, the supervisor's line]. Empty since Strata 0.2.36, which fixed the one
+// entry (NemoChonk-Nano-95B-A7B's "image_token_count N placeholders vs M image tokens" of 0.2.35).
+const EXPLAINED = [];
 
 /** The supervisor's line for a chat error, or "" when there is none. */
 export function explainChatError(message) {

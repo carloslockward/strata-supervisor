@@ -53,16 +53,27 @@ def versions(env: dict[str, str] | None = None) -> dict:
     }
 
 
+def nemochonk_drafts(row: dict, cfg: mc.ModelConfig) -> bool:
+    """Does a load fetch NemoChonk-Nano-95B-A7B's DMTP5 drafter with this config: on where the card drafts with it
+    (Strata runs setup again for a missing file, runner.py nemochonk_layer_needed); Strata's choice only for a build not
+    installed yet on a card where Strata 0.2.36 drafts by default (catalog.py nemochonk_drafting: probe fields
+    dmtp5_possible, dmtp5_default). A build installed without the file starts without it and fetches nothing
+    (nemochonk_family.DRAFT_NOT_DOWNLOADED_WORDS; seen locally with 0.2.36). Mirrors nemochonkDrafts in js/catalog.js."""
+    if cfg.mtp == "on":
+        return row.get("dmtp5_possible") is not False
+    return not cfg.mtp and row.get("dmtp5_default") is True and not row.get("installed")
+
+
 def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
     """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
     Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on, and for its GGUF
     builds with the choice the table chosen (default or bf16, in place of shard 2), NemoChonk-Nano-95B-A7B's DMTP5
-    drafter only with mtp on (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
+    drafter when it drafts (nemochonk_drafts; catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
     out = list(files)
     extra = row.get("option_files") or {}
     if cfg.family == mc.NEMOCHONK:
         dmtp5 = extra.get("dmtp5")
-        if cfg.mtp == "on" and isinstance(dmtp5, dict) and isinstance(dmtp5.get("bytes"), int):
+        if nemochonk_drafts(row, cfg) and isinstance(dmtp5, dict) and isinstance(dmtp5.get("bytes"), int):
             out.append(dmtp5)
         return out
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
@@ -345,6 +356,8 @@ class AppState:
         catalog = self._catalog_cache.get(fresh=fresh)
         if catalog.get("error"):   # the probe could not read Strata's list (catalog.py)
             catalog = {**catalog, "error": strata_error(catalog["error"], key="catalog")}
+        if catalog.get("rows"):
+            catalog = {**catalog, "rows": [self._with_dmtp5_on_disk(r) for r in catalog["rows"]]}
         trained = self._trained_cache.get()
         if trained and catalog.get("rows"):
             # The truth for a downloaded model is its file's header; the catalog's figure stays for the others.
@@ -352,6 +365,20 @@ class AppState:
             catalog = {**catalog, "rows": rows}
         return {"configs": configs, "invalid_files": self.store.invalid_files(),
                 "installed": self._models_cache.get(), "catalog": catalog}
+
+    def _with_dmtp5_on_disk(self, row: dict) -> dict:
+        """NemoChonk-Nano-95B-A7B: whether its DMTP5 drafter file is in the family folder (dmtp5_on_disk). Setup writes
+        it into the run config, so an installed build with the file drafts with Strata's choice, and one without it
+        (set up by Strata 0.2.35) starts without it until `--mtp on` (nemochonk_family.DRAFT_NOT_DOWNLOADED_WORDS).
+        Other rows unchanged."""
+        dmtp5 = (row.get("option_files") or {}).get("dmtp5") if row.get("native") == "nemochonk" else None
+        if not isinstance(dmtp5, dict) or not dmtp5.get("name") or self.strata_models_dir is None or not row.get("folder"):
+            return row
+        try:
+            on_disk = (self.strata_models_dir / str(row["folder"]) / str(dmtp5["name"])).is_file()
+        except OSError:
+            return row
+        return {**row, "dmtp5_on_disk": on_disk}
 
     def model_files(self) -> dict:
         """The Models page: Strata's downloads and the own GGUF folders with their sizes."""
