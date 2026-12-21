@@ -323,14 +323,19 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
 A model on an engine program of its own (Strata 0.2.35). Strata offers it only where an engine for your card ships:
 in this image NVIDIA cards (`cuda13`, `cuda12`) and AMD RX 7000 and RX 6000 (`rocm-gfx110x`); not on RX 9000 / R9700
 and Strix Halo under Linux yet. Like the other models with an engine of their own it has no RAM modes and no VRAM
-reserve, pictures are on or off, and both builds are in one folder (`/data/Strata-data/models/nemochonk`).
+reserve, and both builds are in one folder (`/data/Strata-data/models/nemochonk`).
 
 - **Builds:** `Ultra` (about 51 GB, closest to the full model) and `Compact` (about 38 GB). The picture reader
-  (1.7 GB) is downloaded with pictures on; Strata runs it on the CPU on a card under 24 GB, else on the card. A
+  (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 40 GB, else on the
+  card; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
+  the experts get about 4 GB less VRAM; on the CPU it takes about 2 GB of RAM. A
   folder `tokenizer` (about 55 MB) belongs to both builds. Context up to 1M (`128k` is Strata's default). It answers
   one request at a time.
-- **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. It is off unless
-  you turn it on (Strata's choice), and only then downloaded.
+- **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. Since Strata
+  0.2.36 it is on by default on the cards that draft with it (for example RTX 3090 and 4090, RTX 5060 Ti 16 GB and
+  bigger, RX 7900 XT / XTX); the form shows Strata's choice for your card. It is downloaded with the model when it is
+  on. A model downloaded with Strata 0.2.35 starts without it until you choose **on**; on a card that does not draft
+  with it, Strata ignores **on**.
 - **Thinking effort** (section 2): off, low, high or max; high by default. A request to the API can still ask for
   another level.
 - **Memory:** the engine fills the card with the most-used experts and keeps the rest in RAM; it reads from the SSD
@@ -339,9 +344,10 @@ reserve, pictures are on or off, and both builds are in one folder (`/data/Strat
 - **GPU memory for other apps** (section 4, the first VRAM field): MiB kept free on each card the model uses. Empty
   lets the engine fill the card almost completely. If the card also drives a display or other programs use it, set
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
-- **Cards:** up to two. The stronger card computes, the other one holds more experts. Strata decides which card
-  computes, not the "main" role. With more than two cards on, the form warns: Strata then keeps the two with the most
-  VRAM.
+- **Cards:** up to two, but since Strata 0.2.36 the second card is used only on NVIDIA and only when the whole
+  model fits in the video memory of both cards. Otherwise Strata runs it on the strongest card, keeps the rest in RAM
+  and says so in the log. Strata decides which card computes, not the "main" role. With more than two cards on, the
+  form warns: Strata then keeps the two with the most VRAM.
 
 ## 7. Loading, unloading, switching
 

@@ -106,10 +106,11 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // Inkling-2-Mini up to 4 on CUDA and 2 elsewhere. Strata keeps the first ones of helpers + main (main last), so more cards
 // than that would cut the main card.
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
-// most VRAM). The stronger one computes, the other holds more experts (--peer-device, nemochonk_fit.asymmetric_pair);
-// Strata decides which, not the main role. One request at a time. Its drafter is the DMTP5 file, off by default
-// (`--mtp on` fetches it, 1.1 GB). Strata's .strata builds plan the cache and the memory tiers themselves, so no KV
-// format and no tier.
+// most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
+// VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
+// (nemochonk_fit.launch_plan) and says so. Strata decides, not the main role. One request at a time. Its drafter is
+// the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
+// .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
 //
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
@@ -124,8 +125,9 @@ const NEMOCHONK_RAM_TEXT = "This model runs on its own engine program with its o
   + "itself: the most-used ones on the card, the rest in RAM, and only what fits in neither is read from the SSD. There "
   + "are no RAM modes. \"GPU memory for other apps\" keeps that much free on each card it uses; empty lets it fill the "
   + "card. The memory figures on the model page are Strata's own.";
-const NEMOCHONK_CARD_TEXT = "Strata uses up to two cards for this model: the stronger one computes, the other holds more "
-  + "experts. Strata decides which card computes, not the main role.";
+const NEMOCHONK_CARD_TEXT = "Strata uses a second card for this model only on NVIDIA and only when the whole model "
+  + "fits in the video memory of both cards; otherwise it runs on the strongest card and keeps the rest in RAM. "
+  + "Strata decides which card computes, not the main role.";
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -215,11 +217,20 @@ export const ENGINES = {
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
     ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
     ramNote: NEMOCHONK_RAM_TEXT,
-    drafter: { label: "Drafter (DMTP5)", overviewLabel: "Drafter", auto: "Strata's choice (off)", off: "off", canTurnOn: true,
-      hint: "a small file that drafts several words per step; the answer stays the same · on fetches it once (1.1 GB); "
-        + "Strata leaves it off by default" },
-    pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); Strata reads pictures on the CPU on "
-      + "a card under 24 GB, else on the card",
+    // Strata 0.2.36: the drafter is on by default on the cards that draft with it (probe fields dmtp5_default and
+    // dmtp5_possible, nemochonk_fit.default_drafting / drafts_here); a build installed by 0.2.35 has no DMTP5 file
+    // and starts without it until `--mtp on` (nemochonk_family.DRAFT_NOT_DOWNLOADED_WORDS).
+    drafter: { label: "Drafter (DMTP5)", overviewLabel: "Drafter", off: "off", canTurnOn: true,
+      auto: (row) => nemochonkDrafterAuto(row),
+      hint: (row) => "a small file that drafts several words per step; the answer stays the same · fetched once (1.1 GB) "
+        + "when it is on"
+        + (row && row.dmtp5_possible === false ? " · this card does not draft with it: Strata ignores on" : "")
+        + " · a model downloaded with Strata 0.2.35 starts without it until you choose on" },
+    // The picture reader's place (`--vision gpu|cpu`, model_config.READER_CHOICE_FAMILIES): on lets Strata choose.
+    readerChoice: true,
+    pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); with on, Strata reads pictures on "
+      + "the CPU on a card under 40 GB, else on the card · on the card: faster pictures, about 4 GB less room for the "
+      + "experts (the reader and room Strata keeps free beside it) · on the CPU: about 2 GB more RAM",
   },
 };
 
@@ -243,11 +254,42 @@ export function maxParallel(row) {
   return engine.parallelMax;
 }
 
+/**
+ * NemoChonk's "Strata's choice" for the drafter: an installed build drafts when its DMTP5 file is on disk (setup put
+ * it in the run config; api.py dmtp5_on_disk); one set up by Strata 0.2.35 has none and starts without it until on.
+ * A build not installed yet follows the card (probe field dmtp5_default).
+ */
+function nemochonkDrafterAuto(row) {
+  if (!row) return "Strata's choice";
+  if (row.installed && row.dmtp5_on_disk === false && row.dmtp5_default === true) {
+    return "Strata's choice (off: set up before Strata 0.2.36, choose on)";
+  }
+  if (row.installed && row.dmtp5_on_disk === true && row.dmtp5_possible !== false) return "Strata's choice (on)";
+  if (row.dmtp5_default === true) return "Strata's choice (on for this card)";
+  if (row.dmtp5_default === false) return "Strata's choice (off for this card)";
+  return "Strata's choice";
+}
+
+/** A drafter text that may depend on the catalog row (NemoChonk's default follows the card). */
+export const drafterText = (text, row) => (typeof text === "function" ? text(row) : text);
+
+/**
+ * Does a load fetch NemoChonk-Nano-95B-A7B's DMTP5 drafter with this config? On: where the card drafts with it;
+ * Strata's choice: only for a build not installed yet, on the cards where Strata 0.2.36 drafts by default (probe
+ * fields dmtp5_possible, dmtp5_default). A build installed without the file starts without it and fetches nothing.
+ * Mirrors nemochonk_drafts in web/api.py.
+ */
+export function nemochonkDrafts(row, cfg) {
+  if (!row || row.native !== "nemochonk") return false;
+  if (cfg.mtp === "on") return row.dmtp5_possible !== false;
+  return !cfg.mtp && row.dmtp5_default === true && !row.installed;
+}
+
 /** The drafter line of the overview: [label, text]. */
 export function drafterFact(row, mtp) {
   const engine = engineOf(row);
   const d = engine.drafter;
-  if (engine.sidecar || d.canTurnOn) return [d.overviewLabel, mtp || d.auto];
+  if (engine.sidecar || d.canTurnOn) return [d.overviewLabel, mtp || drafterText(d.auto, row)];
   if (engine.native) return [d.overviewLabel, mtp === "off" ? "off" : d.overviewAuto || d.auto];
   return [d.overviewLabel, mtp || d.auto];
 }
@@ -336,7 +378,7 @@ export function titleOf(cfg, name) {
 
 /**
  * GB a native build downloads with these settings: Strata's file list for this computer, changed by the options the
- * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, NemoChonk's DMTP5 file with mtp on,
+ * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, NemoChonk's DMTP5 file when it drafts,
  * catalog.py option_files). Mirrors _with_options in web/api.py. The catalog's figure for every other row.
  */
 export function downloadGb(row, cfg) {
@@ -344,7 +386,7 @@ export function downloadGb(row, cfg) {
   let files = row.files.filter((x) => cfg.vision !== "off" || !/vision/i.test(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
   const extra = row.option_files || {};
-  if (row.native === "nemochonk" && cfg.mtp === "on" && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
+  if (nemochonkDrafts(row, cfg) && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
   const ple = cfg.ple && extra[cfg.ple];
   if (ple && ple.replaces) files = [...files.filter((x) => x.name !== ple.replaces && x.name !== ple.name), ple];  // GGUF build: default or bf16 (0.2.32)
   else if (ple) files = [...files.filter((x) => !/-ple-/i.test(x.name)), ple];

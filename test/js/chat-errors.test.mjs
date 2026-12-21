@@ -3,9 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { explainChatError } from "../../app/frontend/js/chat-errors.js";
 
-test("NemoChonk's picture error gets a line of its own, other errors none", () => {
-  const line = explainChatError("Strata error: image_token_count 1 placeholders vs 361 image tokens");
-  assert.match(line, /^Strata Supervisor info: Strata could not read the picture/);
+test("no line for errors without an entry (Strata 0.2.36 fixed NemoChonk's picture error)", () => {
+  assert.equal(explainChatError("Strata error: image_token_count 1 placeholders vs 361 image tokens"), "");
   assert.equal(explainChatError("Strata error: There is no model nope."), "");
   assert.equal(explainChatError(""), "");
   assert.equal(explainChatError(undefined), "");

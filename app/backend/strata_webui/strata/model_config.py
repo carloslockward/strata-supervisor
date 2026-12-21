@@ -28,9 +28,9 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # default: it is accepted and not passed on. Qwen4-35B-A3B (Strata 0.2.26): int8 (its default), fp16, k8v4, q4_0, and fp8
 # on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
-# (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), but only a community GGUF file runs
-# with them; Strata's own .strata builds plan their cache themselves and the launch drops --kv for them
-# (runner.py apply_nemochonk_choices), so the form offers none for those.
+# (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), for the community GGUF engine only,
+# which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); Strata's own .strata builds plan their cache themselves
+# and the launch drops --kv for them (runner.py apply_nemochonk_choices), so the form offers none.
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
@@ -54,13 +54,18 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # file switched with `--mtp auto|on|off` (auto, the default, lets the engine decide at the start; runner.py reads
 # s.mtp for them, not --drafting).
 # NemoChonk-Nano-95B-A7B (Strata 0.2.35) too: its drafter is the DMTP5 file, switched with `--mtp on|off` (runner.py
-# reads s.mtp; no auto). Off by default outside the Mac (nemochonk_family.DEFAULT_DMTP5): `on` fetches the 1 GB file.
+# reads s.mtp; no auto). Since Strata 0.2.36 on by default on the cards that draft with it (nemochonk_family.
+# default_dmtp5, the probe's dmtp5_default); setup then fetches the 1 GB file with the model.
 NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk"})
 LING = "ling-3.2-air"
 QWEN4 = "qwen4-35b-a3b"
 NEMOCHONK = "nemochonk"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
 MTP_FLAG_FAMILIES = MTP_SIDECAR_FAMILIES | {NEMOCHONK}  # the native families whose drafter `--mtp` switches
+# Native families whose picture reader runs where the person says (`--vision gpu|cpu`): NemoChonk-Nano-95B-A7B
+# (Strata 0.2.35 already, nemochonk_fit.vision_device "the person's word wins"; 0.2.36 adds the alias --vision-mode).
+# The others take pictures on or off only.
+READER_CHOICE_FAMILIES = frozenset({NEMOCHONK})
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
 # (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 8 (qwen4_family.MAIN_PARALLEL_MAX: its .strata
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
@@ -205,7 +210,7 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     top = MAX_PARALLEL.get(cfg.family, DEFAULT_MAX_PARALLEL)
     if not 0 <= cfg.parallel <= top:
         raise ConfigError(f"parallel must be 0 (fit to the cards) or 1 to {top}.")
-    if cfg.family in NATIVE_FAMILIES and cfg.vision not in ("off", "on"):
+    if cfg.family in NATIVE_FAMILIES - READER_CHOICE_FAMILIES and cfg.vision not in ("off", "on"):
         raise ConfigError("vision must be 'off' or 'on' for this model: its engine has its own picture reader.")
     if cfg.ram_mode == "budget":
         if not 1 <= cfg.ram_budget_gib <= 4096:
