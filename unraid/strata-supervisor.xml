@@ -22,7 +22,15 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.4&#xD;
+  <Changes>### v1.1.4.1&#xD;
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.&#xD;
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).&#xD;
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.&#xD;
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.&#xD;
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.&#xD;
+- Built on Strata 0.2.35.&#xD;
+&#xD;
+### v1.1.4&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B models can now be added, configured, and run.&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B settings show thinking effort, drafter, picture reader, card use, and GPU memory for other apps.&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B can use up to two cards, with a note that Strata chooses the computing card, and it runs one request at a time.&#xD;

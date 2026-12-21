@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.4.1] - 2026-12-21
+
+Built on Strata `0.2.35`. Fork build of upstream v1.1.4 with on-demand loading.
+
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.
+
 ## [v1.1.4] - 2026-12-19
 
 Built on Strata `0.2.35`.
