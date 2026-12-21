@@ -22,7 +22,15 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.4&#xD;
+  <Changes>### v1.1.5&#xD;
+- [NEW] NemoChonk-Nano-95B-A7B drafter settings now show whether the card drafts with it, and cards that cannot use it ignore the on setting.&#xD;
+- [NEW] A NemoChonk-Nano-95B-A7B model installed without the drafter file starts without it until you choose on.&#xD;
+- [NEW] NemoChonk-Nano-95B-A7B download size, file list, and model files page show the 1.1 GB drafter file when the model will use it.&#xD;
+- [NEW] NemoChonk-Nano-95B-A7B picture reader can be set to the card or the CPU; the card is faster but uses about 4 GB less room for experts, while the CPU uses about 2 GB more RAM.&#xD;
+- [NEW] NemoChonk-Nano-95B-A7B card note now says a second card is used only on NVIDIA when the whole model fits in both cards; otherwise it uses the strongest card and keeps the rest in RAM.&#xD;
+- Built on Strata 0.2.36.&#xD;
+&#xD;
+### v1.1.4&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B models can now be added, configured, and run.&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B settings show thinking effort, drafter, picture reader, card use, and GPU memory for other apps.&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B can use up to two cards, with a note that Strata chooses the computing card, and it runs one request at a time.&#xD;
