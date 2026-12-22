@@ -3,7 +3,7 @@
 import { state } from "../state.js";
 import { api } from "../api.js";
 import { el, go, badge, card, chips, field } from "../dom.js";
-import { NAME_PATTERN, STRATA_MODELS_DIR, VERSION_LABELS, catalogGroups, catalogRow, downloadGb, readsPictures, rowTitle,
+import { NAME_PATTERN, STRATA_MODELS_DIR, catalogGroups, catalogRow, downloadGb, plainLabel, readsPictures, rowTitle,
   suggestName, versionLabel } from "../catalog.js";
 import { fitOf } from "../estimate.js";
 import { offeredBadge } from "../model-state.js";
@@ -90,8 +90,8 @@ export function modelSection(ctx) {
     const seen = new Set();
     const rows = cat.rows.filter((r) => (!fam || r.family === fam) && !seen.has(r.model) && seen.add(r.model));
     const opts = [["", "— choose —"], ...rows.map((r) => {
-      const label = VERSION_LABELS[r.model];
-      return [r.model, label && label !== r.model ? `${r.model} · ${label}` : r.model];
+      const label = plainLabel(r);
+      return [r.model, label !== r.model ? `${r.model} · ${label}` : r.model];
     })];
     if (selected && !rows.some((r) => r.model === selected)) opts.push([selected, `${selected} (not in Strata's list${fam ? " for " + fam : ""})`]);
     modelInput.replaceChildren(...opts.map(([v, t]) => el("option", { value: v, selected: v === selected }, t)));
@@ -232,7 +232,7 @@ export function modelSection(ctx) {
     const settings = ctx.formConfig();
     const limits = state.status && state.status.limits;
     const legend = limits && limits.ram_bytes ? el("div", { class: "legend" },
-      badge("fits", "ok"), "on the cards and in RAM", badge("SSD reads", "warn"), "only with RAM budget or from the model files, slower",
+      badge("fits", "ok"), "on the cards and in RAM", badge("SSD reads", "warn"), "only with RAM budget or from the model files, slower", badge("partly on CPU", "warn"), "slower",
       badge("too big", "bad"), "for this container", el("span", { class: "hint" }, "· with the cards and context chosen below")) : null;
     picker.replaceChildren(...[legend].filter(Boolean), ...catalogGroups().flatMap((g) => [
       el("div", { class: "group" }, g.title),

@@ -3,10 +3,10 @@ import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB } from "../units.js";
-import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
+import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
-import { parseDraftingNote, probeLine } from "../drafter.js";
+import { draftingWord, parseDraftingNote, probeLine } from "../drafter.js";
 
 // What each tile of the loaded model's card means, shown on hover (user, 2026-12-14). Every tile there needs one:
 // liveTile() reports a missing text in the console, so a new tile does not go without it.
@@ -78,7 +78,7 @@ export function dashboardPage() {
     const i = entry.name.indexOf("/");
     const [folder, file] = i < 0 ? [entry.name, ""] : [entry.name.slice(0, i), entry.name.slice(i + 1)];
     if (!file || String(row.folder || "").toLowerCase() !== folder.toLowerCase()) return false;
-    if (/vision/i.test(file) && cfg.vision === "off") return false;
+    if (isPictureFile(file) && cfg.vision === "off") return false;
     return [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].includes(file);
   }
   const updateEntryOf = (cfg) => (files ? (files.strata || []).find((e) => usesUpdate(e, cfg)) || null : null);
@@ -128,14 +128,13 @@ export function dashboardPage() {
 
   // Strata also counts a build as installed when a config of it runs from an own GGUF folder (--model-path), so
   // only rows with their files in Strata's models folder count here. Families with their own engine keep all builds
-  // in one folder: a build is there when its own file is (the one with the version in its name, also an older name).
+  // in one folder: a build is there when its own file is (ownFileNames, also an older name).
   function onDisk(row) {
     if (!files) return false;
     const folder = String(row.folder || "").toLowerCase();
     const names = new Set((files.strata || []).map((e) => e.name.toLowerCase()));
     if (!nativeKind(row)) return names.has(folder);
-    const own = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].filter((n) => n.includes(row.model));
-    return own.some((n) => names.has(`${folder}/${n}`.toLowerCase()));
+    return ownFileNames(row).some((n) => names.has(`${folder}/${n}`.toLowerCase()));
   }
 
   // One config's row: its name (the main thing, user 2026-12-04), its model below it (Strata's build or the own GGUF
@@ -546,10 +545,11 @@ export function dashboardPage() {
     const offered = has(last.drafts_offered) && last.drafts_offered > 0 ? last.drafts_offered : null;
     const tOffered = has(t.drafts_offered) && t.drafts_offered > 0 ? t.drafts_offered : null;
     const share = offered ? pct(last.drafts_accepted || 0, offered) : null;
-    const kind = typeof e.drafting === "string" && e.drafting ? e.drafting : null;
+    const cfg = (configEntry(state.status && state.status.model.active) || {}).config || {};
+    const kind = draftingWord(e, cfg.mtp, offered !== null || tOffered !== null);
     const off = probe ? !probe.on : kind === "off";
     // all three lines always (user, 2026-12-13); a line without figures says why
-    const none = off ? "none, drafting is off" : kind ? "no drafted tokens yet" : "no values delivered by Strata";
+    const none = off ? "none, drafting is off" : kind !== null ? "no drafted tokens yet" : "no values delivered by Strata";
     const draftRows = [
       ...(probe ? group("Strata measured:", [probeLine(probe)])
         : note ? group("Strata:", [note]) : group("Strata measured:", ["no measurement"])),

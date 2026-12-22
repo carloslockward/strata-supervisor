@@ -85,10 +85,12 @@ export function ownDownload() {
     pct: (100 * d.bytes) / d.total_bytes };
 }
 
-// Whether the active launch downloads right now: Strata's own progress line says so, or the folder grows.
+// Whether the active launch downloads right now: Strata's own progress line says so, or the folder grows. While our own
+// bar shows, too: Strata writes its piece list every 5 s, so the folder does not grow at every poll and the badge
+// would jump between "loading" and "loading (downloading)".
 function downloading() {
   const p = progressOf(state.activeLaunch);
-  return folderGrowing || Boolean(p && /^(Downloading|Getting) the (model files|picture reader)/.test(p.text));
+  return folderGrowing || ownDownload() !== null || Boolean(p && /^(Downloading|Getting) the (model files|picture reader)/.test(p.text));
 }
 
 // The button answers at once: "Loading…" and greyed (every other Load too) until the server's state says loading,

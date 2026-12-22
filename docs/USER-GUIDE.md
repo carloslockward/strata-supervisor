@@ -256,7 +256,7 @@ The form adapts when you pick one:
 
 Two more models on engine programs of their own (Strata 0.2.25 and 0.2.26). They run on **one card**, the main one;
 what does not fit there stays in RAM (and for Ling also on the SSD). Like Hy4-Flash and Inkling-2-Mini they have no
-RAM modes and no VRAM reserve, pictures are on or off, and all builds of one model are in one folder
+RAM modes and no VRAM reserve, and all builds of one model are in one folder
 (`/data/Strata-data/models/ling-3.2-air` or `.../qwen4-35b-a3b`).
 
 - **MTP file:** a small extra file that drafts several words per step; the answer stays the same. Strata's choice
@@ -273,7 +273,7 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
     in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
     60 differs), **CPU threads for experts**.
-  - Qwen4-35B-A3B: the **PLE table** and **Loop** (the model goes over its reasoning twice: slower, off by default).
+  - Qwen4-35B-A3B: the **PLE table** and **Loop** (the model goes over its reasoning twice: slower, off by default; one request at a time).
     The PLE table depends on the build: Strata's own builds take `q4` (11.5 GB) or `q8` (21.8 GB, more exact; Strata
     takes `q8` when your RAM holds it). ISTA-DASLab's K-quant builds and `GSQ-RCO-IQ3_S` take their own table (`Q8_0`,
     21.8 GB) or the **full-precision** one (BF16, 41 GB, about 19 GB more to download; slightly closer to the original
@@ -284,7 +284,12 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   it is read from the SSD (tier C), which is slow: on a 24 GB card with 45 GB for the container and a USB SSD it gave
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
   joins, nothing comes over the network, and it needs room for both for a while.
-- **Qwen4-35B-A3B**: Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
+  **Pictures:** with **on** Strata reads them on the card when the card reports 24 GB of VRAM or more, else on the CPU;
+  **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card about 1.6 GB of VRAM are kept
+  free for the reader; on the CPU it takes about 1 GB of RAM, and big pictures are scaled down to about 1 megapixel.
+  Strata keeps two things for a downloaded model: the last place you chose, also when you go back to **on**, and the
+  scaling, also after a change from the CPU to the card.
+- **Qwen4-35B-A3B** (pictures on or off): Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
   Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_M`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`,
   ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-Q2_K_XL`, `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S`
   (16.6 GB; NVIDIA and AMD only, with the draft layer inside the model file), their K-quant builds `GSQ-RCO-Q3_K_XXS`
@@ -349,6 +354,34 @@ reserve, and both builds are in one folder (`/data/Strata-data/models/nemochonk`
   and says so in the log. Strata decides which card computes, not the "main" role. With more than two cards on, the
   form warns: Strata then keeps the two with the most VRAM.
 
+### Meta Muse-Glimmer 1.5 30B
+
+A model on an engine program of its own (Strata 0.2.38). Unlike the others it is not made of experts: all of it belongs
+on the card, and what does not fit there is computed by the CPU from RAM, which is slower. So it needs little RAM when
+it fits, and there are no RAM modes and no VRAM reserve. All its builds are in one folder
+(`/data/Strata-data/models/glimmer`).
+
+- **Builds:** ISTA-DASLab's `GSQ-RCO-IQ2_XS` (11.0 GB), `-IQ2_S` (11.8 GB), `-IQ3_XXS` (12.6 GB) and `-IQ3_S` (13.4 GB);
+  Unsloth's `NVFP4` (16.4 GB), `UD-Q4_K_XL` and `UD-IQ4_XS` (15.7 GB), `UD-Q5_K_XL` (21.8 GB), `UD-Q6_K_XL` (26.2 GB),
+  `Q8_0` (29.6 GB) and `BF16` (55.7 GB); Meta's `INT4-Q4_K` (15.7 GB). Strata recommends `GSQ-RCO-IQ2_XS` for 12 GB
+  cards, `GSQ-RCO-IQ3_XXS` for 16 GB, `GSQ-RCO-IQ3_S` for 24 GB and `UD-Q6_K_XL` from 30 GB. The drafter (1.6 GB) and
+  the picture reader (2.1 GB) come on top. The badge "partly on CPU" in the list means the build does not fit on the
+  biggest card alone.
+- **Context** up to 1M (`128k` is Strata's default). **KV format:** Strata's choice follows the card and the context;
+  `fp16`, `q8_0`, `q5_0`, `q4_1`, `nvfp4` and `q4_0` set it by hand.
+- **Drafter (DFlash-2):** a small model that drafts several words per step; the answer stays the same. Strata turns it
+  on from about 15 GB of VRAM, on 12 GB cards only with `GSQ-RCO-IQ2_XS`. For a downloaded model Strata keeps the last
+  choice: after **off**, choose **on** to get it back.
+- **Pictures:** with **on** Strata reads them on the card from 24 GB of VRAM, else on the CPU; **on, reader on the card**
+  and **on, reader on the CPU** choose yourself. The reader takes about 2 GB
+  there. On AMD cards Strata 0.2.38 always reads pictures on the CPU for this model.
+- **Thinking effort** (section 2): low, medium, high or xhigh; xhigh by default. It cannot be switched off. A request to
+  the API can still ask for another level.
+- **Parallel requests:** up to 64 on one card, one at a time by default. Each one needs room for its own context.
+- **Cards:** a new config starts on the main card only. A second card as helper splits the model over both by their
+  memory, for the bigger builds; the main card holds the last part and the drafter. With two cards it answers one
+  request at a time. Two at most. Strata's figures in the list and on the model page are for one card.
+
 ## 7. Loading, unloading, switching
 
 - **Load** (▶): starts the model. Only possible while no other model is loaded.
@@ -371,6 +404,8 @@ reserve, and both builds are in one folder (`/data/Strata-data/models/nemochonk`
   **Stop** ends an answer and holds the queue; **Send** sends it on. **New chat** starts over.
   The chat is not saved: it stays while the page is open and is gone after a reload. It works only for the loaded
   config; for any other one the tab says so.
+- Until the first word of the answer, the chat shows how long it has been waiting. Reading a picture can take minutes when
+  the CPU does it, longer for a big one; a smaller picture can help.
 - Pictures: when the config has **Pictures (vision)** on, the Chat tab has a **Picture** button; you can also paste a
   picture into the message field or drop it on the chat. The picture goes along with the next message and is not
   stored anywhere. Click a picture to see it bigger; Esc or a click beside it closes it.
@@ -493,8 +528,8 @@ notes = ""
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
-- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B keep all their builds in one
-  folder. There the page shows a heading per family, one row per build below it and then the files the builds share
+- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B keep all
+  their builds in one folder. There the page shows a heading per family, one row per build below it and then the files the builds share
   (picture reader, drafter, NemoChonk's `tokenizer` folder, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
   downloads follow under "Other models". The trash can on a build deletes only that build's files; shared files are
   deleted one by one. A download that has not

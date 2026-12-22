@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { progressOf, trackDownload, ownDownload } from "../../app/frontend/js/model-state.js";
+import { progressOf, trackDownload, ownDownload, stateText } from "../../app/frontend/js/model-state.js";
 
 const poll = (bytes, total, lines) => {
   state.status = { model: { download: bytes === null ? null : { bytes, total_bytes: total } } };
@@ -38,4 +38,14 @@ test("own count stays hidden where Strata's bar still moves or all files are the
   assert.equal(ownDownload(), null, "every file whole");
   poll(null, 0, []);
   assert.equal(ownDownload(), null, "no count (own GGUF files, unknown version)");
+});
+
+test("the badge says downloading between two of Strata's 5 s piece lists", () => {
+  poll(15.0e9, 17.1e9, ["Saving the model's settings"]);
+  poll(15.5e9, 17.1e9, ["Saving the model's settings"]);
+  poll(15.5e9, 17.1e9, ["Saving the model's settings"]);   // no growth at this poll
+  assert.equal(stateText("loading"), "loading (downloading)");
+  poll(17.1e9, 17.1e9, ["Starting the engine"]);
+  poll(17.1e9, 17.1e9, ["Starting the engine"]);
+  assert.equal(stateText("loading"), "loading");
 });

@@ -120,11 +120,14 @@ function nativeEstimate(row) {
   // Qwen4-35B-A3B (strata_mcp.py qwen4_fit_row) and NemoChonk-Nano-95B-A7B (nemochonk_fit_row, Strata 0.2.35): what
   // the whole build needs on the card and in RAM, in GiB (NemoChonk's RAM part: the experts not on the card and the
   // picture reader on the CPU), and a mode word ("drive", "cross_tier_ssd": part is read from the SSD). The others:
-  // where the experts go, in GB.
-  const whole = row.native === "qwen4" || row.native === "nemochonk";
+  // where the experts go, in GB. Muse-Glimmer 1.5 30B (glimmer_fit.fit_row, Strata 0.2.38), a dense model: weights,
+  // drafter and picture reader in GiB, for one card (catalog.py one_card_fit); "hybrid_cpu_ffn": some layers' feed-
+  // forward parts are computed on the CPU, never read from the SSD.
+  const whole = ["qwen4", "nemochonk", "glimmer"].includes(row.native);
   const scale = whole ? 1 : GB_PER_GIB;
   return { native: row.native, onCards: p.vram_gb / scale, inRam: (p.ram_gb || 0) / scale, ssd: (p.ssd_gb || 0) / scale,
     wholeModel: whole, ssdMode: ["cross_tier_ssd", "drive"].includes(fit.mode),
+    cpuPart: fit.mode === "hybrid_cpu_ffn", tooBig: fit.feasible === false,
     mode: fit.mode || "", contextText: n ? (n % 1024 === 0 ? `${n / 1024}K` : String(n)) : "its default" };
 }
 
@@ -192,6 +195,11 @@ export function fitOf(cfg) {
         + `${est.ssdMode ? ", part read from the SSD" : ""}; RAM ${gib(ram)} (${where}).`
       : `Strata's placement at ${est.contextText}: ${gib(est.onCards)} of experts on the card, ${gib(est.inRam)} in RAM, `
       + `${gib(est.ssd)} read from the SSD; RAM ${gib(ram)} (${where}).`;
+    if (est.native === "glimmer") {
+      if (est.tooBig || est.inRam > ram) return { level: "no", label: "too big", text: `${text} It does not fit in both together.` };
+      return est.cpuPart ? { level: "slow", label: "partly on CPU", text: `${text} What does not fit on the card is computed on the CPU: slower.` }
+        : { level: "ok", label: "fits", text };
+    }
     if (est.inRam > ram) {
       return { level: "slow", label: "SSD reads",
         text: text + " Strata counted more RAM than this container has, so more is read from the SSD." };
