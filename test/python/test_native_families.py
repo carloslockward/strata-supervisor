@@ -198,8 +198,9 @@ class NemoChonkTest(unittest.TestCase):
         # the picture reader on the card or the CPU (`--vision gpu|cpu`, Strata: "the person's word wins"); the other
         # native families take on or off only
         for where in ("gpu", "cpu"):
-            flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", vision=where))
-            self.assertEqual(flags[flags.index("--vision") + 1], where)
+            for model, family in (("Ultra", "nemochonk"), ("SQ-96", "ling-3.2-air")):
+                flags = mc.to_flags(cfg(model=model, family=family, vision=where))
+                self.assertEqual(flags[flags.index("--vision") + 1], where)
         with self.assertRaises(mc.ConfigError):
             cfg(model="SQ-10", family="inkling-2-mini", vision="gpu")
         with self.assertRaises(mc.ConfigError):
@@ -215,7 +216,7 @@ class NemoChonkTest(unittest.TestCase):
         cfg(model="Compact", family="qwen4-35b-a3b", effort="low")
         with self.assertRaises(mc.ConfigError) as caught:
             cfg(model="SQ-20", family="inkling-2-mini", effort="low")
-        self.assertIn("Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B", str(caught.exception))
+        self.assertIn("Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B", str(caught.exception))
 
     def test_dmtp5_on_disk(self) -> None:
         from types import SimpleNamespace
@@ -415,6 +416,90 @@ class NativeFilesTest(unittest.TestCase):
         self.assertNotIn("inkling-2-mini", names)
 
 
+class GlimmerTest(unittest.TestCase):
+    """Meta Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model on its own engine, up to two cards. The number of cards,
+    the KV format and the number of requests are always said, because Strata keeps the last ones otherwise."""
+
+    @staticmethod
+    def flag(flags, name):
+        return flags[flags.index(name) + 1] if name in flags else None
+
+    def test_flags(self) -> None:
+        flags = mc.to_flags(cfg(model="GSQ-RCO-IQ3_S", family="glimmer", context="128k", kv="int8", vision="cpu", mtp="on",
+                                effort="medium", gpu_roles="0=main,1=off", ram_mode="budget", ram_budget_gib=20,
+                                vram_reserve_mib=512))
+        self.assertEqual(flags, ["--model", "GSQ-RCO-IQ3_S", "--family", "glimmer", "--context", "128k", "--kv", "auto",
+                                 "--vision", "cpu", "--mtp", "on", "--parallel", "1", "--gpu-roles", "0=main,1=off",
+                                 "--set", "gpus=1", "--effort", "medium"])
+        plain = mc.to_flags(cfg(model="Q8_0", family="glimmer", kv="q5_0", parallel=8))
+        self.assertEqual((self.flag(plain, "--kv"), self.flag(plain, "--parallel")), ("q5_0", "8"))
+        for name in ("--mtp", "--effort", "--drafting", "--set"):
+            self.assertNotIn(name, plain)
+
+    def test_cards(self) -> None:
+        def gpus(roles):
+            return self.flag(mc.to_flags(cfg(model="Q8_0", family="glimmer", gpu_roles=roles)), "--set")
+        self.assertEqual(gpus("0=main,1=helper"), "gpus=2")
+        self.assertEqual(gpus("0=off,1=main"), "gpus=1")
+        self.assertEqual(gpus("0=main,1=helper,2=helper"), "gpus=2")   # the engine takes two at most
+        self.assertIsNone(gpus(""))                                    # Strata chooses the cards
+        with self.assertRaises(mc.ConfigError) as caught:
+            cfg(model="Q8_0", family="glimmer", gpu_roles="0=main,1=helper", parallel=2)
+        self.assertTrue(str(caught.exception).startswith("parallel"))  # the form marks the field by this word
+        cfg(model="Q8_0", family="glimmer", gpu_roles="0=main,1=off", parallel=64)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", parallel=65)
+
+    def test_values(self) -> None:
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", extra_set=["gpus=2"])
+        self.assertEqual(cfg(model="SQ-10", family="inkling-2-mini", extra_set=["gpus=2"]).extra_set, ["gpus=2"])
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", effort="off")          # Strata would read it as low
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Compact", family="qwen4-35b-a3b", effort="medium")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", mtp="auto")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", kv="fp8")
+
+    def test_download(self) -> None:
+        from strata_webui.web import api
+        row = {"files": [{"name": "Muse-Glimmer-1.5-30B-Q8_0.gguf", "bytes": 29}], "native_fit": {"dflash": True},
+               "option_files": {"dflash": {"name": "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf", "bytes": 2}}}
+        def count(extra=None, **v):
+            r = {**row, **(extra or {})}
+            return sum(f["bytes"] for f in api._with_options(r["files"], r, cfg(model="Q8_0", family="glimmer", **v)))
+        self.assertEqual((count(), count(mtp="on"), count(mtp="off")), (31, 31, 29))
+        self.assertEqual(count({"native_fit": {"dflash": False}}), 29)
+        self.assertEqual(count({"installed": True}), 29)               # it keeps what it was set up with
+        self.assertEqual(count({"installed": True}, mtp="on"), 31)
+        # deleted on the Models page, Strata still lists it as installed: setup runs again and fetches the drafter too
+        from types import SimpleNamespace
+        listed = {**row, "family": "glimmer", "model": "Q8_0", "folder": "glimmer", "installed": True,
+                  "files": row["files"] + [{"name": "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", "bytes": 3}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "glimmer").mkdir()
+            app = SimpleNamespace(strata_models_dir=Path(tmp), _catalog_cache=SimpleNamespace(get=lambda: {"rows": [listed]}))
+            gone = lambda **v: api.AppState._runs_setup_again(app, cfg(model="Q8_0", family="glimmer", **v))
+            self.assertTrue(gone())
+            (Path(tmp) / "glimmer" / "Muse-Glimmer-1.5-30B-Q8_0.gguf").write_bytes(b"x")
+            self.assertFalse(gone())                                   # pictures off: the reader is not needed
+            self.assertTrue(gone(vision="on"))
+            (Path(tmp) / "glimmer" / "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf").write_bytes(b"x")
+            self.assertFalse(gone(vision="on"))
+            part = Path(tmp) / "glimmer" / "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf.part"
+            part.write_bytes(b"x")
+            self.assertTrue(gone(vision="on"))                         # cancelled while the drafter was loading
+            part.unlink()
+            (Path(tmp) / "glimmer" / "Muse-Glimmer-1.5-30B-Q8_0.gguf").unlink()
+            listed["installed"] = False
+            self.assertFalse(gone())                                   # a first install counts the drafter anyway
+        self.assertTrue(api.is_picture_file("mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"))
+        self.assertTrue(api.is_picture_file("Inkling-2-Mini-Vision-v2.strata"))
+        self.assertFalse(api.is_picture_file("Muse-Glimmer-1.5-30B-Q8_0.gguf"))
+
+
 # A stand-in for Strata's Terminal: just the parts the catalog probe reads, shaped like Strata 0.2.19
 # (strata_cli/launch/catalog.py, tools/strata_mcp.py model_table and own_families, strata_control/hy4_family.py).
 FAKE_CATALOG = """
@@ -422,7 +507,8 @@ class _Strata:
     def own_families(self):
         return {"qwen36": {"own_path": True}, "hy4-flash": {"own_path": True, "hy4": True},
                 "inkling-2-mini": {"own_path": True, "inkling": True}, "ling-3.2-air": {"own_path": True, "ling32": True},
-                "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True}}
+                "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True},
+                "glimmer": {"own_path": True, "glimmer": True}}
     def model_table(self, hw):
         return [
             {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [{"model": "Q2_0", "download_gb": 70.0}]},
@@ -444,6 +530,9 @@ class _Strata:
                 {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
             {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"},
                 {"model": "Compact", "nemochonk": {"placement": {"vram_gb": 22.5, "ram_gb": 14.0, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}}]},
+            {"family": "glimmer", "title": "Meta Muse-Glimmer 1.5 30B", "sizes": [
+                {"model": "Q8_0", "glimmer": {"cards": 2, "backend": "cuda", "mode": "resident", "dflash": True}},
+                {"model": "GSQ-RCO-IQ3_S", "glimmer": {"cards": 1, "mode": "resident", "dflash": True}}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -463,7 +552,8 @@ class Catalog:
     def tables(self):
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
                      "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
-                     "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}, "nemochonk": {"tag": "nemochonk-"}}, {}, None)
+                     "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}, "nemochonk": {"tag": "nemochonk-"},
+                     "glimmer": {"tag": "glimmer-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
     def installed_config(self, tag):
@@ -596,6 +686,23 @@ def drafts_here(backend, card=None, unified=False):
     return backend == "hip" and card["name"] == "Radeon RX 7900 XTX"
 """
 
+# strata_control/glimmer_family.py and glimmer_fit.py of Strata 0.2.38 (shortened)
+FAKE_GLIMMER = """
+MMPROJ_FILE = "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"
+DFLASH_FILE = "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf"
+SIZES = {"Muse-Glimmer-1.5-30B-Q8_0.gguf": 29, "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf": 13, MMPROJ_FILE: 2, DFLASH_FILE: 1}
+def build_file(build):
+    return "Muse-Glimmer-1.5-30B-%s.gguf" % build
+def files_of(build, vision=True, dflash=True):
+    return [build_file(build)] + ([MMPROJ_FILE] if vision else []) + ([DFLASH_FILE] if dflash else [])
+def size_of(name):
+    return SIZES.get(name)
+"""
+FAKE_GLIMMER_FIT = """
+def fit_row(build, vram_gb, ram_gb, *, gpus=1, backend="cuda", **_):
+    return {"cards": gpus, "backend": backend, "mode": "hybrid_cpu_ffn", "dflash": True, "asked": [build, vram_gb, ram_gb]}
+"""
+
 
 class ProbeTest(unittest.TestCase):
     def test_native_rows(self) -> None:
@@ -607,6 +714,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
                               ("strata_control/qwen4_family.py", FAKE_QWEN4), ("strata_control/nemochonk_family.py", FAKE_NEMOCHONK),
                               ("strata_control/nemochonk_fit.py", FAKE_NEMOCHONK_FIT),
+                              ("strata_control/glimmer_family.py", FAKE_GLIMMER), ("strata_control/glimmer_fit.py", FAKE_GLIMMER_FIT),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -737,6 +845,15 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual((rows["qwen4-35b-a3b"]["dmtp5_default"], rows["qwen4-35b-a3b"]["dmtp5_possible"]), (None, None))
         self.assertEqual(nc["Compact"]["native_fit"]["placement"]["vram_gb"], 22.5)
         self.assertEqual(rows["qwen4-35b-a3b"]["shared_dirs"], [])
+        # Strata 0.2.38: Muse-Glimmer 1.5 30B, one folder, the drafter as an option; planned for one card
+        gl = {r["model"]: r for r in all_rows if r["family"] == "glimmer"}
+        self.assertEqual((gl["Q8_0"]["native"], gl["Q8_0"]["folder"], gl["Q8_0"]["own_path"]), ("glimmer", "glimmer", False))
+        self.assertEqual([(f["name"], f["bytes"]) for f in gl["Q8_0"]["files"]],
+                         [("Muse-Glimmer-1.5-30B-Q8_0.gguf", 29), ("mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", 2)])
+        self.assertEqual(gl["Q8_0"]["option_files"], {"dflash": {"name": "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf", "bytes": 1}})
+        self.assertEqual(gl["Q8_0"]["build_files"], ["Muse-Glimmer-1.5-30B-Q8_0.gguf"])
+        self.assertEqual((gl["Q8_0"]["native_fit"]["cards"], gl["Q8_0"]["native_fit"]["asked"]), (1, ["Q8_0", 24.0, 64.0]))
+        self.assertNotIn("asked", gl["GSQ-RCO-IQ3_S"]["native_fit"])   # already one card: Strata's own row
 
 
 if __name__ == "__main__":

@@ -45,6 +45,17 @@ function answerBody(m) {
   return div;
 }
 
+/**
+ * The line in an answer's place until its first word: how long the request runs. No word on where the picture is read:
+ * Strata does not say it for every family. The first seconds show only the dots.
+ */
+export function waitText(startedMs, nowMs, withPicture) {
+  const s = Math.floor((nowMs - startedMs) / 1000);
+  if (!(s >= 3)) return "…";
+  return `Strata Supervisor info: Waiting for the answer, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.`
+    + (withPicture ? " Reading a picture can take minutes when the CPU does it." : "");
+}
+
 function botBubble(m, redraw) {
   const parts = [];
   if (m.reasoning) {
@@ -56,7 +67,7 @@ function botBubble(m, redraw) {
     parts.push(d);
   }
   if (m.content) parts.push(answerBody(m));
-  if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted" }, "…"));
+  if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted waiting" }, waitText(m.started, Date.now(), m.withPicture)));
   if (m.error) parts.push(banner("error", m.error));
   if (m.error && explainChatError(m.error)) parts.push(banner("note", explainChatError(m.error)));
   const toggle = m.content ? el("button", { class: "link small", title: m.showSource ? "Show the answer formatted" : "Show the answer as the model wrote it (to copy it as is)",
@@ -185,11 +196,17 @@ export function chatTab(body, name, entry) {
   async function next() {
     if (controller || chat.paused || !chat.queue.length || !ready()) { renderLog(); return; }
     list.push(chat.queue.shift());
-    const answer = { role: "assistant", content: "", reasoning: "", stats: "", error: "" };
+    const answer = { role: "assistant", content: "", reasoning: "", stats: "", error: "", started: Date.now(),
+      withPicture: list.some((m) => m.images && m.images.length) };   // the whole conversation goes along
     list.push(answer);
     controller = new AbortController();
     stop.classList.remove("hidden");
     renderLog();
+    // only the waiting line's text changes each second; looked up each time, the tab may have been drawn anew
+    const clock = setInterval(() => {
+      const line = document.querySelector(".chat .waiting");
+      if (line) line.textContent = waitText(answer.started, Date.now(), answer.withPicture);
+    }, 1000);
     try {
       const messages = list.filter((m) => m !== answer && !m.error).map(toRequest);
       await streamAnswer(name, messages, controller.signal, answer, renderLog);
@@ -197,6 +214,7 @@ export function chatTab(body, name, entry) {
       answer.error = e.name === "AbortError" ? "Strata Supervisor info: Stopped." : e.message;
       if (e.name !== "AbortError") chat.paused = true;
     }
+    clearInterval(clock);
     controller = null;
     stop.classList.add("hidden");
     if (!list.includes(answer)) chat.paused = false;   // "New chat" during the answer

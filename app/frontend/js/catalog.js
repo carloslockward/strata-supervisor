@@ -43,7 +43,7 @@ export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster 
 
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's
 // choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family). Two
-// families may have an option of the same name (effort: Qwen4 and NemoChonk); each gets its own field (fields.js).
+// families may have an option of the same name (effort: Qwen4, NemoChonk, Muse-Glimmer); each gets its own field (fields.js).
 export const FAMILY_OPTIONS = {
   ling32: [
     { name: "thinking", label: "Thinking", basic: true, choices: [["", "Strata's choice (off)"], ["on", "on"], ["off", "off"]],
@@ -73,7 +73,7 @@ export const FAMILY_OPTIONS = {
       ["default", "the build's own table (Q8_0, 21.8 GB)"], ["bf16", "full precision, BF16 (41 GB, about 19 GB more)"]],
       hint: PLE_HINT },
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
-      hint: "the model goes over its reasoning a second time; Strata's own builds only" },
+      hint: "the model goes over its reasoning a second time; one request at a time" },
   ],
   // NemoChonk-Nano-95B-A7B (Strata 0.2.35): the model card's levels low, high and max (Strata takes xhigh for max,
   // nemochonk_family.REASONING_ALIASES); off answers without the reasoning block.
@@ -81,6 +81,12 @@ export const FAMILY_OPTIONS = {
     { name: "effort", label: "Thinking effort", basic: true,
       choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "max"]],
       hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
+  ],
+  // Muse-Glimmer 1.5 30B (Strata 0.2.38, glimmer_family.REASONING_LEVELS); it always thinks: Strata reads "off" as low.
+  glimmer: [
+    { name: "effort", label: "Thinking effort", basic: true,
+      choices: [["", "Strata's choice (xhigh)"], ["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"]],
+      hint: "how hard it thinks before it answers; it cannot be switched off. A request can still ask for another level." },
   ],
 };
 export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
@@ -93,7 +99,7 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 //   flash    Qwen3.8-Flash-Next and its editions: Strata's main engine, everything in the form applies.
 //   own      Qwen3.6-35B-A3B and Ornith (catalog own_path, Strata 0.2.16 and later): an engine path of its own on the
 //            main card only (its engine takes the first visible card, so a helper would take the main card's place).
-//   hy4, inkling, ling32, qwen4, nemochonk: families with an engine program and model files of their own (catalog
+//   hy4, inkling, ling32, qwen4, nemochonk, glimmer: families with an engine program and model files of their own (catalog
 //            native, Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
 //
 // Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. Inkling-2-Mini's is DFlash 2 (Strata
@@ -112,6 +118,10 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
 //
+// Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model in .gguf files on strata-glimmer. One card, or two at most, split
+// by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
+// itself (model_config.to_flags), and a new config starts on the main card only (startOneCard).
+//
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
 export const FLASH_KV = [["int8", "int8 (default)"], ["k8v4", "k8v4 (23 % less than int8)"], ["q4_0", "q4_0 (about half of int8)"],
@@ -125,6 +135,11 @@ const NEMOCHONK_RAM_TEXT = "This model runs on its own engine program with its o
   + "itself: the most-used ones on the card, the rest in RAM, and only what fits in neither is read from the SSD. There "
   + "are no RAM modes. \"GPU memory for other apps\" keeps that much free on each card it uses; empty lets it fill the "
   + "card. The memory figures on the model page are Strata's own.";
+const GLIMMER_RAM_TEXT = "This model runs on its own engine program and is not made of experts: all of it belongs on the "
+  + "card. What does not fit there is kept in RAM and computed by the CPU, which is slower. There are no RAM modes and no "
+  + "VRAM reserve. The memory figures on the model page are Strata's own.";
+const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card as helper splits the model over both by "
+  + "their memory, for the bigger versions. Two cards are not tested yet and answer one request at a time.";
 const NEMOCHONK_CARD_TEXT = "Strata uses a second card for this model only on NVIDIA and only when the whole model "
   + "fits in the video memory of both cards; otherwise it runs on the strongest card and keeps the rest in RAM. "
   + "Strata decides which card computes, not the main role.";
@@ -197,6 +212,12 @@ export const ENGINES = {
   ling32: {
     ...NATIVE, id: "ling32", sidecar: true, oneCard: true, parallelMax: 1, cardLimit: () => 1, cardsNote: SIDECAR_CARD_TEXT,
     drafter: MTP_FILE,
+    // `--vision gpu|cpu` (0.2.38): the engine's --vision-device; on: the card from 24 GiB as the card reports it
+    // (vision_default_backend). A launch with on keeps the last place, and the size limit setup wrote for the CPU.
+    readerChoice: true,
+    pictureHint: () => "on downloads the picture reader file with the model (0.9 GB) and lets Strata place it: on a card that "
+      + "reports 24 GB or more on the card, else on the CPU · on the card: about 1.6 GB of VRAM kept free for it · on the CPU: "
+      + "about 1 GB of RAM, big pictures are scaled down to about 1 megapixel · Strata keeps the last place for a downloaded model",
   },
   qwen4: {
     ...NATIVE, id: "qwen4", sidecar: true, oneCard: true, parallelMax: 64, cardLimit: () => 1, cardsNote: SIDECAR_CARD_TEXT,
@@ -234,6 +255,28 @@ export const ENGINES = {
   },
 };
 
+ENGINES.glimmer = {
+  ...NATIVE, id: "glimmer", parallelMax: 64, cardLimit: () => 2, cardsNote: GLIMMER_CARD_TEXT, ramNote: GLIMMER_RAM_TEXT,
+  startOneCard: true, splitOneRequest: true,
+  parallelHint: (top) => `0 = one at a time (Strata's default) · up to ${top} on one card; each one needs room for its own context`,
+  // glimmer_family.KV_FORMATS; auto (glimmer_fit.plan): by the card's memory and the context
+  kv: () => [["", "Strata's choice (auto, by the card)"], ["fp16", "fp16"], ["q8_0", "q8_0 (about half of fp16)"], ["q5_0", "q5_0"],
+    ["q4_1", "q4_1"], ["nvfp4", "nvfp4"], ["q4_0", "q4_0 (the smallest)"]],
+  kvHint: () => "the context cache on the card: a smaller format leaves room for a longer context",
+  drafter: { label: "Drafter (DFlash-2)", overviewLabel: "Drafter", off: "off", canTurnOn: true,
+    auto: (row) => glimmerDrafterAuto(row),
+    hint: "a small model that drafts several words per step; the answer stays the same · fetched once (1.6 GB) when it is "
+      + "on · Strata keeps the last choice for a downloaded model: after off, choose on to get it back" },
+  readerChoice: true,
+  // Strata 0.2.38: the AMD engine loads the reader into RAM whatever --vision-mode says (glimmer_hip_engine.cu)
+  pictureHint: (row) => (row && row.native_fit && row.native_fit.backend === "hip"
+    ? "on downloads the picture reader file with the model (2.1 GB) · on AMD cards Strata reads pictures on the CPU, about "
+      + "2 GB of RAM, whatever place is chosen"
+    : "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
+      + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
+      + "RAM · Strata keeps the last place for a downloaded model"),
+};
+
 export const nativeKind = (row) => (row && row.native) || null;
 export const isOwnPath = (row) => Boolean(row && row.own_path);
 
@@ -254,6 +297,12 @@ export function maxParallel(row) {
   return engine.parallelMax;
 }
 
+/** What 0 parallel requests means for a row, in the overview and the form's check. */
+export function parallelDefault(row) {
+  if (maxParallel(row) === 1 || engineOf(row).splitOneRequest) return "one at a time";
+  return engineOf(row).id === "qwen4" ? "Strata's choice" : "fit to the cards";
+}
+
 /**
  * NemoChonk's "Strata's choice" for the drafter: an installed build drafts when its DMTP5 file is on disk (setup put
  * it in the run config; api.py dmtp5_on_disk); one set up by Strata 0.2.35 has none and starts without it until on.
@@ -268,6 +317,19 @@ function nemochonkDrafterAuto(row) {
   if (row.dmtp5_default === true) return "Strata's choice (on for this card)";
   if (row.dmtp5_default === false) return "Strata's choice (off for this card)";
   return "Strata's choice";
+}
+
+/** Muse-Glimmer's "Strata's choice" for the drafter: by the card (native_fit dflash); a downloaded build keeps its last one. */
+function glimmerDrafterAuto(row) {
+  const fit = (row && row.native_fit) || {};
+  if (!row || row.installed || typeof fit.dflash !== "boolean") return "Strata's choice";
+  return `Strata's choice (${fit.dflash ? "on" : "off"} for this card)`;
+}
+
+/** Does a load fetch Muse-Glimmer's DFlash-2 drafter with this config? Mirrors glimmer_drafts in web/api.py. */
+export function glimmerDrafts(row, cfg) {
+  if (!row || row.native !== "glimmer") return false;
+  return cfg.mtp === "on" || (!cfg.mtp && !row.installed && Boolean(row.native_fit && row.native_fit.dflash === true));
 }
 
 /** A drafter text that may depend on the catalog row (NemoChonk's default follows the card). */
@@ -316,10 +378,29 @@ export function groupOf(row) {
   return { id: row.family, title: row.family_title || row.family };
 }
 
+/** The plain name of a version, or its own name when it has none. */
+export function plainLabel(row) {
+  if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
+    const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
+    return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;
+  }
+  return VERSION_LABELS[row.model] || row.model;
+}
+
 export function versionLabel(row) {
-  const label = VERSION_LABELS[row.model] || row.model;
+  const label = plainLabel(row);
   const edition = groupOf(row).id === "qwen3.8" ? EDITIONS[row.family] || "" : "";
   return [edition, label === row.model && edition ? "" : label].filter(Boolean).join(" · ");
+}
+
+/**
+ * The names of a build's own files (not those the builds share): the ones Strata names for it (build_files), else the
+ * ones with the version in their name, and the names an older Strata wrote.
+ */
+export function ownFileNames(row) {
+  const named = row.build_files || [];
+  const files = named.length ? named : (row.files || []).map((x) => x.name).filter((n) => n.includes(row.model));
+  return [...files, ...(row.old_files || []).filter((n) => n.includes(row.model))];
 }
 
 /** "Qwen3.8-Flash-Next · Fastest": a row as the lists show it. */
@@ -376,17 +457,21 @@ export function titleOf(cfg, name) {
   return [cfg.family, cfg.model].filter(Boolean).join(" ") || cfg.model_path || name;
 }
 
+/** A picture reader's file: "…-Vision.strata", or "mmproj-….gguf" beside a GGUF build. */
+export const isPictureFile = (name) => /vision|^mmproj-/i.test(name);
+
 /**
  * GB a native build downloads with these settings: Strata's file list for this computer, changed by the options the
- * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, NemoChonk's DMTP5 file when it drafts,
+ * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, the drafter file of NemoChonk and Muse-Glimmer when it drafts,
  * catalog.py option_files). Mirrors _with_options in web/api.py. The catalog's figure for every other row.
  */
 export function downloadGb(row, cfg) {
   if (!row.native || !Array.isArray(row.files) || !row.files.every((x) => typeof x.bytes === "number")) return row.download_gb;
-  let files = row.files.filter((x) => cfg.vision !== "off" || !/vision/i.test(x.name));
+  let files = row.files.filter((x) => cfg.vision !== "off" || !isPictureFile(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
   const extra = row.option_files || {};
   if (nemochonkDrafts(row, cfg) && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
+  if (glimmerDrafts(row, cfg) && extra.dflash && typeof extra.dflash.bytes === "number") files = [...files, extra.dflash];
   const ple = cfg.ple && extra[cfg.ple];
   if (ple && ple.replaces) files = [...files.filter((x) => x.name !== ple.replaces && x.name !== ple.name), ple];  // GGUF build: default or bf16 (0.2.32)
   else if (ple) files = [...files.filter((x) => !/-ple-/i.test(x.name)), ple];

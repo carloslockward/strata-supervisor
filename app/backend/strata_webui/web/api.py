@@ -63,17 +63,34 @@ def nemochonk_drafts(row: dict, cfg: mc.ModelConfig) -> bool:
     return not cfg.mtp and row.get("dmtp5_default") is True and not row.get("installed")
 
 
+def glimmer_drafts(row: dict, cfg: mc.ModelConfig) -> bool:
+    """Does a load fetch Muse-Glimmer 1.5 30B's DFlash-2 drafter with this config: on always (setup runs again when the
+    installed build has none, runner.py desc_matches); Strata's choice for a build not installed yet, where Strata's
+    plan drafts (native_fit "dflash"). Mirrors glimmerDrafts in js/catalog.js."""
+    return cfg.mtp == "on" or (not cfg.mtp and not row.get("installed") and (row.get("native_fit") or {}).get("dflash") is True)
+
+
+def is_picture_file(name: object) -> bool:
+    """A picture reader's file: "…-Vision.strata", or "mmproj-….gguf" beside a GGUF build. Fetched with pictures on only."""
+    return "vision" in str(name).lower() or str(name).lower().startswith("mmproj-")
+
+
 def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
     """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
     Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on, and for its GGUF
     builds with the choice the table chosen (default or bf16, in place of shard 2), NemoChonk-Nano-95B-A7B's DMTP5
-    drafter when it drafts (nemochonk_drafts; catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
+    drafter and Muse-Glimmer 1.5 30B's DFlash-2 drafter when they draft (nemochonk_drafts, glimmer_drafts; catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
     out = list(files)
     extra = row.get("option_files") or {}
     if cfg.family == mc.NEMOCHONK:
         dmtp5 = extra.get("dmtp5")
         if nemochonk_drafts(row, cfg) and isinstance(dmtp5, dict) and isinstance(dmtp5.get("bytes"), int):
             out.append(dmtp5)
+        return out
+    if cfg.family == mc.GLIMMER:
+        dflash = extra.get("dflash")
+        if glimmer_drafts(row, cfg) and isinstance(dflash, dict) and isinstance(dflash.get("bytes"), int):
+            out.append(dflash)
         return out
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
         out = [f for f in out if "-mtp." not in str(f.get("name", "")).lower()]
@@ -119,6 +136,7 @@ class AppState:
     _status_cache: commands.Cached | None = field(default=None, repr=False)
     _models_cache: commands.Cached | None = field(default=None, repr=False)
     _catalog_cache: commands.Cached | None = field(default=None, repr=False)
+    _set_up_again: bool = False   # the running load fetches a build Strata still lists as installed (_runs_setup_again)
     _gpu_cache: commands.Cached | None = field(default=None, repr=False)
     _own_cache: commands.Cached | None = field(default=None, repr=False)
     _trained_cache: commands.Cached | None = field(default=None, repr=False)
@@ -210,6 +228,25 @@ class AppState:
         return (f"Strata's setup cannot download {cfg.family} {cfg.model} from here. Download {names} by hand into a "
                 f"folder under {self.models_root}, then choose that folder as your own model files in this config.")
 
+    def _runs_setup_again(self, cfg: mc.ModelConfig) -> bool:
+        """Does a load of a Muse-Glimmer build run Strata's setup again, although Strata lists the build as installed
+        (its run config stays when files are deleted on the Models page, or when a download was cancelled)? Then setup
+        fetches the drafter by Strata's plan like a first install (setup.py install_glimmer), so it belongs in the
+        download size. True when the model file or, with pictures on, the picture reader is missing, or the drafter is
+        half downloaded. Asked once, when the load starts: later the files are there and the total would jump."""
+        if cfg.family != mc.GLIMMER or cfg.model_path or self.strata_models_dir is None:
+            return False
+        row = next((r for r in self._catalog_cache.get().get("rows") or []
+                    if r.get("family") == cfg.family and str(r.get("model", "")).lower() == cfg.model.lower()), None)
+        if not row or not row.get("installed") or not row.get("folder"):
+            return False
+        folder = self.strata_models_dir / str(row["folder"])
+        needed = [str(f["name"]) for f in row.get("files") or [] if isinstance(f, dict) and f.get("name")
+                  and (cfg.vision != "off" or not is_picture_file(f["name"]))]
+        drafter = ((row.get("option_files") or {}).get("dflash") or {}).get("name")
+        return (any(not (folder / name).is_file() for name in needed)
+                or bool(drafter and (folder / f"{drafter}.part").exists()))
+
     def _download_size(self, name: str) -> dict | None:
         """While a Strata model loads: how big its folder is now and how big the download is in all.
 
@@ -238,8 +275,8 @@ class AppState:
             # One folder holds every build of the family (and Hy4-Flash's shared Engram file): count only this
             # build's files, the picture reader's only when pictures are on.
             files = [f for f in row["files"] if isinstance(f, dict) and isinstance(f.get("bytes"), int)
-                     and (cfg.vision != "off" or "vision" not in str(f.get("name", "")).lower())]
-            files = _with_options(files, row, cfg)
+                     and (cfg.vision != "off" or not is_picture_file(f.get("name", "")))]
+            files = _with_options(files, {**row, "installed": False} if self._set_up_again else row, cfg)
             if not files:
                 return None
             names = [str(f["name"]) for f in files]
@@ -603,7 +640,9 @@ class AppState:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
         self.unload_result = self.unload_error = None
+        set_up_again = self._runs_setup_again(cfg)
         self.launcher.start(name, mc.to_flags(cfg))
+        self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}
 
