@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { engineOf, kvChoices, maxParallel, drafterFact, nemochonkDrafts, draftingOf, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
+import { engineOf, kvChoices, maxParallel, parallelDefault, drafterFact, nemochonkDrafts, draftingOf, catalogRow, downloadGb, groupOf, ownFileNames, versionLabel, suggestName,
   FLASH_KV } from "../../app/frontend/js/catalog.js";
 import { parseRoles, defaultRoles, engineOrder, memoryEstimate, fitOf, ramEstimates, conversationCapGib, EST,
   PIN_HEADROOM_GIB } from "../../app/frontend/js/estimate.js";
@@ -174,6 +174,7 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(engine.drafter.canTurnOn, true);
   assert.equal(engine.readerChoice, true);
   assert.equal(engineOf({ native: "inkling" }).readerChoice, undefined);
+  assert.equal(engineOf({ native: "ling32" }).readerChoice, true);
   assert.deepEqual(drafterFact(nc, ""), ["Drafter", "Strata's choice"]);
   assert.deepEqual(drafterFact(nc, "on"), ["Drafter", "on"]);
   assert.equal(downloadGb(nc, { vision: "on", mtp: "" }), 40);
@@ -195,4 +196,45 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(nemochonkDrafts({ ...drafts, installed: true }, { mtp: "" }), false);
   assert.equal(nemochonkDrafts({ ...drafts, installed: true }, { mtp: "on" }), true);
   assert.equal(draftingOf(nc), null);
+});
+
+test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Strata 0.2.38)", () => {
+  const fit = (extra) => ({ context: 131072, mode: "resident", feasible: true, dflash: true, placement: { vram_gb: 16, ram_gb: 1.9, ssd_gb: 0 }, ...extra });
+  const row = (model, extra) => ({ family: "glimmer", family_title: "Meta Muse-Glimmer 1.5 30B", model, native: "glimmer", folder: "glimmer",
+    files: [{ name: `Muse-Glimmer-1.5-30B-${model}.gguf`, bytes: 13e9 }, { name: "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf", bytes: 2e9 }],
+    build_files: [`Muse-Glimmer-1.5-30B-${model}.gguf`],
+    option_files: { dflash: { name: "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf", bytes: 1e9 } }, native_fit: fit(extra) });
+  const gl = row("GSQ-RCO-IQ3_S");
+  const engine = engineOf(gl);
+  assert.equal(engine.id, "glimmer");
+  assert.equal(engine.cardLimit("cuda"), 2);
+  assert.equal(engine.startOneCard, true);
+  assert.equal(maxParallel(gl), 64);
+  assert.deepEqual(kvChoices(gl, "cuda").map(([v]) => v), ["", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"]);
+  assert.equal(downloadGb(gl, { vision: "on", mtp: "" }), 16);
+  assert.equal(downloadGb(gl, { vision: "off", mtp: "" }), 14);
+  assert.equal(downloadGb(gl, { vision: "off", mtp: "off" }), 13);
+  assert.equal(downloadGb({ ...gl, installed: true }, { vision: "off", mtp: "" }), 13);
+  assert.deepEqual(drafterFact(gl, ""), ["Drafter", "Strata's choice (on for this card)"]);
+  assert.deepEqual(drafterFact({ ...gl, installed: true }, ""), ["Drafter", "Strata's choice"]);
+  assert.equal(versionLabel(gl), "GSQ-RCO · IQ3_S");
+  assert.equal(versionLabel(row("NVFP4")), "Unsloth · NVFP4");
+  assert.equal(versionLabel(row("INT4-Q4_K")), "Meta · INT4-Q4_K");
+  // the shared picture reader has "Q8_0" in its name: it does not make the Q8_0 build "on disk"
+  assert.deepEqual(ownFileNames(row("Q8_0")), ["Muse-Glimmer-1.5-30B-Q8_0.gguf"]);
+  const verdict = (extra) => {
+    state.models = { configs: [], catalog: { rows: [row("Q8_0", extra)] } };
+    state.status = { gpus: [], limits: { ram_bytes: 32 * GIB, swap_bytes: 0, ram_from: "container" }, model: {} };
+    return fitOf({ family: "glimmer", model: "Q8_0", context: "32k", gpu_roles: "" });
+  };
+  assert.equal(verdict().level, "ok");
+  assert.equal(verdict({ mode: "hybrid_cpu_ffn" }).label, "partly on CPU");
+  assert.equal(verdict({ mode: "hybrid_cpu_ffn", feasible: false }).level, "no");
+});
+
+test("what 0 parallel requests means follows the engine", () => {
+  assert.equal(parallelDefault({ family: "glimmer", model: "Q8_0", native: "glimmer", parallel_max: 64 }), "one at a time");
+  assert.equal(parallelDefault(qwen4), "one at a time");                                  // this build takes one
+  assert.equal(parallelDefault({ ...qwen4, parallel_max: 64 }), "Strata's choice");
+  assert.equal(parallelDefault(flash), "fit to the cards");
 });

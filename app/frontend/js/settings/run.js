@@ -2,7 +2,7 @@
 // options. What each field offers follows the chosen version's engine (catalog.js, ENGINES).
 import { backend } from "../state.js";
 import { el, card, field } from "../dom.js";
-import { DFLASH2_HINT, FLASH_KV, draftingOf, drafterText, maxParallel } from "../catalog.js";
+import { DFLASH2_HINT, FLASH_KV, draftingOf, drafterText, maxParallel, parallelDefault } from "../catalog.js";
 import { contextText, contextTokens } from "../units.js";
 import { input, select, explained, familyFields } from "./fields.js";
 
@@ -65,8 +65,8 @@ export function runSection(ctx) {
     kv.value = list.some(([v]) => v === kvWanted) ? kvWanted : list[0][0];
     kv.disabled = !kvList;
     kvExplain.textContent = engine.kvHint(backend());
-    // Pictures: the native engines read them with their own reader, so only on or off; NemoChonk lets the person
-    // put its reader on the card or the CPU (engine.readerChoice).
+    // Pictures: the native engines read them with their own reader, so only on or off; Ling, NemoChonk and Muse-Glimmer
+    // let the person put the reader on the card or the CPU (engine.readerChoice).
     const onOff = engine.native && !engine.readerChoice;
     for (const o of vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = onOff;
     if (onOff && (vision.value === "gpu" || vision.value === "cpu")) vision.value = "on";
@@ -132,7 +132,10 @@ export function runSection(ctx) {
       [context, (v) => CONTEXT_RE.test(v) ? "" : "A context size such as 32k, 128k, 1m or a number of tokens."],
       [parallel, (v) => {
         const top = maxParallel(ctx.row);
-        return v === "" || whole(v, 0, top) ? "" : top === 1 ? "0 or 1: this model answers one request at a time." : `0 (fit to the cards) or 1 to ${top}.`;
+        if (ctx.engine.splitOneRequest && Number(v) > 1 && whole(v, 0, top) && ctx.cards.inUse() > 1) {
+          return "0 or 1 with several cards: this model takes several requests at once on one card only. Choose one card in section 3.";
+        }
+        return v === "" || whole(v, 0, top) ? "" : top === 1 ? "0 or 1: this model answers one request at a time." : `0 (${parallelDefault(ctx.row)}) or 1 to ${top}.`;
       }],
     ],
     wire() {

@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { el, badge, banner, card, cardHead, facts, patch, patchElement } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, draftingOf, familyOptionText,
-  ramModeLabel, reserveText, titleOf } from "../catalog.js";
+  parallelDefault, ramModeLabel, reserveText, titleOf } from "../catalog.js";
 import { EST, memoryEstimate, conversationCapGib } from "../estimate.js";
 import { modelState, stateBadge, picturesBadge, progressOf, progressBlock, ownDownload, loadButton } from "../model-state.js";
 import { renderPlan } from "../plan-view.js";
@@ -137,7 +137,7 @@ function settingsFacts(cfg, row, name) {
     ["KV format", kvText()], ["Pictures", cfg.vision],
     drafterFact(row, cfg.mtp),
     ...(draftingOf(row) ? [["Drafter", familyOptionText(draftingOf(row), cfg.drafting)]] : []),
-    ["Parallel requests", cfg.parallel || "fit to the cards"], ["Cards", roleText()],
+    ["Parallel requests", cfg.parallel || parallelDefault(row)], ["Cards", roleText()],
     ["RAM mode", engine.own ? unused() : ramModeLabel(cfg)],
     ["VRAM reserve", engine.reserveEach ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
       : engine.own ? unused() : reserveText(cfg)],
@@ -169,6 +169,9 @@ function nativeMemory(est, m, measured, engine) {
   const text = (est.wholeModel && engine.id === "qwen4"
     ? `What Strata plans for the whole build on this computer (weights, PLE table, context cache), at a context of ${est.contextText}, `
       + "with the PLE table Strata would choose. "
+    : engine.id === "glimmer"
+    ? "What Strata plans for this build on one card (weights, drafter, picture reader); the context cache comes on top. "
+      + "What does not fit on the card is computed by the CPU from RAM: slower. "
     : est.wholeModel
     ? `What Strata plans for the whole build on this computer (weights, experts, context cache, picture reader), at a context of ${est.contextText}. `
     : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
@@ -180,6 +183,8 @@ function nativeMemory(est, m, measured, engine) {
       : engine.id === "nemochonk"
       ? "After a load, the right column shows the RAM Strata let the experts take at that start (it works this out from "
         + "the free RAM at every start). The engine fills the card with experts itself."
+      : engine.id === "glimmer"
+      ? "The engine places the model itself at every start; the Logs page shows its lines."
       : "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
         + "On several cards Strata sets none and the engine places the experts itself.");
   return [

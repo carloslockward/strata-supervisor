@@ -2,7 +2,7 @@
 //   node --test test/js/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDraftingNote, probeLine } from "../../app/frontend/js/drafter.js";
+import { draftingWord, parseDraftingNote, probeLine } from "../../app/frontend/js/drafter.js";
 
 // as Strata 0.2.29 sent it for test-inkling-sq10 on 2026-12-13
 const ON = "Drafting on: a 128-token probe on this card measured 1.25x with drafting (code 1.60x, chat 0.97x) (plain decoding 92 tok/s); it needs 1.10x.";
@@ -24,4 +24,14 @@ test("any other text stays as it is (null)", () => {
   assert.equal(parseDraftingNote("DFlash2 is single-slot; drafting with the MTP instead."), null);
   assert.equal(parseDraftingNote(""), null);
   assert.equal(parseDraftingNote(null), null);
+});
+
+test("Muse-Glimmer's fixed word off does not say its drafter is off", () => {
+  const glimmer = { model: "glimmer-gsq-rco-iq3_s", drafting: "off" };
+  assert.equal(draftingWord(glimmer, "", true), "");
+  assert.equal(draftingWord(glimmer, "", false), "");
+  assert.equal(draftingWord(glimmer, "off", false), "off");
+  assert.equal(draftingWord({ model: "Inkling-2-Mini", drafting: "off" }, "", false), "off");
+  assert.equal(draftingWord({ model: "x", drafting: "dflash2" }, "", true), "dflash2");
+  assert.equal(draftingWord({ model: "x", drafting: null }, "", false), null);
 });

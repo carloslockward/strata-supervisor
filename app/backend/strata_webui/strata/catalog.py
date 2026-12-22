@@ -46,9 +46,10 @@ except Exception:
     own = {}
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later): Tencent Hy4-Flash
 # ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25), Qwen4-35B-A3B ("qwen4",
-# 0.2.26) and Mistral 5 NemoChonk-Nano-95B-A7B ("nemochonk", 0.2.35). own_families() marks them with that key.
+# 0.2.26), Mistral 5 NemoChonk-Nano-95B-A7B ("nemochonk", 0.2.35) and Meta Muse-Glimmer 1.5 30B ("glimmer", 0.2.38,
+# its files are .gguf). own_families() marks them with that key.
 # Every build of such a family lives in one folder, models/<family> (Catalog.model_folder, strata_mcp.expected_files).
-NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk")
+NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk", "glimmer")
 def loadable(size, fam):
     if size.get("offered", True) is not False:
         return True
@@ -102,7 +103,14 @@ def option_files(kind, model):
     # Qwen4-35B-A3B's .strata builds: the files that follow the form's options (--ple q4|q8, --loop on), so the download
     # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE). NemoChonk-Nano-95B-A7B: the DMTP5 drafter
     # (nemochonk_family.DMTP5_FILE), fetched with `--mtp on` or, since Strata 0.2.36, by default on the cards that
-    # draft with it (row fields dmtp5_default, dmtp5_possible: nemochonk_drafting).
+    # draft with it (row fields dmtp5_default, dmtp5_possible: nemochonk_drafting). Muse-Glimmer 1.5 30B (0.2.38): the
+    # DFlash-2 drafter (glimmer_family.DFLASH_FILE), by default on the cards named in glimmer_fit.plan (native_fit "dflash").
+    if kind == "glimmer":
+        mod = family_module(kind)
+        try:
+            return {"dflash": {"name": mod.DFLASH_FILE, "bytes": mod.size_of(mod.DFLASH_FILE)}}
+        except Exception:
+            return None
     if kind == "nemochonk":
         mod = family_module(kind)
         try:
@@ -165,8 +173,8 @@ def native_files(kind, model):
                     for n in mod.gguf_files_of(True, False, model)]
         if kind == "inkling":
             names = mod.files_of(model, True, drafter=True)
-        elif kind == "nemochonk":
-            names = mod.files_of(model, True, False)  # the DMTP5 drafter follows the drafter choice: option_files
+        elif kind in ("nemochonk", "glimmer"):
+            names = mod.files_of(model, True, False)  # the drafter file follows the drafter choice: option_files
         elif kind in ("ling32", "qwen4"):
             names = mod.files_of(model, True, True)
         else:
@@ -208,6 +216,12 @@ def build_files(kind, model):
     # Files of one build whose names do not carry the build id: UkisAI's Swift GGUFs (Strata 0.2.31) are downloaded
     # as "Swift-Qwen4-35B-A3B-GSQ-RCO-<quant>-00001-of-00002.gguf" for the build "UkisAI-GSQ-RCO-<quant>"
     # (qwen4_family.gguf_files, shard 1). Shard 2 and the picture reader are shared by several builds.
+    # Muse-Glimmer 1.5 30B: the model file; its shared picture reader carries "Q8_0" in its name, which is a build too.
+    if kind == "glimmer":
+        try:
+            return [family_module(kind).build_file(model)]
+        except Exception:
+            return []
     if kind != "qwen4":
         return []
     mod = family_module(kind)
@@ -280,6 +294,19 @@ def shared_dirs(kind):
         return []
     mod = family_module(kind)
     return [str(d) for d in (getattr(mod, "TOKENIZER_DIR", None), getattr(mod, "SERVE_TOKENIZER_DIR", None)) if d]
+def one_card_fit(kind, model, nfit):
+    # Muse-Glimmer 1.5 30B (Strata 0.2.38): with two or more cards Strata's fit row plans two of them, each as big as
+    # the biggest one (strata_mcp.py glimmer_fit_row). The supervisor runs it on one card unless a second is chosen, so
+    # the same planner is asked again for the biggest card alone. Strata's own row when that fails.
+    if kind != "glimmer" or not isinstance(nfit, dict) or (nfit.get("cards") or 1) < 2:
+        return nfit
+    try:
+        from strata_control import glimmer_fit
+        comp = cat.computer()
+        vram = max(float(g.get("vram_gb") or float(g.get("vram_total_mib") or 0) / 1024.0) for g in comp.usable_gpus)
+        return glimmer_fit.fit_row(model, vram, float(comp.ram_gb), gpus=1, backend=nfit.get("backend") or "cuda")
+    except Exception:
+        return nfit
 _here = []
 def nemochonk_drafting(kind, model):
     # NemoChonk-Nano-95B-A7B's DMTP5 drafter on this computer (Strata 0.2.36): (default, possible). default: does a
@@ -322,7 +349,8 @@ for fam in cat.strata.model_table(hw):
     kind = native_kind(fam.get("family"))
     for size in fam.get("sizes") or []:
         fit = size.get("context_fit")  # own-path families: the card's need before the context, and bytes per context token
-        nfit = size.get(kind) if kind else None  # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
+        # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
+        nfit = one_card_fit(kind, size.get("model"), size.get(kind)) if kind else None
         contexts = context_list(fam.get("family"), size.get("model"))
         old_used, old_unused = native_old_files(kind, size.get("model"))
         planned = planned_files(kind, size.get("model"), nfit)

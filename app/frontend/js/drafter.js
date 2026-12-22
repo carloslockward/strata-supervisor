@@ -20,3 +20,15 @@ export function parseDraftingNote(note) {
 export function probeLine(p) {
   return `${p.gain}x with drafting${p.parts ? ` (${p.parts})` : ""}, needs ${p.need}x`;
 }
+
+/**
+ * Strata's word for the drafter (/metrics engine.drafting) as the tile may use it: null without one. Muse-Glimmer 1.5
+ * 30B always says "off", also while its DFlash-2 drafter runs (setup.py writes the word, the engine gets `--draft`;
+ * Strata 0.2.38), so there it counts only when the config turns the drafter off and nothing was drafted. "" = a
+ * drafter without a word.
+ */
+export function draftingWord(engine, mtp, drafted) {
+  const word = typeof engine.drafting === "string" && engine.drafting ? engine.drafting : null;
+  if (word === "off" && /^glimmer-/.test(engine.model || "") && (drafted || mtp !== "off")) return "";
+  return word;
+}

@@ -12,6 +12,7 @@ export function cardsSection(ctx) {
   let roles = parseRoles(ctx.cfg.gpu_roles);
   // No roles saved (gpu_roles ""): Strata picks the cards at load time (no --gpu-roles). Kept until a role is picked.
   let autoRoles = gpus().length > 0 && !ctx.cfg.gpu_roles;
+  let syncedEngine = null;  // the engine of the last sync(), null before the first
   const oneCard = () => ctx.engine.oneCard;
 
   const quick = el("div");
@@ -44,12 +45,14 @@ export function cardsSection(ctx) {
     cardsNote.textContent = autoRoles ? AUTO_TEXT : ctx.engine.cardsNote;
     cardsNote.classList.toggle("hidden", !autoRoles && (!ctx.engine.cardsNote || list.length < 2));
     // Hy4-Flash and Inkling-2-Mini use only so many cards; Strata drops the last ones, and the main card is last.
-    const inUse = list.filter((g) => (roles[g.index] || "off") !== "off").length;
+    const inUse = autoRoles ? 0 : cardsOn();
     const limit = ctx.engine.cardLimit(backend());
     cardLimitWarn.textContent = `Strata uses at most ${limit} cards for this model on this backend. Set the others to Off, or the main card may be left out.`;
     cardLimitWarn.classList.toggle("hidden", inUse <= limit);
     ctx.memory.updateReserveLabels();
     ctx.memory.updateEstimates();
+    // the number of cards can limit the parallel requests (run.js, splitOneRequest)
+    if (ctx.checks) ctx.checks.check(ctx.run.fields.parallel);
   }
 
   function tile(g) {
@@ -62,13 +65,14 @@ export function cardsSection(ctx) {
         : el("a", { class: "chip" + (r === role ? " on" : ""), role: "button", onclick: () => setRole(g.index, r) }, r))));
   }
 
+  const cardsOn = () => gpus().filter((g) => (roles[g.index] || "off") !== "off").length;
   const helpersOff = () => { for (const k of Object.keys(roles)) if (roles[k] === "helper") roles[k] = "off"; };
 
   function setRole(index, role) {
     if (autoRoles) {  // from Strata's choice to own roles: start from the usual default, then apply the pick
       autoRoles = false;
       roles = parseRoles(defaultRoles());
-      if (oneCard()) helpersOff();
+      if (oneCard() || ctx.engine.startOneCard) helpersOff();
     }
     if (role === "main") for (const k of Object.keys(roles)) if (roles[k] === "main") roles[k] = oneCard() ? "off" : "helper";
     roles[index] = role;
@@ -77,8 +81,18 @@ export function cardsSection(ctx) {
 
   return {
     node, gpuTiles, render, rolesText,
-    /** A one-card engine turns the helpers off (form.js, sync). */
-    sync() { if (oneCard()) helpersOff(); render(); },
+    /** How many cards the model may run on: every card with Strata's choice. */
+    inUse: () => (autoRoles ? gpus().length : cardsOn()),
+    /**
+     * A one-card engine turns the helpers off (form.js, sync). Muse-Glimmer (startOneCard) only when it is chosen anew,
+     * so a saved second card stays.
+     */
+    sync() {
+      const chosenNow = ctx.engine.id !== syncedEngine && !(syncedEngine === null && ctx.entry);
+      if (oneCard() || (ctx.engine.startOneCard && chosenNow)) helpersOff();
+      syncedEngine = ctx.engine.id;
+      render();
+    },
     values: () => ({ gpu_roles: gpus().length ? rolesText() : "" }),
   };
 }
