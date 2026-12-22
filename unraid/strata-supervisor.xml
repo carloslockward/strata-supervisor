@@ -22,7 +22,23 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.5&#xD;
+  <Changes>### v1.1.6&#xD;
+- [BUG] Fixed an issue where the loading badge jumped between loading and downloading while a model was downloading.&#xD;
+- [BUG] Fixed an issue where Qwen4-35B-A3B showed parallel requests as fit to the cards instead of Strata's choice.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B models can now be added, configured, and run.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B settings show thinking effort, drafter, picture reader, card use, and KV format.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B thinking effort can be set to low, medium, high, or xhigh; it cannot be switched off.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B starts on one card, and a second card can be chosen for bigger versions; with two cards it answers one request at a time.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B drafter can be turned on or off, shows Strata's choice for the card, and includes its 1.6 GB file in download size when it will be used.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B picture reader can be set to the card or the CPU; on AMD cards it runs on the CPU.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B model pages show memory estimates and say when it is too big or partly computed on the CPU.&#xD;
+- [NEW] Muse-Glimmer 1.5 30B version names show who made the build, such as Meta, Unsloth, or GSQ-RCO.&#xD;
+- [NEW] Ling-3.2-Air picture reader can be set to the card or the CPU.&#xD;
+- [NEW] Chat now shows how long it is waiting for an answer, and says picture reading can take minutes when the CPU does it.&#xD;
+- [NEW] Qwen4-35B-A3B Loop hint now says it runs one request at a time.&#xD;
+- Built on Strata 0.2.38.&#xD;
+&#xD;
+### v1.1.5&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B drafter settings now show whether the card drafts with it, and cards that cannot use it ignore the on setting.&#xD;
 - [NEW] A NemoChonk-Nano-95B-A7B model installed without the drafter file starts without it until you choose on.&#xD;
 - [NEW] NemoChonk-Nano-95B-A7B download size, file list, and model files page show the 1.1 GB drafter file when the model will use it.&#xD;
