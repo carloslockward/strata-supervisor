@@ -30,7 +30,8 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), for the community GGUF engine only,
 # which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); Strata's own .strata builds plan their cache themselves
-# and the launch drops --kv for them (runner.py apply_nemochonk_choices), so the form offers none.
+# and the launch drops --kv for them (runner.py apply_nemochonk_choices), so the form offers none. Muse-Glimmer 1.5 30B
+# (Strata 0.2.38): glimmer_family.KV_FORMATS; its default "auto" follows the card and is always passed (to_flags).
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
@@ -39,6 +40,7 @@ OWN_KV_FORMATS = {
     "qwen4-35b-a3b": ("int8", "fp16", "k8v4", "q4_0", "fp8"),
     "ling-3.2-air": (),
     "nemochonk": ("bf16", "q8_0", "q4_0"),
+    "glimmer": ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"),
 }
 VISION_MODES = ("off", "on", "gpu", "cpu")
 MTP_MODES = ("", "on", "off", "auto")
@@ -56,22 +58,27 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # NemoChonk-Nano-95B-A7B (Strata 0.2.35) too: its drafter is the DMTP5 file, switched with `--mtp on|off` (runner.py
 # reads s.mtp; no auto). Since Strata 0.2.36 on by default on the cards that draft with it (nemochonk_family.
 # default_dmtp5, the probe's dmtp5_default); setup then fetches the 1 GB file with the model.
-NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk"})
+# Muse-Glimmer 1.5 30B (Strata 0.2.38) too, with .gguf files: a dense model, its drafter is the DFlash-2 file, switched
+# with `--mtp on|off` (no auto; Strata's default follows the card, glimmer_fit.plan).
+NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk", "glimmer"})
 LING = "ling-3.2-air"
 QWEN4 = "qwen4-35b-a3b"
 NEMOCHONK = "nemochonk"
+GLIMMER = "glimmer"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
-MTP_FLAG_FAMILIES = MTP_SIDECAR_FAMILIES | {NEMOCHONK}  # the native families whose drafter `--mtp` switches
+MTP_FLAG_FAMILIES = MTP_SIDECAR_FAMILIES | {NEMOCHONK, GLIMMER}  # the native families whose drafter `--mtp` switches
 # Native families whose picture reader runs where the person says (`--vision gpu|cpu`): NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35 already, nemochonk_fit.vision_device "the person's word wins"; 0.2.36 adds the alias --vision-mode).
-# The others take pictures on or off only.
-READER_CHOICE_FAMILIES = frozenset({NEMOCHONK})
+# Muse-Glimmer 1.5 30B (0.2.38): the same words (glimmer_family.vision_device). Ling-3.2-Air: the engine's
+# --vision-device (runner.py derive_config, setup.py ling32_vision_choice). The others take pictures on or off only.
+READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
 # (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 8 (qwen4_family.MAIN_PARALLEL_MAX: its .strata
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
 # from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
-# one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1}
+# one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
+# only on one card: with two its engine refuses to start (_validate); the others up to 8.
+MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
@@ -79,6 +86,7 @@ MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1}
 # builds and GSQ-RCO-IQ3_S, qwen4_family.gguf_ple_options; q4|q8 for the .strata builds). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): --effort (off/low/high/xhigh; Strata turns xhigh into the model's "max", nemochonk_family.REASONING_ALIASES).
 # Its --tier is left out: Strata's .strata builds plan the tiers themselves and the launch does not pass it to the engine.
+# Muse-Glimmer 1.5 30B (Strata 0.2.38): --effort low|medium|high|xhigh; Strata reads "off" as low, so it is not offered.
 # An option can belong to several families (effort). The drafter (--drafting) is offered to two families, so it has its
 # own table below.
 THINKING_MODES = ("", "on", "off")
@@ -86,14 +94,17 @@ TIER_MODES = ("", "A", "B", "C")
 TURBO_SSD_MODES = ("", "on")
 EXPERT_SKIP_MODES = ("", "off", "medium")
 EFFORT_MODES = ("", "off", "low", "high", "xhigh")
+GLIMMER_EFFORT_MODES = ("", "low", "medium", "high", "xhigh")
 PLE_MODES = ("", "q4", "q8", "default", "bf16")
 LOOP_MODES = ("", "on", "off")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
     QWEN4: ("effort", "ple", "loop"),
     NEMOCHONK: ("effort",),
+    GLIMMER: ("effort",),
 }
-FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B"}
+FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B",
+                 GLIMMER: "Muse-Glimmer 1.5 30B"}
 # `strata launch --drafting` (strata_cli/launch/settings.py DRAFTING_MODES), offered per family. "" = Strata's choice.
 # Qwen4-35B-A3B (0.2.29): dflash2 instead of the MTP file, NVIDIA RTX 20 and newer (qwen4_family.dflash2_ready).
 # Qwen3.8-Flash-Next Coder (0.2.32, drafting.NAMED_ONLY_FAMILIES): Auto starts DFlash2 on RTX 4090 and RTX 50
@@ -144,7 +155,7 @@ class ModelConfig:
     turbo_ssd: str = ""
     expert_skip: str = ""
     cpu_coexec: int = 0
-    # Qwen4-35B-A3B and NemoChonk-Nano-95B-A7B
+    # Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B (effort only)
     effort: str = ""
     drafting: str = ""
     ple: str = ""
@@ -220,6 +231,8 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         if value is not None and not 0 <= value <= 262144:
             raise ConfigError(f"{name} must be 0 to 262144 MiB.")
     cfg.gpu_roles = normalize_roles(cfg.gpu_roles)
+    if cfg.family == GLIMMER and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1:
+        raise ConfigError("parallel must be 0 or 1 with two cards: this model's engine takes several requests at once on one card only.")
     if not isinstance(cfg.extra_set, list) or not all(isinstance(x, str) for x in cfg.extra_set):
         raise ConfigError("extra_set must be a list of KEY=VALUE texts.")
     cfg.extra_set = [x.strip() for x in cfg.extra_set if x.strip()]
@@ -229,7 +242,7 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         if not SET_ENTRY.fullmatch(entry):
             raise ConfigError(f"{entry!r} is not KEY=VALUE (no spaces, the key made of letters, digits, '_', '.', '-').")
         key = entry.split("=", 1)[0].lstrip("-").lower().replace("_", "-")
-        if key in MANAGED_SET_NAMES:
+        if key in MANAGED_SET_NAMES or (cfg.family == GLIMMER and key == "gpus"):  # gpus: to_flags() sets it from the roles
             raise ConfigError(f"{key} is set by the form or the launcher, not in the advanced list.")
     if len(cfg.notes) > MAX_NOTES:
         raise ConfigError(f"Notes are limited to {MAX_NOTES} characters.")
@@ -242,7 +255,7 @@ def _family_options(cfg: ModelConfig) -> None:
     _one_of("tier", cfg.tier, TIER_MODES)
     _one_of("turbo_ssd", cfg.turbo_ssd, TURBO_SSD_MODES)
     _one_of("expert_skip", cfg.expert_skip, EXPERT_SKIP_MODES)
-    _one_of("effort", cfg.effort, EFFORT_MODES)
+    _one_of("effort", cfg.effort, GLIMMER_EFFORT_MODES if cfg.family == GLIMMER else EFFORT_MODES)
     if cfg.drafting:
         if cfg.family not in DRAFTING_MODES:
             raise ConfigError("drafting is only for Qwen4-35B-A3B and the Qwen3.8-Flash-Next Coder; leave it empty for this model.")
@@ -262,7 +275,8 @@ def _family_options(cfg: ModelConfig) -> None:
             owners.setdefault(name, []).append(family)
     for name, families in owners.items():
         if cfg.family not in families and getattr(cfg, name):
-            titles = " and ".join(FAMILY_TITLES[f] for f in families)
+            titles = ", ".join(FAMILY_TITLES[f] for f in families[:-1])
+            titles = f"{titles} and {FAMILY_TITLES[families[-1]]}" if titles else FAMILY_TITLES[families[-1]]
             raise ConfigError(f"{name} is only for {titles}; leave it empty for this model.")
 
 
@@ -308,6 +322,11 @@ def normalize_roles(text: str) -> str:
     return ",".join(f"{i}={r}" for i, r in sorted(seen.items()))
 
 
+def cards_in_use(roles: str) -> int:
+    """How many cards the roles switch on (main and helpers); 0 when Strata chooses the cards."""
+    return sum(1 for part in roles.split(",") if part and not part.endswith("=off"))
+
+
 def to_flags(cfg: ModelConfig) -> list[str]:
     """`strata launch` flags for this config. The fixed flags (port, access, preset) come from the launcher."""
     flags: list[str] = []
@@ -324,6 +343,10 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--kv", cfg.kv]
     elif cfg.kv in own_kv:
         flags += ["--kv", cfg.kv]  # else Strata's default for this family
+    elif cfg.family == GLIMMER:
+        # setup writes the format into the build's run config and a launch without --kv keeps the last one, so
+        # Strata's default is said by its name
+        flags += ["--kv", "auto"]
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
     if cfg.family in MTP_FLAG_FAMILIES:
         if cfg.mtp:
@@ -334,6 +357,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--mtp", cfg.mtp]
     if cfg.parallel:
         flags += ["--parallel", str(cfg.parallel)]
+    elif cfg.family == GLIMMER:
+        flags += ["--parallel", "1"]  # Strata's default (DEFAULT_PARALLEL); without the flag the last number stays, as with --kv
     if cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
@@ -351,6 +376,11 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): kept free on each card the
         # engine uses (--vram-gib, --vram-gib1); without it the engine fills the card up to its own small margin
         flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
+    elif cfg.family == GLIMMER and cfg.gpu_roles:
+        # Works around a Strata bug (0.2.38, read in its source): only setup writes the engine's --gpus, from the cards
+        # of the install; a launch with other cards leaves it (runner.py apply_cards). One card then fails with "Requested
+        # --gpus 2", two run on the helper alone. The engine takes two at most (IMPLEMENTATION.md, section 6).
+        flags += ["--set", f"gpus={min(cards_in_use(cfg.gpu_roles), 2)}"]
     flags += _family_flags(cfg)
     for entry in cfg.extra_set:
         flags += ["--set", entry]
@@ -358,7 +388,7 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 
 def _family_flags(cfg: ModelConfig) -> list[str]:
-    """Ling-3.2-Air's, Qwen4-35B-A3B's and NemoChonk-Nano-95B-A7B's own `strata launch` flags, and the drafter
+    """Ling-3.2-Air's, Qwen4-35B-A3B's, NemoChonk-Nano-95B-A7B's and Muse-Glimmer 1.5 30B's own `strata launch` flags, and the drafter
     (DRAFTING_MODES); nothing for an empty option."""
     flags: list[str] = []
     if cfg.drafting and cfg.family in DRAFTING_MODES:
@@ -385,7 +415,7 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--ple", cfg.ple]
         if cfg.loop:
             flags += ["--loop", cfg.loop]
-    elif cfg.family == NEMOCHONK:
+    elif cfg.family in (NEMOCHONK, GLIMMER):
         if cfg.effort:
             flags += ["--effort", cfg.effort]
     return flags
