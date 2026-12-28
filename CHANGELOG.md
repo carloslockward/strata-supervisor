@@ -3,6 +3,29 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.6.1] - 2026-12-28
+
+Built on Strata `0.2.38`. Fork build of upstream v1.1.6 with on-demand loading.
+
+- [BUG] Fixed an issue where the loading badge jumped between loading and downloading while a model was downloading.
+- [BUG] Fixed an issue where Qwen4-35B-A3B showed parallel requests as fit to the cards instead of Strata's choice.
+- [NEW] Muse-Glimmer 1.5 30B models can now be added, configured, and run.
+- [NEW] Muse-Glimmer 1.5 30B settings show thinking effort, drafter, picture reader, card use, and KV format.
+- [NEW] Muse-Glimmer 1.5 30B thinking effort can be set to low, medium, high, or xhigh; it cannot be switched off.
+- [NEW] Muse-Glimmer 1.5 30B starts on one card, and a second card can be chosen for bigger versions; with two cards it answers one request at a time.
+- [NEW] Muse-Glimmer 1.5 30B drafter can be turned on or off, shows Strata's choice for the card, and includes its 1.6 GB file in download size when it will be used.
+- [NEW] Muse-Glimmer 1.5 30B picture reader can be set to the card or the CPU; on AMD cards it runs on the CPU.
+- [NEW] Muse-Glimmer 1.5 30B model pages show memory estimates and say when it is too big or partly computed on the CPU.
+- [NEW] Muse-Glimmer 1.5 30B version names show who made the build, such as Meta, Unsloth, or GSQ-RCO.
+- [NEW] Ling-3.2-Air picture reader can be set to the card or the CPU.
+- [NEW] Chat now shows how long it is waiting for an answer, and says picture reading can take minutes when the CPU does it.
+- [NEW] Qwen4-35B-A3B Loop hint now says it runs one request at a time.
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.
+
 ## [v1.1.6] - 2026-12-22
 
 Built on Strata `0.2.38`.
