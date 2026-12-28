@@ -10,6 +10,7 @@ Knobs (environment):
   FAKE_LAUNCH_SECONDS   how long a launch "downloads and loads" (default 0.3)
   FAKE_LAUNCH_RESULT    ready | failed | refused (default ready); failed exits 0 like `"serving": false`; refused
                         stops before anything starts with a "strata: …" line and exit code 2, like an unknown --model
+  FAKE_LAUNCH_SAYS      a line the launch writes twice, before the start and at the end, like Strata's picture message
   FAKE_IGNORE_SIGNALS   1: the launch ignores SIGINT and SIGTERM
   FAKE_STOP_SECONDS     how long `launch --stop` takes (default 0)
   FAKE_STOP_FAILS       1: `launch --stop` leaves the state as it is, and still exits 0
@@ -128,6 +129,9 @@ def launch(args: list[str]) -> int:
     if os.environ.get("FAKE_IGNORE_SIGNALS") == "1":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    says = os.environ.get("FAKE_LAUNCH_SAYS")
+    if says:
+        say(says)
     write_state(profile, "starting")
     child_pid_file = os.environ.get("FAKE_CHILD_PID_FILE")
     if child_pid_file:
@@ -148,6 +152,8 @@ def launch(args: list[str]) -> int:
         serve(profile[len("launch-"):], int(arg_after(args, "--port") or 0))
     write_state(profile, result)
     say("Strata is serving." if result == "ready" else "The engine could not start.")
+    if says:
+        say(says)
     return 0
 
 

@@ -26,11 +26,23 @@ test("any other text stays as it is (null)", () => {
   assert.equal(parseDraftingNote(null), null);
 });
 
-test("Muse-Glimmer's fixed word off does not say its drafter is off", () => {
-  const glimmer = { model: "glimmer-gsq-rco-iq3_s", drafting: "off" };
-  assert.equal(draftingWord(glimmer, "", true), "");
-  assert.equal(draftingWord(glimmer, "", false), "");
-  assert.equal(draftingWord(glimmer, "off", false), "off");
+test("DeepSeek's fixed word off does not say its drafter is off", () => {
+  const deepseek = { model: "deepseek-v4.1-flash-gsq-rco-iq1_s", drafting: "off" };
+  assert.equal(draftingWord(deepseek, "", true), "");
+  assert.equal(draftingWord(deepseek, "", false), "");
+  assert.equal(draftingWord(deepseek, "off", false), "off");
+  // NemoChonk (seen with Strata 0.2.42): the word is always "off"; the engine's own drafter_on says whether it is right
+  const nemo = (on) => ({ model: "nemochonk-gsq-rco-iq2_xxs", drafting: "off", drafter_on: on });
+  assert.equal(draftingWord(nemo(true), "", false), null);
+  assert.equal(draftingWord(nemo(false), "", false), "off");
+  assert.equal(draftingWord(nemo(null), "", false), "off");
+  // Hy4.1-Flash (seen with Strata 0.2.44): the same, unless the config turns drafting off
+  const hy41 = { model: "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", drafting: "off", drafter_on: true };
+  assert.equal(draftingWord(hy41, "", false), null);
+  assert.equal(draftingWord(hy41, "off", false), "off");
+  // Muse-Glimmer: since Strata 0.2.42 its word is right, "dflash2" with the drafter and "off" without
+  assert.equal(draftingWord({ model: "glimmer-gsq-rco-iq3_s", drafting: "dflash2" }, "", true), "dflash2");
+  assert.equal(draftingWord({ model: "glimmer-gsq-rco-iq3_s", drafting: "off" }, "", false), "off");
   assert.equal(draftingWord({ model: "Inkling-2-Mini", drafting: "off" }, "", false), "off");
   assert.equal(draftingWord({ model: "x", drafting: "dflash2" }, "", true), "dflash2");
   assert.equal(draftingWord({ model: "x", drafting: null }, "", false), null);

@@ -85,7 +85,11 @@ class LauncherTest(LauncherTestBase):
 
     def test_second_load_refused_while_loaded(self) -> None:
         ctl = self.make()
-        ctl.start("m1", [])
+        ran = []
+        ctl.start("m1", [], before=lambda: ran.append("m1"))
+        with self.assertRaisesRegex(launcher.LaunchError, "still loading"):
+            ctl.start("m1", [], before=lambda: ran.append("refused"))   # its log is in use: must not be rotated
+        self.assertEqual(ran, ["m1"])
         with self.assertRaisesRegex(launcher.LaunchError, "still loading"):
             ctl.start("m2", [])
         self.wait_launch_done(ctl)
@@ -221,6 +225,52 @@ class LauncherTest(LauncherTestBase):
         self.assertTrue(status.unloaded)
         self.wait_launch_done(ctl)
         self.assertTrue(any("Cancelled" in line for line in ctl.output()))
+
+    def fake_setup(self, body: str) -> Path:
+        path = self.root / "setup.py"
+        path.write_text("import json, os, signal, sys, time\n" + body)
+        return path
+
+    def test_setup_runs_before_the_launch(self) -> None:
+        ctl = self.make()
+        seen = self.root / "setup.json"
+        ctl._setup_py = self.fake_setup(
+            f"json.dump([sys.argv[1:], os.getcwd(), sorted(os.environ)], open({str(seen)!r}, 'w'))\n"
+            "for i in range(500): print(f'\\r  shard 1: {i / 10:.2f} / 50.00 GB ({i // 5}%)', end='')\nprint()\n")
+        ctl.start("m1", ["--model", "X"], setup_flags=["--family", "hy4-flash", "--model", "X"])
+        self.wait_launch_done(ctl)
+        args, cwd, env = json.loads(seen.read_text())
+        self.assertEqual(args, ["--yes", "--no-start", "--family", "hy4-flash", "--model", "X",
+                                "--data-dir", str(self.root / "Strata-data")])
+        self.assertEqual(cwd, str(self.root))
+        self.assertIn("STRATA_CONTROL_INSTALL", env)
+        self.assertNotIn("STRATA_LAUNCH_KEY", env)              # the key is for the launch only
+        self.assertTrue(self.calls()[0]["key_env"])
+        self.assertEqual(ctl.status("m1").state, "ready")
+        self.assertEqual(sum("shard 1:" in line for line in ctl.output()), 1)   # one progress line, the last
+        self.assertIn("49.90 / 50.00 GB", "\n".join(ctl.output()))
+
+    def test_no_launch_after_a_failed_setup(self) -> None:
+        ctl = self.make()
+        ctl._setup_py = self.fake_setup("print('[X] not enough free disk space'); sys.exit(1)\n")
+        ctl.start("m1", [], setup_flags=[])
+        self.wait_launch_done(ctl)
+        self.assertEqual(ctl.launch_error("m1"), "not enough free disk space")
+        self.assertFalse((self.state / "calls.log").exists() and any(c["args"][:1] == ["launch"] for c in self.calls()))
+
+    def test_cancel_during_the_setup(self) -> None:
+        ctl = self.make()
+        mark = self.root / "cancelled"
+        ctl._setup_py = self.fake_setup(
+            "try:\n    print('downloading', flush=True); time.sleep(30)\n"
+            f"except KeyboardInterrupt:\n    open({str(mark)!r}, 'w').close(); sys.exit(130)\n")
+        ctl.start("m1", [], setup_flags=[])
+        time.sleep(0.7)
+        started = time.monotonic()
+        self.assertTrue(ctl.unload().unloaded)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(mark.exists())                          # setup ended itself, it was not killed
+        self.assertFalse(any(c["args"][:1] == ["launch"] and "--stop" not in c["args"] for c in self.calls()))
 
     def test_cancel_also_ends_the_download_child(self) -> None:
         pid_file = self.root / "child.pid"

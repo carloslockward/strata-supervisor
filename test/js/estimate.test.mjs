@@ -55,6 +55,26 @@ test("parallel limits: the build's own figure beats the engine's", () => {
   assert.equal(maxParallel({ ...flash, parallel_max: 2 }), 8);  // only native builds bring their own
 });
 
+test("Hy4.1-Flash (Strata 0.2.43): one card, formats and a drafter of its own; Hy4.0 keeps its rules", () => {
+  setup();
+  const hy41 = { family: "hy4-flash", model: "IQ2_CH", native: "hy4", hy41: true, parallel_max: null,
+    files: [{ name: "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", bytes: 62e9 }, { name: "Hy4.1-flash-DFly2.1-Q8_0.gguf", bytes: 1e9 },
+      { name: "mmproj-Hy4.1-flash-bf16.gguf", bytes: 2e9 }],
+    native_fit: { mode: "near_resident_ssd", context: 131072, placement: { vram_gb: 12, ram_gb: 5, ssd_gb: 6 }, fit: { level: "tight", text: "wants about 64 GB" } } };
+  assert.equal(engineOf(hy41).oneCard, true);
+  assert.deepEqual(kvChoices(hy41, "cuda").map(([v]) => v), ["", "int8", "fp16"]);   // "": Strata takes what its engine can
+  assert.equal(maxParallel(hy41), 16);
+  assert.equal(parallelDefault(hy41), "one at a time");
+  assert.deepEqual(draftingOf(hy41).choices.map(([v]) => v), ["", "mtp"]);
+  assert.equal(draftingOf({ family: "hy4-flash", model: "SQ-64", native: "hy4" }), null);
+  assert.equal(downloadGb(hy41, { vision: "on", mtp: "" }), 65);
+  assert.equal(downloadGb(hy41, { vision: "off", mtp: "off" }), 62);
+  state.models.catalog.rows.push(hy41);
+  const fit = fitOf({ family: "hy4-flash", model: "IQ2_CH" });
+  assert.equal(fit.level, "slow");                 // Strata's own warning, not "fits"
+  assert.match(fit.text, /wants about 64 GB/);
+});
+
 test("drafter line of the overview", () => {
   assert.deepEqual(drafterFact(flash, ""), ["Draft layer", "Strata's choice"]);
   assert.deepEqual(drafterFact({ native: "hy4" }, ""), ["Drafter", "on (built into the model file)"]);
@@ -70,6 +90,9 @@ test("catalog lookups, names and download sizes", () => {
   assert.equal(catalogRow({ family: "", model: "SQ-10" }), inkling);   // unique version: the family may be empty
   assert.equal(groupOf(q36).title, "Qwen3.6-35B-A3B");
   assert.equal(versionLabel(flash), "Fastest");
+  const q4 = (family) => versionLabel({ family, family_title: family, model: "Q4_K_M" });
+  assert.equal(q4("hy4-flash"), "Full quality");
+  assert.equal(q4("ornith"), "Q4_K_M");   // the same name, but Ornith's smallest build
   assert.equal(suggestName(inkling, "32k"), "inkling-2-mini-sq-10-32k");
   assert.equal(downloadGb(inkling, { vision: "on" }), 10);
   assert.equal(downloadGb(inkling, { vision: "off" }), 9);
@@ -167,6 +190,7 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
     option_files: { dmtp5: { name: "NemoChonk-Nano-95B-A7B-DMTP5.strata", bytes: 1e9 } } };
   const engine = engineOf(nc);
   assert.equal(engine.id, "nemochonk");
+  assert.equal(engine.startOneCard, true);  // Strata 0.2.42 does not use the second card
   assert.equal(engine.oneCard, false);
   assert.equal(engine.cardLimit("cuda"), 2);
   assert.equal(maxParallel(nc), 1);
@@ -187,6 +211,16 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(downloadGb(drafts, { vision: "on", mtp: "off" }), 40);
   assert.equal(downloadGb({ ...nc, dmtp5_default: false, dmtp5_possible: false }, { vision: "on", mtp: "on" }), 40);
   assert.equal(nemochonkDrafts(drafts, { mtp: "" }), true);
+  // the plan's RAM is the least; the engine takes a copy of every expert when there is room (probe field ram_full_gb)
+  const cfg = { family: "nemochonk", model: "Compact", context: "32k", gpu_roles: "0=main" };
+  const fitWith = (extra) => {
+    state.models = { configs: [], catalog: { rows: [{ ...nc, native_fit: { ...nc.native_fit, ...extra } }] } };
+    state.status = { gpus: [], limits: { ram_bytes: 30 * GIB, swap_bytes: 0, ram_from: "container" }, model: {} };
+    return fitOf(cfg);
+  };
+  assert.equal(fitWith({ ram_full_gb: 25.7 }).level, "ok");
+  assert.match(fitWith({ ram_full_gb: 25.7 }).text, /at least 14(\.0)? GiB in RAM \(the engine takes up to 25\.7 GiB/);
+  assert.doesNotMatch(fitWith({}).text, /at least/);
   assert.equal(nemochonkDrafts(nc, { mtp: "" }), false);
   // an installed build: its DMTP5 file on disk decides (set up by Strata 0.2.35: none, so it starts without it)
   assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, ""),
@@ -220,6 +254,13 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   assert.equal(versionLabel(gl), "GSQ-RCO · IQ3_S");
   assert.equal(versionLabel(row("NVFP4")), "Unsloth · NVFP4");
   assert.equal(versionLabel(row("INT4-Q4_K")), "Meta · INT4-Q4_K");
+  // Kujirachan's builds (Strata 0.2.41), named like Strata's app; NemoChonk's plain builds keep their names
+  assert.equal(versionLabel(row("GSQ-RCO-CHiPS-IQ3_S")), "Kujirachan CHiPS · GSQ-RCO IQ3_S");
+  assert.equal(versionLabel(row("CHiPS-NVFP4")), "Kujirachan CHiPS · NVFP4");
+  const nemo = (model) => versionLabel({ family: "nemochonk", family_title: "NemoChonk-Nano-95B-A7B", model, native: "nemochonk" });
+  assert.equal(nemo("CHiPS-Compact"), "Kujirachan CHiPS · Compact");
+  assert.equal(nemo("Ultra"), "Ultra");
+  assert.equal(nemo("GSQ-RCO-IQ3_S"), "GSQ-RCO · IQ3_S");  // ISTA-DASLab's GGUF builds (Strata 0.2.42)
   // the shared picture reader has "Q8_0" in its name: it does not make the Q8_0 build "on disk"
   assert.deepEqual(ownFileNames(row("Q8_0")), ["Muse-Glimmer-1.5-30B-Q8_0.gguf"]);
   const verdict = (extra) => {
@@ -230,6 +271,36 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   assert.equal(verdict().level, "ok");
   assert.equal(verdict({ mode: "hybrid_cpu_ffn" }).label, "partly on CPU");
   assert.equal(verdict({ mode: "hybrid_cpu_ffn", feasible: false }).level, "no");
+});
+
+test("Muse-Glimmer 1.5 30B: AMD cards read pictures where the person says (Strata 0.2.39)", () => {
+  const hint = (backend) => engineOf({ native: "glimmer" }).pictureHint({ native_fit: { backend } });
+  assert.equal(hint("hip"), hint("cuda"));
+});
+
+test("DeepSeek-V4.1-Flash-1214: files, cards, names and verdicts (Strata 0.2.40)", () => {
+  const row = (extra) => ({ family: "deepseek41", family_title: "DeepSeek-V4.1-Flash-1214", model: "GSQ-RCO-IQ1_S", native: "dsv41",
+    folder: "deepseek41", files: [{ name: "a-GSQ-RCO-IQ1_S-00001-of-00005.gguf", bytes: 104e9 }, { name: "x-Engram-IQ4_NL.gguf", bytes: 111e9 },
+      { name: "dspark-x.gguf", bytes: 8e9 }, { name: "mmproj-x.gguf", bytes: 1e9 }], build_files: ["a-GSQ-RCO-IQ1_S-00001-of-00005.gguf"],
+    native_fit: { context: 131072, mode: "hybrid_ram_vram", feasible: true, placement: { vram_gb: 22, ram_gb: 20, ssd_gb: 0 }, ...extra } });
+  const ds = row();
+  assert.equal(engineOf(ds).id, "dsv41");
+  assert.equal(engineOf(ds).cardLimit("cuda"), Infinity);
+  assert.equal(maxParallel(ds), 1);
+  assert.equal(kvChoices(ds, "cuda"), null);
+  assert.equal(versionLabel(ds), "GSQ-RCO · IQ1_S");
+  assert.equal(downloadGb(ds, { vision: "on", mtp: "" }), 224);
+  assert.equal(downloadGb(ds, { vision: "off", mtp: "off" }), 223);      // setup fetches the drafter also with off
+  assert.deepEqual(drafterFact(ds, ""), ["Drafter", "Strata's choice (on)"]);
+  assert.deepEqual(drafterFact(ds, "off"), ["Drafter", "off"]);
+  const verdict = (extra) => {
+    state.models = { configs: [], catalog: { rows: [row(extra)] } };
+    state.status = { gpus: [], limits: { ram_bytes: 48 * GIB, swap_bytes: 0, ram_from: "container" }, model: {} };
+    return fitOf({ family: "deepseek41", model: "GSQ-RCO-IQ1_S", context: "32k", gpu_roles: "" });
+  };
+  assert.equal(verdict().level, "ok");
+  assert.equal(verdict({ mode: "ssd_spill" }).label, "SSD reads");
+  assert.equal(verdict({ mode: "ssd_spill", feasible: false }).label, "card too small");
 });
 
 test("what 0 parallel requests means follows the engine", () => {

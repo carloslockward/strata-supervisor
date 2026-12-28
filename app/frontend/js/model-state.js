@@ -74,12 +74,19 @@ export function trackDownload() {
 // dflash2.safetensors (strata_mcp.py files_progress(), Strata 0.2.29), so its bar sits at 100 % while that file still
 // loads. Shown only where it adds something: the folder grew in the last 15 s (Strata writes its piece list every
 // 5 s), a file is still missing, and Strata's own line has no figure below 99.5 %.
+// `strata launch` writes that line only every 10 % (strata_cli/launch/cmd.py _printer(), Strata 0.2.40), so on a big
+// build it stands still for a long time (DeepSeek-V4.1-Flash-1214: 22 GB). From BIG_BYTES on our count shows for the
+// whole download, where it is exact (web/api.py _download_size()): also while a file is being written behind another
+// line of Strata's ("The model files are on this computer; checking them" while the Engram table loads).
 const GROWTH_WINDOW_MS = 15000;
+const BIG_BYTES = 50e9;
+const STRATA_DOWNLOADS = /^(Downloading|Getting) the (model files|picture reader)/;
 export function ownDownload() {
   const d = state.status && state.status.model.download;
-  if (!d || !(d.total_bytes > 0) || d.bytes >= d.total_bytes || Date.now() - lastGrowth > GROWTH_WINDOW_MS) return null;
+  if (!d || !(d.total_bytes > 0) || d.bytes >= d.total_bytes) return null;
   const p = progressOf(state.activeLaunch);
-  if (p && p.pct !== null && p.pct < 99.5) return null;
+  const big = d.exact === true && d.total_bytes >= BIG_BYTES && (d.writing === true || (p !== null && STRATA_DOWNLOADS.test(p.text)));
+  if (!big && (Date.now() - lastGrowth > GROWTH_WINDOW_MS || (p && p.pct !== null && p.pct < 99.5))) return null;
   const gb = (b) => (b / 1e9).toFixed(2);
   return { text: `Strata Supervisor info: all files of this build: ${gb(d.bytes)} of ${gb(d.total_bytes)} GB`,
     pct: (100 * d.bytes) / d.total_bytes };
@@ -90,7 +97,7 @@ export function ownDownload() {
 // would jump between "loading" and "loading (downloading)".
 function downloading() {
   const p = progressOf(state.activeLaunch);
-  return folderGrowing || ownDownload() !== null || Boolean(p && /^(Downloading|Getting) the (model files|picture reader)/.test(p.text));
+  return folderGrowing || ownDownload() !== null || Boolean(p && STRATA_DOWNLOADS.test(p.text));
 }
 
 // The button answers at once: "Loading…" and greyed (every other Load too) until the server's state says loading,

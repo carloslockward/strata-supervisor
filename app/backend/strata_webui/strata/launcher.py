@@ -21,6 +21,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -82,6 +83,8 @@ def failure_message(lines: list[str], exit_code: int, what: str = "strata launch
 # Strata's setup writes its download and check figures as "\r  <label>: 1.23 / 4.56 GB (27%)" (setup.py
 # progress_figures(); the pipe's universal newlines split them into lines).
 SETUP_PROGRESS = re.compile(r"^\s*(.+?):\s+([\d.]+)\s*/\s*([\d.]+)\s*GB\b")
+
+SETUP_THEN_LAUNCH = Path(__file__).with_name("setup_then_launch.py")
 
 
 def setup_progress(lines: list[str]) -> dict | None:
@@ -164,6 +167,7 @@ class _Launch:
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
     what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
     progress: dict | None = None   # tier_update(): Strata's last figures (install_state())
+    explain: Callable[[str], str | None] | None = None   # start(): our words under a line of Strata's (launch_notes.py)
 
 
 class Launcher:
@@ -234,6 +238,13 @@ class Launcher:
             return None
         return launch.error
 
+    def rename_output(self, name: str, new_name: str) -> None:
+        """The last launch's output goes with a renamed config."""
+        if name != self._active and name in self._outputs:
+            self._outputs[new_name] = self._outputs.pop(name)
+            if self._output_label == name:
+                self._output_label = new_name
+
     def forget_output(self, name: str) -> None:
         """Drop the kept output of a model whose settings were deleted."""
         if name != self._active:
@@ -287,8 +298,12 @@ class Launcher:
             return -1, str(exc)
         return done.returncode, done.stdout if done.stdout.strip() else done.stderr
 
-    def start(self, name: str, model_flags: list[str]) -> None:
-        """Start `strata launch` in the background. Refuses while anything is loaded or busy."""
+    def start(self, name: str, model_flags: list[str], before: Callable[[], None] | None = None,
+              explain: Callable[[str], str | None] | None = None, setup_flags: list[str] | None = None) -> None:
+        """Start `strata launch` in the background. Refuses while anything is loaded or busy. `before` runs right before
+        the start, only when it is not refused: nothing uses this config's files then. `explain` gives a line of our
+        own to put under an output line of Strata's, or None. `setup_flags`: run Strata's setup with these flags first
+        (Hy4.1-Flash, which `strata launch` does not download), then the launch, both as one process (setup_then_launch.py)."""
         check_model_name(name)
         with self._lock:
             if self._busy:
@@ -309,6 +324,14 @@ class Launcher:
             # strata launch is Python: into a pipe it would hold its lines back in a buffer, and the download
             # progress would only arrive at the end. Unbuffered, every line reaches the UI at once.
             env["PYTHONUNBUFFERED"] = "1"
+            if before is not None:
+                before()
+            args = self.build_args(name, model_flags)
+            if setup_flags is not None:
+                setup_env, unset = self._setup_env()
+                steps = [{"args": self._setup_args(setup_flags), "env": setup_env, "unset": unset, "cwd": str(self._setup_py.parent)},
+                         {"args": args}]
+                args = [sys.executable, "-I", str(SETUP_THEN_LAUNCH), json.dumps(steps)]
             self._output = deque(maxlen=OUTPUT_LINES)
             self._outputs[name] = self._output
             self._output_label = name
@@ -318,7 +341,7 @@ class Launcher:
             # Own session, so the whole group (launch plus its setup.py child) can be signalled.
             try:
                 process = subprocess.Popen(
-                    self.build_args(name, model_flags),
+                    args,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -330,10 +353,19 @@ class Launcher:
             except OSError as exc:
                 self._placeholder.try_hold()
                 raise LaunchError(f"Could not start strata launch: {exc}") from exc
-            launch = _Launch(name, process, self._clock())
+            launch = _Launch(name, process, self._clock(), explain=explain)
             self._launch = launch
             self._active = name
         threading.Thread(target=self._follow, args=(launch,), daemon=True).start()
+
+    def _setup_args(self, flags: list[str]) -> list[str]:
+        return [str(self._python), str(self._setup_py), "--yes", "--no-start", *flags, "--data-dir", str(self._data_dir)]
+
+    def _setup_env(self) -> tuple[dict[str, str], list[str]]:
+        """What Strata's setup needs in its environment, and what must not be there: as `strata launch` starts it."""
+        return ({"STRATA_CONTROL_INSTALL": "1", "STRATA_NEED_ENGINE": "1", "PYTHONNOUSERSITE": "1",
+                 "PYTHONPATH": str(self._setup_py.parent), "PYTHONUNBUFFERED": "1"},
+                ["STRATA_LAUNCH_KEY", "PYTHONHOME", "VIRTUAL_ENV", "STRATA_ALLOW_NO_ENGINE"])
 
     # ---- newer model files
 
@@ -358,14 +390,9 @@ class Launcher:
             if self.install_running():
                 raise LaunchError("Strata's setup is already updating model files.")
             terminal = self._setup_py.parent
-            args = [str(self._python), str(self._setup_py), "--yes", "--no-start", "--family", family, "--model", model,
-                    "--vision", "yes" if vision else "no", "--data-dir", str(self._data_dir)]
-            env = dict(self._env)
-            env.pop("STRATA_LAUNCH_KEY", None)
-            for key in ("PYTHONHOME", "VIRTUAL_ENV", "STRATA_ALLOW_NO_ENGINE"):
-                env.pop(key, None)
-            env.update(STRATA_CONTROL_INSTALL="1", STRATA_NEED_ENGINE="1", PYTHONNOUSERSITE="1",
-                       PYTHONPATH=str(terminal), PYTHONUNBUFFERED="1")
+            args = self._setup_args(["--family", family, "--model", model, "--vision", "yes" if vision else "no"])
+            extra, unset = self._setup_env()
+            env = {**{k: v for k, v in self._env.items() if k not in unset}, **extra}
             self._install_output = deque(maxlen=OUTPUT_LINES)
             # Strata's setup is part of what a launch does too, so the Logs page shows it in the launch output
             self._output = self._install_output
@@ -469,7 +496,17 @@ class Launcher:
         out = self._outputs[launch.name] if out is None else out
         with launch.process.stdout:
             for line in launch.process.stdout:
-                out.append(line.rstrip("\n"))
+                text = line.rstrip("\n")
+                # setup rewrites its progress line many times a second: keep the last one only, or a big download
+                # pushes everything else out of the kept output
+                now, last = SETUP_PROGRESS.match(text), SETUP_PROGRESS.match(out[-1]) if out else None
+                if now and last and now.group(1) == last.group(1):
+                    out[-1] = text
+                else:
+                    out.append(text)
+                note = launch.explain(line) if launch.explain else None
+                if note:
+                    out.append(note)
         launch.exit_code = launch.process.wait()
         out.append(f"[{what} ended with exit code {launch.exit_code}]")
         if launch.exit_code and not self._busy:   # an unload cancels with SIGINT: no error then

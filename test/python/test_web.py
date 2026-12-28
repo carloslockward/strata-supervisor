@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app" / "backend"))
@@ -217,6 +218,22 @@ class WebTest(unittest.TestCase):
         self.assertIn(b"<svg", response.read())
         conn.close()
 
+    def test_test_system(self) -> None:
+        """TEST_SYSTEM=true: the page and its tab icon carry a red TEST, without it nothing differs."""
+        def get(path: str) -> bytes:
+            conn = http.client.HTTPConnection("127.0.0.1", self.report.ui_port, timeout=5)
+            try:
+                conn.request("GET", path)
+                return conn.getresponse().read()
+            finally:
+                conn.close()
+        normal_logo = get("/logo.svg")
+        self.assertNotIn(b'<body class="test-system">', get("/"))
+        self.app.test_system = True
+        self.assertIn(b'<body class="test-system">', get("/"))
+        self.assertNotEqual(get("/logo.svg"), normal_logo)
+        self.assertIn(b"<svg", get("/logo.svg"))
+
     def test_page_modules(self) -> None:
         """The page's modules come from app/frontend/js and nowhere else."""
         def get(path: str) -> tuple[int, str, bytes]:
@@ -267,6 +284,79 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": [{"name": "A", "configs": ["m1"]}, {"name": "a"}]}, origin)[0], 400)
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": []}, {"Origin": "http://evil.example"})[0], 403)
 
+    def test_rename(self) -> None:
+        root = Path(self._tmp.name)
+        self.app.config_dir = root / "config"
+        self.app.owner = Owner(os.getuid(), os.getgid())
+        launch, conf, runtime = (root / d for d in ("data/state/strata/launch", "data/config/strata", "data/state/strata/runtime"))
+        presets, profiles = conf / "launch-presets", conf / "profiles"
+        self.app.engine_log_dir, self.app.data_dir = launch, root / "data"
+        for folder in (root / "config", launch, presets, runtime, profiles / ".history" / "launch-old-one", profiles / ".history" / "launch-other"):
+            folder.mkdir(parents=True, exist_ok=True)
+        for name in ("old-one", "other"):
+            self.assertEqual(self.call("POST", f"/api/models/{name}", {"model": "Q2_0", "notes": name})[0], 200)
+        groups = [{"name": "G", "configs": ["other", "old-one"]}]
+        self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": groups})[0], 200)
+        logs = {**{launch / f"old-one.engine.log{e}": launch / f"new-one.engine.log{e}" for e in ("", ".1")},
+                **{runtime / f"launch-old-one{e}": runtime / f"launch-new-one{e}" for e in (".server.log", ".server.log.1", ".host.log")}}
+        mine = [*logs, *(launch / f"old-one{e}" for e in (".json", ".choices.json")), presets / "old-one.json",
+                profiles / "launch-old-one.json", profiles / ".launch-old-one.lock", profiles / ".history" / "launch-old-one" / "a.json"]
+        others = [launch / "other.json", launch / "old-one-2.json", presets / "other.json", profiles / "launch-other.json",
+                  profiles / ".history" / "launch-other" / "a.json", runtime / "launch-other.server.log", runtime / ".activity.lock"]
+        for path in mine + others:
+            path.write_text(path.name)
+        (launch / "new-one.engine.log").write_text("of a config deleted earlier")
+        self.app.launcher._outputs["old-one"] = deque(["last load"])
+        # refused: nothing changes
+        self.assertEqual(self.call("POST", "/api/models/old-one/rename", {"to": "other"})[0], 400)
+        for bad in ({"to": "Bad Name"}, {"to": "../x"}, {}, {"to": 3}, {"to": "new-one", "config": {"model": "Q2_0", "kv": "no"}}):
+            self.assertEqual(self.call("POST", "/api/models/old-one/rename", bad)[0], 400, bad)
+        self.assertEqual(self.call("POST", "/api/models/missing/rename", {"to": "new-one"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/models/missing/rename", {"to": "new-one", "config": {"model": "Q2_0"}})[0], 400)
+        self.app.launcher._active = "old-one"
+        self.assertEqual(self.call("POST", "/api/models/old-one/rename", {"to": "new-one"})[0], 400)
+        self.app.launcher._active = None
+        self.assertEqual(self.app.store.names(), ["old-one", "other"])
+        self.assertTrue(all(p.is_file() for p in mine))
+        # renamed: settings of the form, place in the group, Strata's files of the old name only
+        status, data = self.call("POST", "/api/models/old-one/rename", {"to": "new-one", "config": {"model": "IQ3_S", "notes": "n"}})
+        self.assertEqual((status, data), (200, {"renamed": "old-one", "to": "new-one"}))
+        self.assertEqual(self.app.store.names(), ["new-one", "other"])
+        self.assertEqual((self.app.store.load("new-one").model, self.app.store.load("other").notes), ("IQ3_S", "other"))
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], [{"name": "G", "configs": ["other", "new-one"]}])
+        self.assertFalse(any(p.exists() for p in [*mine, profiles / ".history" / "launch-old-one"]))
+        self.assertTrue(all(p.is_file() for p in others))
+        self.assertEqual([new.read_text() for new in logs.values()], [old.name for old in logs])   # the logs go along
+        self.assertEqual(self.app.launcher.output("new-one"), ["last load"])
+        self.assertEqual(self.call("POST", "/api/models/new-one/rename", {"to": "third"})[0], 200)   # the name alone
+        self.assertEqual(self.app.store.load("third").model, "IQ3_S")
+        # deleted: everything under its name goes, logs too; other configs' files stay
+        third = [Path(str(p).replace("old-one", "third")) for p in mine]
+        for path in third:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        self.app.launcher._active = "third"
+        self.assertEqual(self.call("POST", "/api/models/third/delete", {})[0], 400)                  # loaded: nothing goes
+        self.app.launcher._active = None
+        self.assertTrue(all(p.is_file() for p in third))
+        self.assertEqual(self.call("POST", "/api/models/third/delete", {}), (200, {"deleted": "third"}))
+        self.assertFalse(any(p.exists() for p in [*third, profiles / ".history" / "launch-third"]))
+        self.assertTrue(all(p.is_file() for p in others))
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], [{"name": "G", "configs": ["other"]}])
+
+    def test_engine_log_is_rotated_before_a_load(self) -> None:
+        self.app.engine_log_dir = Path(self._tmp.name) / "launch"
+        self.app.engine_log_dir.mkdir()
+        log, old = (self.app.engine_log_dir / f"m1.engine.log{e}" for e in ("", ".1"))
+        self.app._rotate_engine_log("m1")                                   # no log yet
+        log.write_bytes(b"a" * api.ENGINE_LOG_MAX_BYTES)
+        self.app._rotate_engine_log("m1")
+        self.assertEqual((log.exists(), old.exists()), (True, False))       # not over the limit
+        old.write_text("older")
+        log.write_bytes(b"b" * (api.ENGINE_LOG_MAX_BYTES + 1))
+        self.app._rotate_engine_log("m1")
+        self.assertEqual((log.exists(), old.stat().st_size), (False, api.ENGINE_LOG_MAX_BYTES + 1))
+
     def test_changes_need_json_and_same_origin(self) -> None:
         good = {"model": "Q2_0"}
         self.assertEqual(self.call("POST", "/api/models/m1", b'{"model": "Q2_0"}', {"Content-Type": "text/plain"})[0], 415)
@@ -294,18 +384,71 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("k" * 24, json.dumps(body))
 
-    def test_manual_download_info(self) -> None:
-        # A Hy4-Flash GGUF build (catalog.py manual_download): after Strata's refusal the page gets how to get it by hand
-        self.assertEqual(self.call("POST", "/api/models/hg", {"model": "Q4_K_M_MTP_Q8_0", "family": "hy4-flash"})[0], 200)
-        self.assertEqual(self.call("POST", "/api/models/sq", {"model": "SQ-64", "family": "hy4-flash"})[0], 200)
-        rows = [{"family": "hy4-flash", "model": "Q4_K_M_MTP_Q8_0", "manual_download": True,
-                 "files": [{"name": "Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf"}]},
-                {"family": "hy4-flash", "model": "SQ-64", "manual_download": False}]
+    def hy41_app(self) -> Path:
+        """A catalog with one Hy4.1-Flash build and an empty models folder; returns the family's folder."""
+        models = Path(self._tmp.name) / "Strata-data" / "models"
+        (models / "hy4-flash").mkdir(parents=True)
+        self.app.strata_models_dir = models
+        files = [{"name": n, "bytes": b} for n, b in (("Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", 62_000_000_000),
+                 ("Hy4.1-flash-IQ2_CH-00002-of-00002.gguf", 63_000_000_000), ("Hy4.1-flash-DFly2.1-Q8_0.gguf", 900_000_000),
+                 ("mmproj-Hy4.1-flash-bf16.gguf", 1_000_000_000))]
+        rows = [{"family": "hy4-flash", "model": "IQ2_CH", "hy41": True, "native": "hy4", "folder": "hy4-flash",
+                 "installed": False, "download_gb": 127, "files": files}]
         self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
-        info = self.app._manual_download_info("hg")
-        self.assertIn("Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf", info)
-        self.assertIn(str(self.app.models_root), info)
-        self.assertIsNone(self.app._manual_download_info("sq"))
+        return models / "hy4-flash"
+
+    def test_hy41_is_downloaded_by_the_setup_first(self) -> None:
+        folder = self.hy41_app()
+        make = lambda **v: model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash", **v}, (Path("/models"),))  # noqa: E731
+        first = folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf"
+        cfg, setup = self.app._hy41_launch(make(vision="gpu", gpu_roles="0=off,1=main"))
+        self.assertEqual(cfg.model_path, str(first))
+        self.assertEqual(setup, ["--family", "hy4-flash", "--model", "IQ2_CH", "--vision", "yes", "--gpu", "1"])
+        self.assertEqual(self.app._hy41_launch(make(mtp="off"))[1],
+                         ["--family", "hy4-flash", "--model", "IQ2_CH", "--vision", "no", "--mtp", "off"])
+        # only what this config needs counts: neither the picture reader nor the drafter when both are off
+        for n in ("00001", "00002"):
+            (folder / f"Hy4.1-flash-IQ2_CH-{n}-of-00002.gguf").write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(make(mtp="off"))[1])
+        self.assertIsNotNone(self.app._hy41_launch(make())[1])
+        (folder / "Hy4.1-flash-DFly2.1-Q8_0.gguf").write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(make())[1])
+        (folder / "Hy4.1-flash-IQ2_CH-00002-of-00002.gguf.part").write_bytes(b"")   # half a download
+        self.assertIsNotNone(self.app._hy41_launch(make())[1])
+        # Hy4.0's builds and other families stay as they are
+        old = model_config.from_dict({"model": "SQ-64", "family": "hy4-flash"}, (Path("/models"),))
+        self.assertEqual(self.app._hy41_launch(old), (old, None))
+
+    def test_hy41_plan_and_on_disk(self) -> None:
+        folder = self.hy41_app()
+        body = {"model": "IQ2_CH", "family": "hy4-flash", "vision": "on"}
+        status, plan = self.call("POST", "/api/models/hy/plan", {"config": body})
+        self.assertEqual(status, 200)
+        self.assertIn("Still to download: 126.9 GB", plan["info"])
+        with (folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf.part").open("wb") as part:
+            part.truncate(12_000_000_000)                       # sparse: takes no space
+        self.assertIn("Still to download: 114.9 GB", self.call("POST", "/api/models/hy/plan", {"config": body})[1]["info"])
+        (folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf.part").unlink()
+        row = lambda: self.call("GET", "/api/models")[1]["catalog"]["rows"][0]  # noqa: E731
+        self.assertFalse(row()["installed"])
+        for n in ("00001", "00002"):
+            (folder / f"Hy4.1-flash-IQ2_CH-{n}-of-00002.gguf").write_bytes(b"x")
+        self.assertTrue(row()["installed"])
+
+    def test_hy41_speed_health(self) -> None:
+        self.hy41_app()
+        for name, model in (("hy", "IQ2_CH"), ("sq", "SQ-64")):
+            self.assertEqual(self.call("POST", f"/api/models/{name}", {"model": model, "family": "hy4-flash"})[0], 200)
+        calls = []
+
+        def runner(args: list[str], _timeout: float) -> tuple[int, str]:
+            calls.append(args)
+            return 0, json.dumps({"ok": True, "running": [{"name": "hy", "speed_health": {"summary": "VRAM experts: 90% hit"}}]})
+        self.app.runner = runner
+        self.assertEqual(self.app._speed_health("hy"), "Strata info: VRAM experts: 90% hit")
+        self.app._speed_health("hy")
+        self.assertEqual(len(calls), 1)                         # once a minute, not at every poll
+        self.assertIsNone(self.app._speed_health("sq"))
 
     def test_catalog_read_again_after_a_launch(self) -> None:
         # A load may download the model and write Strata's run settings: Strata's list ("installed") is read again

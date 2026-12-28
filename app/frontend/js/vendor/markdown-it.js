@@ -1,4 +1,4 @@
-/*! markdown-it 15.2.0 https://github.com/markdown-it/markdown-it @license MIT */
+/*! markdown-it 15.2.1 https://github.com/markdown-it/markdown-it @license MIT */
 // \0rolldown/runtime.js
 var e = Object.defineProperty, t = (t, n) => {
 	let r = Object.setPrototypeOf({}, null);
@@ -646,19 +646,28 @@ var Ke = {
 };
 // src/helpers/parse_link_label.ts
 function qe(e, t, n) {
-	let r, i, a, o, s = e.posMax, c = e.pos;
-	for (e.pos = t + 1, r = 1; e.pos < s;) {
-		if (a = e.src.charCodeAt(e.pos), a === 93 && (r--, r === 0)) {
-			i = !0;
+	var r, i;
+	let a = n ? (r = e.linkLabelEnds) == null ? e.linkLabelEnds = {} : r : (i = e.imageLabelEnds) == null ? e.imageLabelEnds = {} : i, o = e.posMax, s = a[t];
+	if (s !== void 0) return s < o ? s : -1;
+	let c = e.pos, l = -1, u = 1;
+	for (e.pos = t + 1; e.pos < o;) {
+		var d, f;
+		let t = e.src.charCodeAt(e.pos);
+		if (t === 93 && (u--, u === 0)) {
+			l = e.pos;
 			break;
 		}
-		if (o = e.pos, e.md.inline.skipToken(e), a === 91) {
-			if (o === e.pos - 1) r++;
-			else if (n) return e.pos = c, -1;
+		let r = e.pos;
+		if (e.md.inline.skipToken(e), t !== 91) continue;
+		if (e.pos !== r + 1) {
+			if (n) break;
+			continue;
 		}
+		if (a[r] === -1) break;
+		let i = (d = a[r]) == null ? (f = e.linkLabelEnds) == null ? void 0 : f[r] : d;
+		i !== void 0 && i >= 0 && (e.pos = i), u++;
 	}
-	let l = -1;
-	return i && (l = e.pos), e.pos = c, l;
+	return e.pos = c, (l >= 0 || o === e.src.length) && (a[t] = l), l;
 }
 // src/helpers/parse_link_destination.ts
 function Je(e, t, n) {
@@ -1824,7 +1833,7 @@ var q = [
 	}
 }, tn = class {
 	constructor(e, t, n, r) {
-		D(this, "pos", 0), D(this, "level", 0), D(this, "pending", ""), D(this, "pendingLevel", 0), D(this, "cache", {}), D(this, "backticks", {}), D(this, "backticksScanned", !1), D(this, "linkLevel", 0), D(this, "delimiters", []), D(this, "_prev_delimiters", []), D(this, "Token", z), this.src = e, this.env = n, this.md = t, this.tokens = r, this.tokens_meta = Array(r.length), this.posMax = e.length, this.htmlCommentEnd = e.length, this.htmlCdataEnd = e.length, this.htmlPiEnd = e.length, this.htmlDeclarationEnd = e.length;
+		D(this, "pos", 0), D(this, "level", 0), D(this, "pending", ""), D(this, "pendingLevel", 0), D(this, "cache", {}), D(this, "linkLabelEnds", void 0), D(this, "imageLabelEnds", void 0), D(this, "backticks", {}), D(this, "backticksScanned", !1), D(this, "linkLevel", 0), D(this, "delimiters", []), D(this, "_prev_delimiters", []), D(this, "Token", z), this.src = e, this.env = n, this.md = t, this.tokens = r, this.tokens_meta = Array(r.length), this.posMax = e.length, this.htmlCommentEnd = e.length, this.htmlCdataEnd = e.length, this.htmlPiEnd = e.length, this.htmlDeclarationEnd = e.length;
 	}
 	pushPending() {
 		let e = new z("text", "", 0);
@@ -1900,13 +1909,13 @@ function on(e) {
 	return e >= 65 && e <= 90 || e >= 97 && e <= 122 || e >= 48 && e <= 57 || e === 43 || e === 45 || e === 46;
 }
 function sn(e, t) {
-	if (!e.md.options.linkify || e.linkLevel > 0) return !1;
+	if (t || !e.md.options.linkify || e.linkLevel > 0) return !1;
 	let n = e.pos, r = e.posMax;
 	if (n + 3 > r || e.src.charCodeAt(n) !== 58 || e.src.charCodeAt(n + 1) !== 47 || e.src.charCodeAt(n + 2) !== 47) return !1;
 	let i = n - Math.min(10, e.pending.length, n), a = n;
 	for (; a > i && on(e.src.charCodeAt(a - 1));) a--;
 	if (a === n || !an(e.src.charCodeAt(a))) return !1;
-	let o = n - a, s = e.md.linkify.matchAtStart(e.src.slice(a));
+	let o = n - a, s = e.md.linkify.matchAtStart(e.src.slice(a, r));
 	if (!s) return !1;
 	let c = s.url;
 	if (c.length <= o) return !1;
@@ -1915,16 +1924,13 @@ function sn(e, t) {
 	l !== c.length && (c = c.slice(0, l));
 	let u = e.md.normalizeLink(c);
 	if (!e.md.validateLink(u)) return !1;
-	if (!t) {
-		e.pending = e.pending.slice(0, -o);
-		let t = e.push("link_open", "a", 1);
-		t.attrs = [["href", u]], t.markup = "linkify", t.info = "auto";
-		let n = e.push("text", "", 0);
-		n.content = e.md.normalizeLinkText(c);
-		let r = e.push("link_close", "a", -1);
-		r.markup = "linkify", r.info = "auto";
-	}
-	return e.pos += c.length - o, !0;
+	e.pending = e.pending.slice(0, -o);
+	let d = e.push("link_open", "a", 1);
+	d.attrs = [["href", u]], d.markup = "linkify", d.info = "auto";
+	let f = e.push("text", "", 0);
+	f.content = e.md.normalizeLinkText(c);
+	let p = e.push("link_close", "a", -1);
+	return p.markup = "linkify", p.info = "auto", e.pos += c.length - o, !0;
 }
 // src/rules_inline/newline.ts
 function cn(e, t) {
@@ -2128,7 +2134,18 @@ function xn(e, t) {
 				}
 			}
 		}
-		if (r || (r = e.src.slice(f, p)), r = L(r), a = e.env.references[r], !a) return e.pos = u, !1;
+		if (!r) {
+			if (p - f > 1998) return !1;
+			if (p - f > 999) {
+				let t = 0;
+				for (let n = f; n < p; n++) {
+					if (++t > 999) return !1;
+					e.src.codePointAt(n) > 65535 && n++;
+				}
+			}
+			r = e.src.slice(f, p);
+		}
+		if (r = L(r), a = e.env.references[r], !a) return e.pos = u, !1;
 		if (o = a.href, s = a.title, e.env.referenceBudget !== void 0) {
 			var h;
 			let n = o.length + ((h = s == null ? void 0 : s.length) == null ? 0 : h);
@@ -2177,7 +2194,18 @@ function Sn(e, t) {
 				}
 			}
 		}
-		if (r || (r = e.src.slice(f, p)), r = L(r), a = e.env.references[r], !a) return e.pos = u, !1;
+		if (!r) {
+			if (p - f > 1998) return !1;
+			if (p - f > 999) {
+				let t = 0;
+				for (let n = f; n < p; n++) {
+					if (++t > 999) return !1;
+					e.src.codePointAt(n) > 65535 && n++;
+				}
+			}
+			r = e.src.slice(f, p);
+		}
+		if (r = L(r), a = e.env.references[r], !a) return e.pos = u, !1;
 		if (o = a.href, s = a.title, e.env.referenceBudget !== void 0) {
 			var h;
 			let n = o.length + ((h = s == null ? void 0 : s.length) == null ? 0 : h);
@@ -2186,12 +2214,16 @@ function Sn(e, t) {
 		}
 	}
 	if (!t) {
-		let t = e.src.slice(f, p), n = [];
-		e.md.inline.parse(t, e.md, e.env, n);
-		let i = e.push("image", "img", 0), a = [["src", o], ["alt", ""]];
-		if (i.attrs = a, i.children = n, i.content = t, s && a.push(["title", s]), r) {
+		let t = e.push("image", "img", 0), n = [["src", o], ["alt", ""]];
+		if (t.attrs = n, t.children = [], t.content = e.src.slice(f, p), f < p) {
+			let { tokens: n, tokens_meta: r, delimiters: i, _prev_delimiters: a, level: o, linkLevel: s } = e;
+			e.pos = f, e.posMax = p, e.tokens = t.children, e.tokens_meta = [], e.delimiters = [], e._prev_delimiters = [], e.level = e.pendingLevel = 0, e.linkLevel = 0, e.md.inline.tokenize(e);
+			for (let t of e.md.inline.ruler2.getRules("")) t(e);
+			e.tokens = n, e.tokens_meta = r, e.delimiters = i, e._prev_delimiters = a, e.level = e.pendingLevel = o, e.linkLevel = s;
+		}
+		if (s && n.push(["title", s]), r) {
 			let e = Object.create(null);
-			e.label = r, i.meta = e;
+			e.label = r, t.meta = e;
 		}
 	}
 	return e.pos = m, e.posMax = d, !0;

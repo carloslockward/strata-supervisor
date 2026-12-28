@@ -30,8 +30,8 @@ project.*
   an answer runs wait in a queue. Configs that read pictures take pictures too (button, paste or drag and
   drop; a click shows one bigger); they are marked `pictures` wherever configs are listed. Nothing is saved.
 - **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next,
-  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B
-  and Muse-Glimmer 1.5 30B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
+  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B,
+  Muse-Glimmer 1.5 30B and DeepSeek-V4.1-Flash-1214), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
 - **Multi-GPU through roles** (main, helper, off), passed as `--gpu-roles`. Card numbers come from
   `nvidia-smi`, never from the code.
@@ -150,6 +150,7 @@ and `dev-<flavor>` follow the main branch and are for testing.
 | `PORT` | `8080` | Strata's own API port inside the container; map it only for a separate API port |
 | `API_KEY` / `API_KEY_FILE` | empty | Inference key, 16 characters or more. Empty: one is made once and kept in `/data/state/api-key` |
 | `ALLOWED_HOSTS` | empty | Host names or IPs the UI answers to, comma separated (not for `/v1`, which Strata checks). Recommended, see [Security](#security) |
+| `TEST_SYSTEM` | empty | `true` marks this container as a test system: a red TEST on the logo and the tab icon |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files written to `/config` |
 | `ON_DEMAND` | empty (off) | `1`: a model that is not loaded loads for the next API request, and unused models unload again ([Loading on demand](#loading-on-demand)) |
 | `KEEP_ALIVE` | `5m` | With `ON_DEMAND`: how long an unused model stays loaded (`5m`, `1h`, `300`); `-1` keeps it until unloaded by hand |
@@ -219,18 +220,23 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   (`STRATA_VERSION`).
 - Qwen3.6-35B-A3B runs on one card only (Strata's own engine path for it); the form sets the other
   cards to off. Tested locally on an RX 7900 XTX only.
-- Tencent Hy4-Flash and Inkling-2-Mini (Strata 0.2.18 and 0.2.19) run on engines of their own. Since
-  Strata 0.2.20 both can use several cards: Hy4-Flash up to 4, Inkling-2-Mini up to 4 NVIDIA or 2 AMD cards.
-  Several cards are not tested yet.
+- Inkling-2-Mini (Strata 0.2.19) runs on an engine of its own and can use several cards: up to 4 NVIDIA or 2 AMD
+  cards. Several cards are not tested yet.
 - Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card. Their own
   settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
 - NemoChonk-Nano-95B-A7B (Strata 0.2.35) runs on an engine of its own. Strata offers it on NVIDIA and on AMD
-  RX 7000 / RX 6000. A second card is used only on NVIDIA and only when the whole model fits in both cards' video
-  memory (Strata 0.2.36); otherwise it runs on one card plus RAM. Two cards are not tested yet.
+  RX 7000 / RX 6000, since Strata 0.2.42 also on RX 9000 and Strix Halo (not tested). It runs on
+  one card plus RAM: in our test with two NVIDIA cards Strata 0.2.42 did not use the second one.
 - Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
   it answers one request at a time. Two cards are not tested yet.
-- Hy4-Flash's GGUF builds (NVIDIA only) cannot be downloaded by Strata's launch. Download them by hand and use
-  them as your own GGUF folder.
+- DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and
+  Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata
+  does not pass the effort on for this model and plans its memory for one request. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
+  with 45 GB of RAM and the files on a USB SSD).
+- Tencent Hy4.1-Flash (Strata 0.2.43) runs on an engine of its own, on one card plus RAM and SSD. It is a very big
+  download (128 GB and more), and Strata names 64 GB of RAM for the smallest build. Tested with that build (`IQ2_CH`)
+  on one RX 7900 XTX: about 5 to 6 tokens per second with 45 GB of RAM.
+  Builds of the older Hy4.0 (`SQ-64`, `SQ-96`, `SQ-128`) can no longer be downloaded; files already on disk stay in the list.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.
 - Tuning (`--tune`) is not offered.
 

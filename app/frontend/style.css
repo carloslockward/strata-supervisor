@@ -42,6 +42,9 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .brand svg { width: 34px; height: 34px; flex: none; }
 .brand .ring { stroke: var(--logo-fg); } .brand .bar { fill: var(--logo-fg); }
 .brand .stem { stroke: var(--logo-green); } .brand .mid { fill: var(--logo-green); }
+/* A red TEST on the logo of a test system (TEST_SYSTEM=true; web/server.py sets the class). The tab icon is logo-test.svg. */
+.brand .test-mark { display: none; fill: none; stroke-linecap: round; stroke-linejoin: round; } body.test-system .brand .test-mark { display: inline; }
+.brand .test-mark .edge { stroke: var(--side); stroke-width: 7.5; } .brand .test-mark .letters { stroke: #eb1e28; stroke-width: 4.5; }
 /* The red "!" on the logo while the server does not answer, like the tab icon (js/shell.js, setTabOffline). */
 .brand .offline-badge { display: none; } body.offline .brand .offline-badge { display: inline; }
 .brand .offline-badge .dot { fill: #dc2626; stroke: var(--side); stroke-width: 2; } .brand .offline-badge .mark { fill: #fff; }

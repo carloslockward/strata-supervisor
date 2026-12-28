@@ -61,6 +61,20 @@ def _number(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def _drafter_on(engine: object) -> bool | None:
+    """Whether the engine itself says that it drafts, for the two families where Strata's word `engine.drafting` is always
+    "off"; None for every other engine. NemoChonk (seen in 0.2.42): `engine.nemochonk.drafting.on`, from its INFO line
+    mtp=0|1. Hy4.1-Flash (seen in 0.2.44): `engine.drafter` names the drafter ("dfly2.1"); whether it does so with
+    drafting off too is not known, so the page looks at the config as well (js/drafter.js)."""
+    if isinstance(engine, dict) and engine.get("arch") == "hy4flash":
+        name = engine.get("drafter")
+        return True if isinstance(name, str) and name not in ("", "none", "off") else None
+    for key in ("nemochonk", "drafting"):
+        engine = engine.get(key) if isinstance(engine, dict) else None
+    on = engine.get("on") if isinstance(engine, dict) else None
+    return on if isinstance(on, bool) else None
+
+
 def summary(data: dict) -> dict:
     """The part of /metrics the live card shows, plus how much of the context is in use.
 
@@ -78,7 +92,7 @@ def summary(data: dict) -> dict:
     else:
         used = 0
     return {
-        "engine": _pick(data.get("engine"), ENGINE_KEYS),
+        "engine": {**_pick(data.get("engine"), ENGINE_KEYS), "drafter_on": _drafter_on(data.get("engine"))},
         "live": live,
         "last": last,
         "totals": _pick(data.get("totals"), TOTAL_KEYS),

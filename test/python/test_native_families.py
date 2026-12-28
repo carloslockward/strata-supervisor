@@ -23,6 +23,60 @@ def cfg(**values) -> mc.ModelConfig:
     return mc.from_dict(values, ROOTS)
 
 
+class Hy41Test(unittest.TestCase):
+    """Hy4.1-Flash, the GGUF builds of Strata 0.2.43: one card with --gpu, KV formats, a drafter and options of its own."""
+
+    def flags(self, **values) -> list[str]:
+        return mc.to_flags(cfg(model="IQ2_CH", family="hy4-flash", **values))
+
+    def test_flags(self) -> None:
+        self.assertEqual(self.flags(gpu_roles="0=off,1=main", vision="cpu", parallel=2, context="1m"),
+                         ["--model", "IQ2_CH", "--family", "hy4-flash", "--context", "1m", "--kv", "int8", "--vision", "cpu",
+                          "--parallel", "2", "--gpu", "1"])
+        self.assertNotIn("--gpu", self.flags())                 # Strata's choice of the card
+        self.assertNotIn("--kv", self.flags(kv=""))             # Strata's choice: the AMD engine has no int8
+        self.assertEqual(self.flags(kv="fp16", mtp="off")[-4:], ["--vision", "off", "--drafting", "off"])
+        self.assertEqual(self.flags(drafting="mtp", hy4_resident_experts="on", hy4_expert_vram_gib=12, hy4_draft_tokens=4)[-7:],
+                         ["--drafting", "mtp", "--resident-experts", "--expert-vram", "12", "--draft-tokens", "4"])
+        self.assertIn("--no-resident-experts", self.flags(hy4_resident_experts="off"))
+
+    def test_the_old_builds_keep_their_rules(self) -> None:
+        flags = mc.to_flags(cfg(model="SQ-64", family="hy4-flash", gpu_roles="0=main,1=helper"))
+        self.assertEqual(flags[-2:], ["--gpu-roles", "0=main,1=helper"])
+        self.assertNotIn("--kv", flags)
+        for wrong in ({"vision": "gpu"}, {"drafting": "mtp"}, {"hy4_draft_tokens": 3}):
+            with self.assertRaises(mc.ConfigError):
+                cfg(model="SQ-64", family="hy4-flash", **wrong)
+
+    def test_limits(self) -> None:
+        for wrong in ({"parallel": 17}, {"hy4_draft_tokens": 8}, {"kv": "nvfp4"}, {"mtp": "off", "drafting": "mtp"}):
+            with self.assertRaises(mc.ConfigError):
+                self.flags(**wrong)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q2_0", family="qwen", hy4_expert_vram_gib=4)
+
+    def test_deleting_a_build_keeps_the_shared_shard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data, own = Path(tmp) / "data", Path(tmp) / "own"
+            folder = data / "models" / "hy4-flash"
+            folder.mkdir(parents=True)
+            pack = data / "packs" / "hy4-flash-iq2_ch"
+            pack.mkdir(parents=True)
+            (pack / "dense.bin").write_bytes(b"d" * 10)
+            name = lambda b, n: folder / f"Hy4.1-flash-{b}-0000{n}-of-00002.gguf"  # noqa: E731
+            name("IQ2_CH", 1).write_bytes(b"1")
+            name("IQ2_CH", 2).write_bytes(b"shared")
+            name("IQ2_AH", 2).symlink_to(name("IQ2_CH", 2).name)       # a disk without hard links
+            name("Q4_K_M", 2).symlink_to(name("IQ2_CH", 2).name)
+            result = model_files.delete(str(name("IQ2_CH", 2)), data, own)
+            self.assertEqual(result["freed_bytes"], 0)
+            self.assertFalse(name("IQ2_CH", 2).exists())
+            self.assertEqual({name(b, 2).read_bytes() for b in ("IQ2_AH", "Q4_K_M")}, {b"shared"})
+            # shard 1 takes the data setup prepared from it along
+            self.assertEqual(model_files.delete(str(name("IQ2_CH", 1)), data, own)["freed_bytes"], 11)
+            self.assertFalse(pack.exists())
+
+
 class NativeFlagsTest(unittest.TestCase):
     def test_no_flash_next_settings(self) -> None:
         # The form sends what it always sends; these engines refuse flags they do not know, so they are left out.
@@ -500,6 +554,29 @@ class GlimmerTest(unittest.TestCase):
         self.assertFalse(api.is_picture_file("Muse-Glimmer-1.5-30B-Q8_0.gguf"))
 
 
+class DeepSeekTest(unittest.TestCase):
+    """DeepSeek-V4.1-Flash-1214 (Strata 0.2.41): `strata launch` knows the family only in part, so the cards and the
+    one request at a time are said (IMPLEMENTATION.md, section 6)."""
+
+    def test_flags(self) -> None:
+        flags = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", context="32k", kv="int8", vision="on", mtp="off",
+                                gpu_roles="0=helper,1=main,2=off", ram_mode="budget", ram_budget_gib=20, vram_reserve_mib=512))
+        self.assertEqual(flags, ["--model", "GSQ-RCO-IQ1_S", "--family", "deepseek41", "--context", "32k", "--vision", "on",
+                                 "--drafting", "off", "--parallel", "1", "--gpu-roles", "0=helper,1=main,2=off",
+                                 "--set", "gpus=0,1"])
+        plain = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41"))
+        self.assertNotIn("--set", plain)
+        for asked in (0, 1):  # 0 must not leave the number to Strata: it would take 3 on a 24 GB card
+            one = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", parallel=asked))
+            self.assertEqual([one[i + 1] for i, f in enumerate(one) if f == "--parallel"], ["1"])
+        self.assertNotIn("--drafting", plain)
+
+    def test_values(self) -> None:
+        for bad in ({"effort": "high"}, {"parallel": 2}, {"vision": "gpu"}, {"kv": "q8_0"}, {"extra_set": ["gpus=0"]}):
+            with self.assertRaises(mc.ConfigError, msg=str(bad)):
+                cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", **bad)
+
+
 # A stand-in for Strata's Terminal: just the parts the catalog probe reads, shaped like Strata 0.2.19
 # (strata_cli/launch/catalog.py, tools/strata_mcp.py model_table and own_families, strata_control/hy4_family.py).
 FAKE_CATALOG = """
@@ -508,14 +585,22 @@ class _Strata:
         return {"qwen36": {"own_path": True}, "hy4-flash": {"own_path": True, "hy4": True},
                 "inkling-2-mini": {"own_path": True, "inkling": True}, "ling-3.2-air": {"own_path": True, "ling32": True},
                 "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True},
-                "glimmer": {"own_path": True, "glimmer": True}}
+                "glimmer": {"own_path": True, "glimmer": True}, "deepseek41": {"own_path": True, "dsv41": True}}
+    def engine_gpus(self, hw):
+        return [{"vram_gb": 16.0}, {"vram_gb": 24.0}]
+    def nemochonk_fit_row(self, build, ram, usable, ram_available_gib=None):
+        tier = "A" if build == "Ultra" else "B"
+        return {"tier": tier, "cards": len(usable), "vision_ram_gib": 1.5, "asked": [build, ram, usable, ram_available_gib],
+                "placement": {"vram_gb": 23.6, "ram_gb": 18.1, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}
+    def dsv41_fit_row(self, build, ram, usable):
+        return {"mode": "ssd_spill", "asked": [build, ram, usable]}
     def model_table(self, hw):
         return [
             {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [{"model": "Q2_0", "download_gb": 70.0}]},
             {"family": "qwen36", "title": "Qwen3.6-35B-A3B", "sizes": [{"model": "UD-Q4_K_XL", "context_fit": {"fixed_gb": 2.0}}]},
             {"family": "hy4-flash", "title": "Tencent Hy4-Flash", "sizes": [{"model": "SQ-64", "download_gb": 130.5,
                 "hy4": {"placement": {"vram_gb": 15.0, "ram_gb": 40.0, "ssd_gb": 1.2}, "mode": "near_resident_ssd", "context": 131072}},
-                {"model": "Q4_K_M_MTP_Q8_0", "download_gb": 165.0}]},
+                {"model": "IQ2_CH", "download_gb": 165.0}]},
             {"family": "ling-3.2-air", "title": "inclusionAI Ling-3.2-Air", "sizes": [{"model": "SQ-96",
                 "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
             {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact", "installed": True, "update_available": True,
@@ -528,11 +613,14 @@ class _Strata:
                 {"model": "UkisAI-GSQ-RCO-IQ2_S", "qwen4": {"backend": "hip", "dflash2_ready": False,
                                                           "dflash2_note": "DFlash2 isn't on this AMD card yet."}},
                 {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
-            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"},
+            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra", "nemochonk": {"tier": "B", "cards": 2}}, {"model": "CHiPS-Compact"},
+                {"model": "GSQ-RCO-IQ3_S", "nemochonk": {"tier": "A", "cards": 2, "placement": {"vram_gb": 37.5, "ram_gb": 3.1, "ssd_gb": 0.0}}},
                 {"model": "Compact", "nemochonk": {"placement": {"vram_gb": 22.5, "ram_gb": 14.0, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}}]},
             {"family": "glimmer", "title": "Meta Muse-Glimmer 1.5 30B", "sizes": [
                 {"model": "Q8_0", "glimmer": {"cards": 2, "backend": "cuda", "mode": "resident", "dflash": True}},
                 {"model": "GSQ-RCO-IQ3_S", "glimmer": {"cards": 1, "mode": "resident", "dflash": True}}]},
+            {"family": "deepseek41", "title": "DeepSeek-V4.1-Flash-1214", "sizes": [
+                {"model": "GSQ-RCO-IQ1_S"}]},                  # Strata 0.2.40 leaves its fit row out here
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -553,7 +641,7 @@ class Catalog:
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
                      "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
                      "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}, "nemochonk": {"tag": "nemochonk-"},
-                     "glimmer": {"tag": "glimmer-"}}, {}, None)
+                     "glimmer": {"tag": "glimmer-"}, "deepseek41": {"tag": "deepseek-v4.1-flash-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
     def installed_config(self, tag):
@@ -595,15 +683,15 @@ def size_of(name):
     return FILES.get(name)
 """
 
-# strata_control/hy4_gguf.py, ling32_family.py and qwen4_family.py of Strata 0.2.27 (shortened)
+# strata_control/hy4_gguf.py, ling32_family.py and qwen4_family.py of Strata 0.2.27, hy4_gguf.py of 0.2.43 (shortened)
 FAKE_HY4_GGUF = """
-BUILDS = {"Q4_K_M_MTP_Q8_0": {}}
-FILES = {"Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf": (101, "x"), "Hy4-flash-Q4_K_M_MTP_Q8_0-00002-of-00002.gguf": (63, "y"),
-         "mmproj-Hy4-flash-bf16.gguf": (1, "z")}
+BUILDS = {"IQ2_CH": {}}
+FILES = {"Hy4.1-flash-IQ2_CH-00001-of-00002.gguf": (101, "x"), "Hy4.1-flash-IQ2_CH-00002-of-00002.gguf": (63, "y"),
+         "mmproj-Hy4.1-flash-bf16.gguf": (1, "z")}
 def is_build(name):
     return name in BUILDS
 def files_of(build, vision=True):
-    return ["Hy4-flash-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2)] + (["mmproj-Hy4-flash-bf16.gguf"] if vision else [])
+    return ["Hy4.1-flash-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2)] + (["mmproj-Hy4.1-flash-bf16.gguf"] if vision else [])
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
@@ -663,17 +751,23 @@ def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
 
-# strata_control/nemochonk_family.py of Strata 0.2.35 (shortened)
+# strata_control/nemochonk_family.py of Strata 0.2.42 (shortened)
 FAKE_NEMOCHONK = """
 DMTP5_FILE = "NemoChonk-Nano-95B-A7B-DMTP5.strata"
 VISION_FILE = "NemoChonk-Nano-95B-A7B-Vision.strata"
 TOKENIZER_DIR = "tokenizer"
 SERVE_TOKENIZER_DIR = "tokenizer-serve"
-FILES = {"NemoChonk-Nano-95B-A7B-Ultra.strata": (50, "a"), "NemoChonk-Nano-95B-A7B-Compact.strata": (38, "b"),
+MODEL_FILES = {"Ultra": "NemoChonk-Nano-95B-A7B-Ultra.strata", "Compact": "NemoChonk-Nano-95B-A7B-Compact.strata",
+               "CHiPS-Compact": "NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata",
+               "GSQ-RCO-IQ3_S": "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf"}
+FILES = {MODEL_FILES["Ultra"]: (50, "a"), MODEL_FILES["Compact"]: (38, "b"), MODEL_FILES["CHiPS-Compact"]: (38, "e"),
+         MODEL_FILES["GSQ-RCO-IQ3_S"]: (40, "f"),
          DMTP5_FILE: (1, "c"), VISION_FILE: (2, "d")}
 DEFAULT_DMTP5 = False
+def build_file(build="Ultra"):
+    return MODEL_FILES[build]
 def files_of(build=None, vision=True, dmtp5=DEFAULT_DMTP5):
-    return ["NemoChonk-Nano-95B-A7B-%s.strata" % (build or "Ultra")] + ([VISION_FILE] if vision else []) + ([DMTP5_FILE] if dmtp5 else [])
+    return [build_file(build or "Ultra")] + ([VISION_FILE] if vision else []) + ([DMTP5_FILE] if dmtp5 else [])
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
@@ -684,6 +778,10 @@ def default_drafting(build, gpus, ram_gib, *, backend="cuda", unified=False, vis
     return build == "Compact" and backend == "hip" and gpus[0]["vram_gb"] == 24.0 and ram_gib == 64.0 and not unified
 def drafts_here(backend, card=None, unified=False):
     return backend == "hip" and card["name"] == "Radeon RX 7900 XTX"
+def experts_gib(build):
+    return 33.0
+def embd_ram_gib(build=None):
+    return 1.5
 """
 
 # strata_control/glimmer_family.py and glimmer_fit.py of Strata 0.2.38 (shortened)
@@ -697,6 +795,15 @@ def files_of(build, vision=True, dflash=True):
     return [build_file(build)] + ([MMPROJ_FILE] if vision else []) + ([DFLASH_FILE] if dflash else [])
 def size_of(name):
     return SIZES.get(name)
+"""
+# strata_control/dsv41_family.py of Strata 0.2.40 (shortened; the options of files_of() are keyword only)
+FAKE_DSV41 = """
+def shards_of(build):
+    return tuple("DeepSeek-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2))
+def files_of(build, *, vision=True, dspark=True, engram="iq4_nl"):
+    return [*shards_of(build), "Engram.gguf", "dspark.gguf"] + (["mmproj.gguf"] if vision else [])
+def size_of(name):
+    return {"Engram.gguf": 110, "dspark.gguf": 8, "mmproj.gguf": 1}.get(name, 50)
 """
 FAKE_GLIMMER_FIT = """
 def fit_row(build, vram_gb, ram_gb, *, gpus=1, backend="cuda", **_):
@@ -715,6 +822,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/qwen4_family.py", FAKE_QWEN4), ("strata_control/nemochonk_family.py", FAKE_NEMOCHONK),
                               ("strata_control/nemochonk_fit.py", FAKE_NEMOCHONK_FIT),
                               ("strata_control/glimmer_family.py", FAKE_GLIMMER), ("strata_control/glimmer_fit.py", FAKE_GLIMMER_FIT),
+                              ("strata_control/dsv41_family.py", FAKE_DSV41),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -757,11 +865,11 @@ class ProbeTest(unittest.TestCase):
         self.assertIsNone(rows["qwen"]["files"])
         self.assertEqual(hy4["old_files"], [])                  # only Inkling-2-Mini has renamed files
         self.assertEqual(rows["qwen"]["retired_files"], [])
-        # Hy4-Flash's GGUF builds: their own files, and `strata launch` does not download them
+        # Hy4.1-Flash's GGUF builds: their own files, and marked as Hy4.1
         hy4_rows = {r["model"]: r for r in all_rows if r["family"] == "hy4-flash"}
-        self.assertFalse(hy4_rows["SQ-64"]["manual_download"])
-        self.assertTrue(hy4_rows["Q4_K_M_MTP_Q8_0"]["manual_download"])
-        self.assertEqual([f["bytes"] for f in hy4_rows["Q4_K_M_MTP_Q8_0"]["files"]], [101, 63, 1])
+        self.assertFalse(hy4_rows["SQ-64"]["hy41"])
+        self.assertTrue(hy4_rows["IQ2_CH"]["hy41"])
+        self.assertEqual([f["bytes"] for f in hy4_rows["IQ2_CH"]["files"]], [101, 63, 1])
         # Ling-3.2-Air and Qwen4-35B-A3B: native, one folder, the MTP sidecar in the download set
         ling = rows["ling-3.2-air"]
         self.assertEqual((ling["native"], ling["folder"], ling["own_path"]), ("ling32", "ling-3.2-air", False))
@@ -837,6 +945,22 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual((nc["Compact"]["native"], nc["Compact"]["folder"], nc["Compact"]["own_path"]), ("nemochonk", "nemochonk", False))
         self.assertEqual([(f["name"], f["bytes"]) for f in nc["Compact"]["files"]],
                          [("NemoChonk-Nano-95B-A7B-Compact.strata", 38), ("NemoChonk-Nano-95B-A7B-Vision.strata", 2)])
+        # Strata 0.2.41: the file of a CHiPS build does not carry the build's name, so the probe names it
+        self.assertEqual(nc["Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-Compact.strata"])
+        self.assertEqual(nc["CHiPS-Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata"])
+        # Strata 0.2.42: ISTA-DASLab's GGUF builds, with the picture reader and the drafter of the .strata builds
+        self.assertEqual(nc["GSQ-RCO-IQ3_S"]["build_files"], ["NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf"])
+        self.assertEqual([f["name"] for f in nc["GSQ-RCO-IQ3_S"]["files"]],
+                         ["NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf", "NemoChonk-Nano-95B-A7B-Vision.strata"])
+        self.assertEqual(nc["GSQ-RCO-IQ3_S"]["option_files"], nc["Ultra"]["option_files"])
+        # Strata's row plans two cards, its engine uses one: planned again for the biggest card alone, with the copy of
+        # every expert the engine keeps in RAM; none where the card holds them all
+        fit = nc["GSQ-RCO-IQ3_S"]["native_fit"]
+        self.assertEqual((fit["cards"], fit["asked"][2], fit["placement"]["ram_gb"]), (1, [{"vram_gb": 24.0}], 18.1))
+        self.assertEqual(fit["ram_full_gb"], 36.0)
+        self.assertEqual(nc["Ultra"]["native_fit"]["cards"], 1)
+        self.assertNotIn("ram_full_gb", nc["Ultra"]["native_fit"])
+        self.assertNotIn("asked", nc["Compact"]["native_fit"])   # already one card: Strata's own row
         self.assertEqual(nc["Ultra"]["option_files"], {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}})
         self.assertEqual(nc["Ultra"]["shared_dirs"], ["tokenizer", "tokenizer-serve"])
         # Strata 0.2.36: the drafter's default and whether the card drafts at all, asked with this computer's cards
@@ -854,6 +978,12 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(gl["Q8_0"]["build_files"], ["Muse-Glimmer-1.5-30B-Q8_0.gguf"])
         self.assertEqual((gl["Q8_0"]["native_fit"]["cards"], gl["Q8_0"]["native_fit"]["asked"]), (1, ["Q8_0", 24.0, 64.0]))
         self.assertNotIn("asked", gl["GSQ-RCO-IQ3_S"]["native_fit"])   # already one card: Strata's own row
+        # Strata 0.2.40: DeepSeek-V4.1-Flash-1214, the shards of the build and the files all builds share
+        ds = rows["deepseek41"]
+        self.assertEqual((ds["native"], ds["folder"], ds["own_path"]), ("dsv41", "deepseek41", False))
+        self.assertEqual(sum(f["bytes"] for f in ds["files"]), 219)
+        self.assertEqual(ds["build_files"], ["DeepSeek-GSQ-RCO-IQ1_S-00001-of-00002.gguf", "DeepSeek-GSQ-RCO-IQ1_S-00002-of-00002.gguf"])
+        self.assertEqual(ds["native_fit"], {"mode": "ssd_spill", "asked": ["GSQ-RCO-IQ1_S", None, [{"vram_gb": 16.0}, {"vram_gb": 24.0}]]})
 
 
 if __name__ == "__main__":

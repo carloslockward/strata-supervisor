@@ -3,6 +3,66 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.10] - 2026-12-26
+
+Built on Strata `0.2.44`.
+
+- [BUG] Fixed an issue where Hy4.1-Flash launch output gave false messages about answering one request at a time and a 128K context limit.
+- [BUG] Fixed an issue where Hy4.1-Flash could show the drafter as off while it was running.
+- [BUG] Fixed an issue where deleting one Hy4.1-Flash build could remove a model file still needed by another build.
+- [BUG] Fixed an issue where Hy4.1-Flash download progress lines pushed other launch output out of the log.
+- [BUG] Fixed an issue where Hy4.1-Flash model folders with picture reader and drafter files were mistaken for multiple models.
+- [NEW] Hy4.1-Flash GGUF builds can now be added, configured, and run on one card with up to 16 requests at once.
+- [NEW] Hy4.1-Flash settings now include experts in RAM, experts on the card, drafted tokens, and DFly2.1 or MTP drafting.
+- [NEW] Hy4.1-Flash model loads now download missing files automatically and show how much is still to download.
+- [NEW] Hy4.1-Flash dashboard shows a speed health note with expert placement, context cache, drafter, and VRAM warnings.
+- [NEW] Hy4.1-Flash memory estimates warn when RAM is too tight and the model will read from the SSD.
+- [NEW] Hy4.1-Flash after a load shows the VRAM given to the experts.
+- [NEW] Hy4.1-Flash version names show Compact, Balanced, and Full quality builds.
+- [NEW] The KV format now starts from the engine's default when switching to a different engine, and keeps your choice while staying on the same engine.
+
+## [v1.1.9] - 2026-12-25
+
+Built on Strata `0.2.42`.
+
+- [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 launch output gave a false message about pictures not being switched on.
+- [BUG] Fixed an issue where the NemoChonk drafter tile said the drafter was off while it was running.
+- [BUG] Fixed an issue where NemoChonk could run on the weaker card when two cards were on.
+- [BUG] Fixed an issue where NemoChonk memory estimates planned two cards while the engine runs on one.
+- [NEW] NemoChonk card help text now says to use one card.
+- [NEW] NemoChonk memory estimates show the RAM range the engine may take.
+- [NEW] NemoChonk version names show ISTA-DASLab GSQ-RCO builds.
+- [NEW] Setting TEST_SYSTEM=true shows a red TEST on the logo.
+
+## [v1.1.8] - 2026-12-24
+
+Built on Strata `0.2.41`.
+
+- [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 could run more than one request at a time.
+- [BUG] Fixed an issue where the dashboard Queue tile showed no running request while a model that answers one request at a time was reading or generating.
+- [NEW] Kujirachan CHiPS builds of Muse-Glimmer and NemoChonk can now be added, configured, and run.
+- [NEW] Muse-Glimmer and NemoChonk version names show Kujirachan CHiPS builds.
+- [NEW] Queue help text now says the tile shows both running and waiting requests.
+
+## [v1.1.7] - 2026-12-23
+
+Built on Strata `0.2.40`.
+
+- [BUG] Fixed an issue where large model downloads could show progress that stood still or counted unfinished files as almost complete.
+- [BUG] Fixed an issue where unfinished model files showed almost their full size instead of the space actually used.
+- [BUG] Fixed an issue where deleting a config left its logs and Strata files behind.
+- [BUG] Fixed an issue where Muse-Glimmer picture reader on AMD cards always ran on the CPU, even when the card was chosen.
+- [BUG] Fixed an issue where some Markdown links or images did not render correctly.
+- [NEW] DeepSeek-V4.1-Flash-1214 models can now be added, configured, and run.
+- [NEW] DeepSeek-V4.1-Flash-1214 settings show drafter and picture reader choices.
+- [NEW] DeepSeek-V4.1-Flash-1214 drafter can be turned off, shows when it is running, and its 8.5 GB file is downloaded with the model either way.
+- [NEW] DeepSeek-V4.1-Flash-1214 picture reader can be turned on or off; when on, its 0.5 GB file is downloaded and placed on a card of 24 GB or more, otherwise on the CPU.
+- [NEW] DeepSeek-V4.1-Flash-1214 model pages show memory estimates, say when the card is too small, and note that it reads a 111 GB Engram table from the SSD all the time.
+- [NEW] DeepSeek-V4.1-Flash-1214 runs one request at a time and splits over all cards that are on.
+- [NEW] DeepSeek-V4.1-Flash-1214 version names show GSQ-RCO builds.
+- [NEW] Configs can be renamed when the model is not loaded; their logs and dashboard group position stay.
+- [NEW] Engine logs rotate when they exceed 1 MB before a model starts.
+
 ## [v1.1.6.1] - 2026-12-28
 
 Built on Strata `0.2.38`. Fork build of upstream v1.1.6 with on-demand loading.

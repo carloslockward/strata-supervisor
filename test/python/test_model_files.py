@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -32,6 +33,24 @@ class ModelFilesTest(unittest.TestCase):
         (self.own / "mine" / "m.gguf").write_bytes(b"z" * 50)
         os.link(self.own / "mine" / "m.gguf", self.own / "mine" / "second-name.gguf")
         os.symlink("/somewhere/else", self.own / "link")
+
+    def test_a_file_being_written_is_seen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "Engram.gguf.part").write_bytes(b"x")
+            (folder / "Engram.gguf.part.chunks").write_text("{}")
+            self.assertTrue(model_files.being_written(folder, ["Engram.gguf"]))
+            self.assertFalse(model_files.being_written(folder, ["other.gguf"]))
+            self.assertFalse(model_files.being_written(folder, ["Engram.gguf"], now=time.time() + 120))   # stands still
+
+    def test_unfinished_download_counts_what_is_on_the_disk(self) -> None:
+        # Strata writes a .part file in pieces at their own offsets: long at once, with holes (seen 2026-12-23)
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / "x.gguf.part"
+            with part.open("wb") as handle:
+                handle.write(b"x" * 8192)
+                handle.truncate(100_000_000)
+            self.assertLess(model_files._partial_entry(Path(tmp), "x.gguf", [part])["size_bytes"], 1_000_000)
 
     def test_listing(self) -> None:
         result = model_files.listing(self.data, self.own)

@@ -47,9 +47,9 @@ except Exception:
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later): Tencent Hy4-Flash
 # ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25), Qwen4-35B-A3B ("qwen4",
 # 0.2.26), Mistral 5 NemoChonk-Nano-95B-A7B ("nemochonk", 0.2.35) and Meta Muse-Glimmer 1.5 30B ("glimmer", 0.2.38,
-# its files are .gguf). own_families() marks them with that key.
+# its files are .gguf) and DeepSeek-V4.1-Flash-1214 ("dsv41", 0.2.39, .gguf too). own_families() marks them with that key.
 # Every build of such a family lives in one folder, models/<family> (Catalog.model_folder, strata_mcp.expected_files).
-NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk", "glimmer")
+NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk", "glimmer", "dsv41")
 def loadable(size, fam):
     if size.get("offered", True) is not False:
         return True
@@ -70,8 +70,8 @@ def family_module(kind):
     except Exception:
         return None
 def hy4_gguf_build(kind, model):
-    # AngelSlim's Hy4-Flash GGUF builds (Strata 0.2.25, NVIDIA only): `strata launch` does not download them
-    # (strata_cli/launch/cmd.py refuses with its own message), only setup.py or the desktop app does.
+    # AngelSlim's Hy4.1-Flash GGUF builds (Strata 0.2.43): an engine and rules of their own, and `strata launch` does not
+    # download them (strata_cli/launch/cmd.py): the supervisor runs Strata's setup first (web/api.py load()).
     if kind != "hy4":
         return False
     try:
@@ -177,6 +177,10 @@ def native_files(kind, model):
             names = mod.files_of(model, True, False)  # the drafter file follows the drafter choice: option_files
         elif kind in ("ling32", "qwen4"):
             names = mod.files_of(model, True, True)
+        elif kind == "dsv41":
+            # five shards, the Engram table, the DSpark-3 drafter and the picture reader; `strata launch` tells setup
+            # nothing about the drafter (runner.py setup_args), so its file always comes with the model
+            names = mod.files_of(model, vision=True)
         else:
             names = mod.files_of(model, True)
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
@@ -220,6 +224,19 @@ def build_files(kind, model):
     if kind == "glimmer":
         try:
             return [family_module(kind).build_file(model)]
+        except Exception:
+            return []
+    # NemoChonk-Nano-95B-A7B: Kujirachan's builds (Strata 0.2.41) are stored as "...-CHiPS-Abliterated-Compact.strata"
+    # for the build "CHiPS-Compact", ISTA-DASLab's (0.2.42) as "...-Preview-GSQ-RCO-IQ3_S.gguf" for "GSQ-RCO-IQ3_S".
+    if kind == "nemochonk":
+        try:
+            return [family_module(kind).build_file(model)]
+        except Exception:
+            return []
+    # DeepSeek-V4.1-Flash-1214 (0.2.39): the five shards.
+    if kind == "dsv41":
+        try:
+            return list(family_module(kind).shards_of(model))
         except Exception:
             return []
     if kind != "qwen4":
@@ -307,6 +324,37 @@ def one_card_fit(kind, model, nfit):
         return glimmer_fit.fit_row(model, vram, float(comp.ram_gb), gpus=1, backend=nfit.get("backend") or "cuda")
     except Exception:
         return nfit
+def nemochonk_one_card_fit(model, nfit):
+    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards, but its engine runs on one (Strata 0.2.42) and a new
+    # config starts on one, so the same planner is asked again for the biggest card alone. ram_full_gb: that plan counts
+    # only the experts the card does not hold, while the engine keeps a copy of every expert in RAM as far as there is
+    # room (log "pinned RAM", 0.2.35 to 0.2.42); with the embeddings and the picture reader on the CPU. In GiB; not set
+    # where the card holds all experts and on unified memory. Strata's own row when something fails.
+    if not isinstance(nfit, dict):
+        return nfit
+    try:
+        if (nfit.get("cards") or 1) > 1:
+            gpus = cat.strata.engine_gpus(hw)
+            big = max(gpus, key=lambda g: float(g.get("vram_gb") or 0.0))
+            nfit = cat.strata.nemochonk_fit_row(model, hw.get("ram_gb"), [big], ram_available_gib=hw.get("ram_available_gb")) or nfit
+        if nfit.get("tier") not in ("B", "C") or nfit.get("unified") or nfit.get("mac") or nfit.get("no_card"):
+            return nfit
+        from strata_control import nemochonk_fit
+        full = nemochonk_fit.experts_gib(model) + nemochonk_fit.embd_ram_gib(model) + float(nfit.get("vision_ram_gib") or 0.0)
+        return {**nfit, "ram_full_gb": round(full, 2)}
+    except Exception:
+        return nfit
+def own_fit(kind, model, nfit):
+    if kind == "nemochonk":
+        return nemochonk_one_card_fit(model, nfit)
+    # DeepSeek-V4.1-Flash-1214 (Strata 0.2.40): model_table() works out the fit row but leaves it out of its answer
+    # (strata_mcp.py), so Strata's planner is asked directly, with the same figures model_table() uses.
+    if kind != "dsv41" or isinstance(nfit, dict):
+        return one_card_fit(kind, model, nfit)
+    try:
+        return cat.strata.dsv41_fit_row(model, (hw or {}).get("ram_gb"), cat.strata.engine_gpus(hw))
+    except Exception:
+        return None
 _here = []
 def nemochonk_drafting(kind, model):
     # NemoChonk-Nano-95B-A7B's DMTP5 drafter on this computer (Strata 0.2.36): (default, possible). default: does a
@@ -350,7 +398,7 @@ for fam in cat.strata.model_table(hw):
     for size in fam.get("sizes") or []:
         fit = size.get("context_fit")  # own-path families: the card's need before the context, and bytes per context token
         # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
-        nfit = one_card_fit(kind, size.get("model"), size.get(kind)) if kind else None
+        nfit = own_fit(kind, size.get("model"), size.get(kind)) if kind else None
         contexts = context_list(fam.get("family"), size.get("model"))
         old_used, old_unused = native_old_files(kind, size.get("model"))
         planned = planned_files(kind, size.get("model"), nfit)
@@ -380,7 +428,7 @@ for fam in cat.strata.model_table(hw):
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
             "loadable": loadable(size, fam),
-            "manual_download": hy4_gguf_build(kind, size.get("model")),
+            "hy41": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
             "gguf_made": gguf_made(kind, size.get("model")),

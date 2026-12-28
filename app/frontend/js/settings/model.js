@@ -18,9 +18,6 @@ const OLD_VERSION_TEXT = "Strata Supervisor info: Strata no longer offers this v
 const NOT_LOADABLE_TEXT = "Strata Supervisor info: Strata no longer offers this version and its launch refuses it, "
   + "although the files are on disk. Pick another version.";
 const oldText = (r) => (r.loadable === false ? NOT_LOADABLE_TEXT : OLD_VERSION_TEXT);
-// Hy4-Flash's GGUF builds (catalog.py manual_download): `strata launch` refuses to download them.
-const MANUAL_TEXT = "Strata Supervisor info: Strata's launch cannot download this version. Download its files by hand into "
-  + "a folder under /models and choose that folder under \"GGUF file\".";
 const UPDATE_TEXT = "Strata Supervisor info: Strata has a newer file for this version (the model file or the picture "
   + "reader). The file on disk keeps working. Get the newer one on the Models page.";
 const FIT_BADGE = { ok: "ok", slow: "warn", no: "bad" };
@@ -31,8 +28,10 @@ export function modelSection(ctx) {
   let ownModels = null;  // /api/own-models
   let autoName = "";     // the last suggested name; replaced on the next pick as long as nobody typed over it
 
+  // Strata's running profile carries the name, so it is fixed only while this config is the loaded model
+  const isLoaded = Boolean(entry && state.status && state.status.model.active === name);
   const nameInput = input({ name: "config_name", class: "mono", required: true, pattern: NAME_PATTERN.source.slice(1, -1),
-    maxlength: 48, value: name || "", readonly: Boolean(entry) });
+    maxlength: 48, value: name || "", readonly: isLoaded });
   // Family and version are Strata's own names (`--family`, `--model`): lists from Strata's catalog, text fields only
   // when the catalog could not be read. A value the catalog does not know (an older settings file) stays selectable.
   const useLists = cat.rows.length > 0;
@@ -52,7 +51,9 @@ export function modelSection(ctx) {
   const preparedBox = el("div", { class: "col-12" }, chosen, picker);
   const node = card({ num: 1, title: "Model", hint: "what to run" }, sourceTabs, preparedBox,
     el("div", { class: "fields" },
-      field("Name", nameInput, entry ? "fixed once saved" : "lowercase, used for Strata's preset"),
+      field("Name", nameInput, isLoaded ? "fixed while the model is loaded: unload it to rename it"
+        : entry ? "lowercase · a new name renames these settings; their log goes along"
+        : "lowercase, used for Strata's preset"),
       folderField,
       field("Family", familyInput, "Strata's model family; empty only when the version is unique"),
       el("label", { class: "f" }, el("b", {}, "Version"), modelInput, versionExplain)),
@@ -222,7 +223,6 @@ export function modelSection(ctx) {
     }
     const dl = downloadGb(r, ctx.formConfig());
     const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";
-    if (r.manual_download) return [badge("manual download", "warn"), el("span", { class: "hint" }, MANUAL_TEXT)];
     return [badge("download", "acc"), el("span", { class: "hint" }, `downloaded at the first load, ${gb}`)];
   }
 
@@ -252,7 +252,6 @@ export function modelSection(ctx) {
     readsPictures(r) ? badge("pictures") : null,
     typeof dl === "number" ? badge(`${dl.toFixed(1)} GB`, "plain") : null,
     r.installed ? badge("on disk", "ok") : null,
-    !r.installed && r.manual_download ? el("span", { title: MANUAL_TEXT }, badge("manual download", "warn")) : null,
     ...lifecycleBadges(r),
     fit ? badge(fit.label, FIT_BADGE[fit.level]) : null);
   }

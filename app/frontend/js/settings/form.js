@@ -52,8 +52,8 @@ export function settingsForm(body, name, entry) {
     ctx.run.contexts);
   body.append(form);
   if (entry) {
-    body.append(el("div", { class: "danger-zone" }, el("div", { class: "grow" }, el("strong", {}, "Delete these settings"),
-      el("div", { class: "hint" }, "Removes only the settings file. The model files in /data stay.")),
+    body.append(el("div", { class: "danger-zone" }, el("div", { class: "grow" }, el("strong", {}, "Delete this config"),
+      el("div", { class: "hint" }, "Removes the settings, the logs and the files Strata keeps for this config. The downloaded model files stay.")),
       el("button", { class: "danger", disabled: status && status.model.active === name, onclick: () => deleteConfig(name) }, "Delete")));
   }
   ctx.checks = formChecks(ctx, err);
@@ -127,10 +127,12 @@ export function settingsForm(body, name, entry) {
     event.preventDefault();
     try {
       const [target, c] = checked();
-      if (!entry && configEntry(target)) {
+      const renamed = Boolean(entry) && target !== name;
+      if ((!entry || renamed) && configEntry(target)) {
         throw Object.assign(new Error(`Settings named ${target} already exist.`), { field: ctx.model.fields.nameInput });
       }
-      await api(`/api/models/${target}`, c);
+      if (renamed) await api(`/api/models/${name}/rename`, { to: target, config: c });
+      else await api(`/api/models/${target}`, c);
       err.textContent = "";
       await refreshModels();
       go(`#/configs/${target}`);

@@ -18,6 +18,28 @@ IDENTIFY_TIMEOUT_S = 60.0  # measured about 1 s for an 85 GB folder (0.2.22); St
 SHARD = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
 
+# Files that lie beside a Hy4.1-Flash model (Strata 0.2.43): the picture reader and the DFly2.1 drafter
+HY41_COMPANION = re.compile(r"^(mmproj.*|.*dfly.*)\.gguf$", re.IGNORECASE)
+HY41_ARCHITECTURE = "hy_v4_flash"
+
+
+def _is_hy41(path: Path) -> bool:
+    try:
+        return read_header(path).get("architecture") == HY41_ARCHITECTURE
+    except (GgufError, OSError):
+        return False
+
+
+def hy41_first_shard(folder: Path) -> Path | None:
+    """The first file of the Hy4.1-Flash model in a folder, beside its picture reader and drafter; None for any other
+    folder, for a file, and when the folder holds several models."""
+    if not folder.is_dir():
+        return None
+    main = [p for p in _ggufs(folder) if not HY41_COMPANION.match(p.name)]
+    first = [p for p in main if (m := SHARD.search(p.name)) is None or int(m.group(1)) == 1]
+    return first[0] if len(first) == 1 and _is_hy41(first[0]) else None
+
+
 def _ggufs(folder: Path) -> list[Path]:
     try:
         return sorted(p for p in folder.iterdir() if p.suffix.lower() == ".gguf" and p.is_file())
@@ -38,6 +60,8 @@ def describe_folder(folder: Path) -> dict:
             out["size_bytes"] += path.stat().st_size
         except OSError:
             pass
+    if hy41_first_shard(folder):   # the files beside the model are no second model
+        files = [p for p in files if not HY41_COMPANION.match(p.name)]
     shards = [SHARD.search(p.name) for p in files]
     if all(shards):
         totals = {int(m.group(2)) for m in shards}
@@ -142,7 +166,7 @@ def identify(strata_bin: Path, folder: Path, runner: Runner) -> dict:
     out: dict = {"path": str(folder), "ok": False, "family": None, "model": None, "title": None,
                  "message": None, "code": None}
     code, stdout = runner([str(strata_bin), "launch", "--plan", "--output", "json", "--yes",
-                           "--model-path", str(folder)], IDENTIFY_TIMEOUT_S)
+                           "--model-path", str(hy41_first_shard(folder) or folder)], IDENTIFY_TIMEOUT_S)
     data = first_json(stdout)
     if not isinstance(data, dict):
         out["code"] = code

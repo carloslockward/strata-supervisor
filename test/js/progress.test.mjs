@@ -18,6 +18,22 @@ test("Strata's download line gives text and percentage", () => {
   assert.ok(Math.abs(progressOf(["Downloading the picture reader: 10.6 of 11.1 GB"]).pct - (100 * 10.6) / 11.1) < 1e-9);
 });
 
+test("a big build shows its own count from the start: Strata's line moves only every 10 %", () => {
+  const lines = ["Downloading the model files: 0.0 of 223.5 GB"];
+  const big = (bytes, extra) => { state.status = { model: { download: { bytes, total_bytes: 223.5e9, ...extra } } }; state.activeLaunch = lines; };
+  big(4.8e9, { exact: true });                                     // no growth needed: big pieces take longer than 15 s
+  assert.equal(ownDownload().text, "Strata Supervisor info: all files of this build: 4.80 of 223.50 GB");
+  big(4.8e9, {});
+  assert.equal(ownDownload(), null, "a folder's size is not exact while Strata writes with holes");
+  big(4.8e9, { exact: true });
+  state.activeLaunch = ["Loading the model into memory"];
+  assert.equal(ownDownload(), null, "no download any more");
+  state.activeLaunch = ["The model files are on this computer; checking them"];   // Strata's line while the Engram table loads
+  big(124e9, { exact: true, writing: true });
+  assert.match(ownDownload().text, /124\.00 of 223\.50 GB$/);
+  assert.equal(stateText("loading"), "loading (downloading)");
+});
+
 test("own count shows while the drafter loads behind Strata's full bar", () => {
   const full = ["Downloading the model files: 8.4 of 8.4 GB"];
   poll(8.4e9, 8.95e9, full);

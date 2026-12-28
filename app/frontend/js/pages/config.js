@@ -156,15 +156,15 @@ function settingsFacts(cfg, row, name) {
 function nativeMemory(est, m, measured, engine) {
   const cap = (x) => (typeof x === "number" ? `up to ${gib(x)}` : "—");
   const started = measured && typeof m.started === "string";
-  const ssdNow = !started ? "—" : m.native_ssd ? "yes, what fits in neither" : typeof m.native_vram_cap_gib === "number" ? "nothing" : "—";
+  const ssdNow = !started || engine.id === "hy41" ? "—" : m.native_ssd ? "yes, what fits in neither" : typeof m.native_vram_cap_gib === "number" ? "nothing" : "—";
   // A start with a card limit but no RAM limit: Strata left the RAM tier open (every expert planned on the card).
   const seen = (x) => (typeof x === "number" ? `experts ${gib(x)}` : null);
   const ramNow = typeof m.native_ram_cap_gib === "number" ? cap(m.native_ram_cap_gib)
-    : started && typeof m.native_vram_cap_gib === "number" ? "no limit set" : seen(m.ram_experts_gib) || "—";
+    : started && engine.id !== "hy41" && typeof m.native_vram_cap_gib === "number" ? "no limit set" : seen(m.ram_experts_gib) || "—";
   const what = est.wholeModel ? "Model" : "Experts";
   const rows = [
     [`${what} on the card`, `≈ ${gib(est.onCards)}`, typeof m.native_vram_cap_gib === "number" ? cap(m.native_vram_cap_gib) : seen(m.vram_experts_gib) || "—"],
-    [`${what} in RAM`, `≈ ${gib(est.inRam)}`, ramNow],
+    [`${what} in RAM`, est.ramFull ? `≈ ${gib(est.inRam)} to ${gib(est.ramFull)}` : `≈ ${gib(est.inRam)}`, ramNow],
     ["Read from the SSD", est.ssd > 0 ? `≈ ${gib(est.ssd)}` : est.ssdMode ? "a part" : "nothing", ssdNow]];
   const text = (est.wholeModel && engine.id === "qwen4"
     ? `What Strata plans for the whole build on this computer (weights, PLE table, context cache), at a context of ${est.contextText}, `
@@ -172,18 +172,27 @@ function nativeMemory(est, m, measured, engine) {
     : engine.id === "glimmer"
     ? "What Strata plans for this build on one card (weights, drafter, picture reader); the context cache comes on top. "
       + "What does not fit on the card is computed by the CPU from RAM: slower. "
+    : engine.id === "dsv41"
+    ? `What Strata plans for this build on this computer (weights, experts, picture reader), at a context of ${est.contextText}. `
+    : engine.id === "nemochonk"
+    ? "What Strata plans for the whole build on one card, the biggest (weights, experts, context cache, picture reader), "
+      + `at a context of ${est.contextText}. `
+      + (est.ramFull ? "RAM: the least it needs, and what the engine takes when it is free, a copy of every expert. " : "")
     : est.wholeModel
     ? `What Strata plans for the whole build on this computer (weights, experts, context cache, picture reader), at a context of ${est.contextText}. `
     : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
       + "and with pictures on. The engine, its buffers and the context cache come on top. ")
     + (est.ssd > 0 ? "What does not fit in VRAM and RAM is read from the SSD while the model answers: that is much slower. " : "")
-    + (engine.id === "hy4" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. " : "")
+    + (engine.id === "hy4" || engine.id === "hy41" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. "
+      : engine.id === "dsv41" ? "It also reads its Engram table (111 GB) from the SSD all the time, so it needs a fast SSD. " : "")
     + (engine.sidecar
       ? "After a load, the right column shows where the engine put the experts, from its log."
       : engine.id === "nemochonk"
       ? "After a load, the right column shows the RAM Strata let the experts take at that start (it works this out from "
         + "the free RAM at every start). The engine fills the card with experts itself."
-      : engine.id === "glimmer"
+      : engine.id === "hy41"
+      ? "After a load, the right column shows the VRAM Strata gave the experts at that start."
+      : engine.id === "glimmer" || engine.id === "dsv41"
       ? "The engine places the model itself at every start; the Logs page shows its lines."
       : "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
         + "On several cards Strata sets none and the engine places the experts itself.");

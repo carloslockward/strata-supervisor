@@ -16,8 +16,9 @@ changes, please open an issue first so we can agree on the approach before you p
 - `test/js/` - tests of the page's modules that need no browser (`node --test test/js/*.test.mjs`).
 - `test/unraid/` - testing the Unraid template and its tag selection without Community Applications.
 - `Dockerfile` - the image; `.github/workflows/build.yml` tests, builds and publishes it.
-- `renovate.json` - Renovate opens a pull request when Strata publishes a new version
-  (`STRATA_VERSION` in the `Dockerfile`). Dependabot keeps the GitHub Actions up to date.
+- `renovate.json` - Renovate's check for new Strata versions (`STRATA_VERSION` in the `Dockerfile`),
+  switched off: a version check script outside GitHub does this now. Dependabot keeps the GitHub
+  Actions up to date.
 - `unraid/` - Unraid template and icon; `ca_profile.xml` is the Community Applications profile.
 - `AI/` - background, decisions, test results and the UI design. Section numbers there are referenced
   from code comments; keep them stable.

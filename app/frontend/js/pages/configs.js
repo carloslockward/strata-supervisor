@@ -2,7 +2,7 @@
 import { state } from "../state.js";
 import { el, icon, go, badge, banner, cardHead, meter, patch, patchElement } from "../dom.js";
 import { titleOf, ramModeLabel, catalogRow } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, offeredBadge, loadButton, unloadActive } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, offeredBadge, loadButton, unloadActive } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 
 export function configsPage() {
@@ -13,7 +13,8 @@ export function configsPage() {
 
   function configRow(c) {
     const st = modelState(c.name);
-    const prog = st === "loading" ? progressOf(state.activeLaunch) : null;
+    // one line here: the Supervisor's own count where it says more than Strata's (ownDownload())
+    const prog = st === "loading" ? ownDownload() || progressOf(state.activeLaunch) : null;
     return el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), "data-key": c.name },
       el("div", { class: "grow" },
         el("div", { class: "title" }, titleOf(c.config, c.name)),

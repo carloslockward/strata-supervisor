@@ -6,7 +6,8 @@ import os
 import re
 import shutil
 import threading
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -20,9 +21,9 @@ from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
 from ..strata.engine_report import memory_report
-from ..strata import metrics, model_files, own_models
+from ..strata import launch_notes, metrics, model_files, own_models
 from ..strata import model_config as mc
-from ..strata.launcher import LaunchError, Launcher
+from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.scheduler import OnDemand
 from ..strata.placeholder import Placeholder
 from . import changelog, dashboard_groups
@@ -31,6 +32,8 @@ GIB = 1024 ** 3
 
 STATUS_CACHE_S = 2.0
 LIVE_CACHE_S = 1.0
+SPEED_HEALTH_S = 60.0                 # Strata's summary of a running Hy4.1-Flash (AppState._speed_health)
+ENGINE_LOG_MAX_BYTES = 1024 * 1024   # over this a load starts a new engine log (AppState._rotate_engine_log)
 
 # Strata prints the start of the key in its launch summary ("API key  647ed19ee7••••"). The key is
 # shown only on request (IMPLEMENTATION.md, 5), so that part is hidden in every log the UI serves.
@@ -96,8 +99,9 @@ def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dic
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
         out = [f for f in out if "-mtp." not in str(f.get("name", "")).lower()]
     elif cfg.mtp == "off":
-        # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter)
-        out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.")]
+        # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter), nor
+        # Hy4.1-Flash's DFly2.1 file (mc.hy41_setup_flags)
+        out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.") and "-dfly" not in str(f.get("name", "")).lower()]
     ple = extra.get(cfg.ple) if cfg.ple else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
         if ple.get("replaces"):  # a GGUF build's table (Strata 0.2.32: default or bf16) in place of its shard 2
@@ -122,13 +126,15 @@ class AppState:
     gpu_source: GpuSource | None
     strata_bin: Path
     python_bin: Path
-    engine_log_dir: Path
+    engine_log_dir: Path                          # Strata's launch folder: <name>.json, .choices.json, .engine.log
     allowed_hosts: frozenset[str] = frozenset()
+    test_system: bool = False                     # TEST_SYSTEM=true: the page shows a red TEST on its logo
     cgroup_dir: Path = Path("/sys/fs/cgroup")
     meminfo: Path = Path("/proc/meminfo")
     models_root: Path = Path("/models")           # "Own GGUF files" in the template, mounted read-only
     strata_models_dir: Path | None = None         # the models Strata downloaded itself, for their architectures
     runner: Callable[[list[str], float], tuple[int, str]] = commands.run_command
+    data_dir: Path | None = None                  # /data: Strata's own files of a config (_rename_strata_files)
     config_dir: Path | None = None                # /config: holds changelog.SEEN_FILE
     owner: Owner = Owner(99, 100)                 # PUID/PGID for the files written to /config
     changelog_path: Path = field(default_factory=changelog.default_path)
@@ -139,6 +145,7 @@ class AppState:
     _status_cache: commands.Cached | None = field(default=None, repr=False)
     _models_cache: commands.Cached | None = field(default=None, repr=False)
     _catalog_cache: commands.Cached | None = field(default=None, repr=False)
+    _speed_kept: tuple | None = None   # _speed_health(): (launch, time, text)
     _set_up_again: bool = False   # the running load fetches a build Strata still lists as installed (_runs_setup_again)
     _gpu_cache: commands.Cached | None = field(default=None, repr=False)
     _own_cache: commands.Cached | None = field(default=None, repr=False)
@@ -189,10 +196,8 @@ class AppState:
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")
-            state["launch_info"] = maybe(supervisor_info, self._manual_download_info(active) if launch_error else None,
-                                         "launch-info")
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_info=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         if state["download"] is not None:
             # read along with the download bar, not on its own (user, 2026-12-13): no polling of the disk otherwise
@@ -220,22 +225,45 @@ class AppState:
         self._catalog_cache.invalidate()
         self._trained_cache.invalidate()
 
-    def _manual_download_info(self, name: str) -> str | None:
-        """After a failed launch of a build `strata launch` cannot download (Hy4-Flash GGUF, catalog.py
-        manual_download): how to get it anyway. Strata's own refusal stays the error above it."""
+    def _hy41_files(self, cfg: mc.ModelConfig) -> tuple[Path, list[dict]]:
+        """A Hy4.1-Flash build Strata downloads itself: its first file, and every file this config needs."""
+        row = next((r for r in self._catalog_cache.get().get("rows") or []
+                    if r.get("family") == cfg.family and str(r.get("model", "")).lower() == cfg.model.lower()), None) or {}
+        files = [f for f in row.get("files") or [] if isinstance(f, dict) and f.get("name")
+                 and (cfg.vision != "off" or not is_picture_file(f["name"]))]
+        folder = self.strata_models_dir / mc.HY4
+        first = files[0]["name"] if files else f"Hy4.1-flash-{cfg.model}-00001-of-00002.gguf"
+        return folder / str(first), _with_options(files, row, cfg)
+
+    def _hy41_launch(self, cfg: mc.ModelConfig) -> tuple[mc.ModelConfig, list[str] | None]:
+        """How a load of Hy4.1-Flash runs (Strata 0.2.43): `strata launch` takes it only with the path of its first file
+        and refuses to download it, so Strata's setup downloads it first when a file is missing. Returns the config with
+        that path, and the setup's flags or None. Every other config, and own GGUF files, unchanged."""
+        if not mc.is_hy41(cfg) or cfg.model_path or self.strata_models_dir is None:
+            return cfg, None
+        first, files = self._hy41_files(cfg)
+        whole = bool(files) and all((first.parent / str(f["name"])).is_file()
+                                    and not (first.parent / f"{f['name']}.part").exists() for f in files)
+        return replace(cfg, model_path=str(first)), None if whole else mc.hy41_setup_flags(cfg)
+
+    def _speed_health(self, name: str) -> str | None:
+        """Strata's one-line summary for a running Hy4.1-Flash (`strata launch --status`, 0.2.43): where the experts are,
+        the context cache, the drafter, and a warning when another program takes VRAM. Asked once a minute."""
         try:
-            cfg = self.store.load(name)
+            if not mc.is_hy41(self.store.load(name)):
+                return None
         except mc.ConfigError:
             return None
-        if cfg.model_path:
-            return None
-        rows = self._catalog_cache.get().get("rows") or []
-        row = next((r for r in rows if r.get("family") == cfg.family and r.get("model") == cfg.model), None)
-        if not row or not row.get("manual_download"):
-            return None
-        names = ", ".join(f["name"] for f in row.get("files") or []) or "its files"
-        return (f"Strata's setup cannot download {cfg.family} {cfg.model} from here. Download {names} by hand into a "
-                f"folder under {self.models_root}, then choose that folder as your own model files in this config.")
+        now, key = time.monotonic(), (name, (self.launcher.last_launch() or (None, None))[1])
+        if self._speed_kept is None or self._speed_kept[0] != key or now - self._speed_kept[1] >= SPEED_HEALTH_S:
+            _, stdout = self.runner([str(self.strata_bin), "launch", "--status", "--output", "json"], 30)
+            data = commands.first_json(stdout)
+            rows = (data.get("running") if isinstance(data, dict) else None) or []
+            row = next((r for r in rows if isinstance(r, dict) and r.get("name") == name), {})
+            text = (row.get("speed_health") or {}).get("summary")
+            self._speed_kept = (key, now, text if isinstance(text, str) and text else None)
+        text = self._speed_kept[2]
+        return strata_info(text, key="speed-health") if text else None
 
     def _runs_setup_again(self, cfg: mc.ModelConfig) -> bool:
         """Does a load of a Muse-Glimmer build run Strata's setup again, although Strata lists the build as installed
@@ -289,8 +317,10 @@ class AppState:
             if not files:
                 return None
             names = [str(f["name"]) for f in files]
+            # exact: counted file by file and piece by piece, so the page may show it beside Strata's line
             return {"bytes": model_files.files_bytes(folder, names) if folder else 0,
-                    "total_bytes": sum(f["bytes"] for f in files)}
+                    "total_bytes": sum(f["bytes"] for f in files), "exact": True,
+                    "writing": bool(folder) and model_files.being_written(folder, names)}
         size = model_files.folder_bytes(folder) if folder else 0
         return {"bytes": size, "total_bytes": int(row["download_gb"] * 1e9)}
 
@@ -377,7 +407,7 @@ class AppState:
         except metrics.MetricsError as exc:
             return {"name": name, "metrics": None, "error": supervisor_error(exc, key="live-metrics")}
         maybe(supervisor_error, None, "live-metrics")
-        return {"name": name, "metrics": metrics.summary(data), "error": None}
+        return {"name": name, "metrics": metrics.summary(data), "error": None, "speed_health": self._speed_health(name)}
 
     def models(self, fresh: bool = False) -> dict:
         """The configs and Strata's list. `fresh`: the page opened a view that shows what is on disk (Models page,
@@ -394,7 +424,7 @@ class AppState:
         if catalog.get("error"):   # the probe could not read Strata's list (catalog.py)
             catalog = {**catalog, "error": strata_error(catalog["error"], key="catalog")}
         if catalog.get("rows"):
-            catalog = {**catalog, "rows": [self._with_dmtp5_on_disk(r) for r in catalog["rows"]]}
+            catalog = {**catalog, "rows": [self._hy41_on_disk(self._with_dmtp5_on_disk(r)) for r in catalog["rows"]]}
         trained = self._trained_cache.get()
         if trained and catalog.get("rows"):
             # The truth for a downloaded model is its file's header; the catalog's figure stays for the others.
@@ -402,6 +432,16 @@ class AppState:
             catalog = {**catalog, "rows": rows}
         return {"configs": configs, "invalid_files": self.store.invalid_files(),
                 "installed": self._models_cache.get(), "catalog": catalog}
+
+    def _hy41_on_disk(self, row: dict) -> dict:
+        """Whether a Hy4.1-Flash build is on disk, by its two model files: Strata (0.2.43) goes by a run config, and
+        `strata launch` writes that under the name of Q4_K_M whichever build it starts (runner.py ensure_model())."""
+        if not row.get("hy41") or self.strata_models_dir is None:
+            return row
+        folder = self.strata_models_dir / mc.HY4
+        shards = [str(f["name"]) for f in (row.get("files") or [])[:2]]
+        return {**row, "installed": bool(shards) and all((folder / n).is_file() and not (folder / f"{n}.part").exists()
+                                                         for n in shards)}
 
     def _with_dmtp5_on_disk(self, row: dict) -> dict:
         """NemoChonk-Nano-95B-A7B: whether its DMTP5 drafter file is in the family folder (dmtp5_on_disk). Setup writes
@@ -620,13 +660,80 @@ class AppState:
         self.store.save(name, cfg)
         return {"saved": name}
 
+    def rename(self, name: str, body: dict) -> dict:
+        """Rename a config, and save the form's settings with it (`config`). Its place in the dashboard's groups stays.
+        Not while it is the loaded model: Strata's running profile carries the name. Its logs take the new name, Strata's
+        other files of the old one go (user, 2026-12-23)."""
+        new_name = body.get("to")
+        if not isinstance(new_name, str):
+            raise mc.ConfigError("Say the new name.")
+        if self.launcher.active == name:
+            raise mc.ConfigError(f"{name} is the loaded model. Unload it before renaming it.")
+        if self.store.path_of(new_name).exists():
+            raise mc.ConfigError(f"Settings named {new_name} already exist.")
+        if body.get("config") is not None:
+            self.store.path_of(name)
+            if name not in self.store.names():
+                raise mc.ConfigError(f"There are no settings for {name}.")
+            self.save(name, body["config"])
+        self.store.rename(name, new_name)
+        self.launcher.rename_output(name, new_name)
+        if self.config_dir:
+            dashboard_groups.rename_config(self.config_dir, name, new_name, self.owner)
+        self._rename_strata_files(name, new_name)
+        return {"renamed": name, "to": new_name}
+
+    def _strata_logs(self, name: str) -> list[Path]:
+        """The logs Strata keeps under a config's name: the engine log (with its .1, _rotate_engine_log) and the two
+        runtime logs (runtime.py, rotated to .1 at 10 MB). The same order for every name."""
+        logs = [self.engine_log_dir / f"{name}{end}" for end in (".engine.log", ".engine.log.1")]
+        if self.data_dir:
+            runtime = self.data_dir / "state" / "strata" / "runtime"
+            logs += [runtime / f"{profile_of(name)}{end}" for end in (".server.log", ".server.log.1", ".host.log", ".host.log.1")]
+        return logs
+
+    def _strata_files(self, name: str) -> list[Path]:
+        """What else `strata launch` writes under a config's name, and writes again at the next load: preset, run config,
+        choices, and the profile launch-<name> with its history and lock file (profiles.py; the name is inside too)."""
+        files = [self.engine_log_dir / f"{name}{end}" for end in (".json", ".choices.json")]
+        if self.data_dir:
+            strata, profile = self.data_dir / "config" / "strata", profile_of(name)
+            files += [strata / "launch-presets" / f"{name}.json", strata / "profiles" / f"{profile}.json",
+                      strata / "profiles" / f".{profile}.lock", strata / "profiles" / ".history" / profile]
+        return files
+
+    def _remove_strata_files(self, name: str, paths: list[Path]) -> None:
+        """Strata (0.2.40) never cleans these up itself. A file that cannot be removed is only logged: the rename or
+        delete itself is done."""
+        for path in paths:
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as exc:
+                logbuf.log("[!]", f"Could not remove {path} of {name}: {exc}")
+
+    def _rename_strata_files(self, name: str, new_name: str) -> None:
+        """The logs move to the new name, so the Logs page and the memory figures stay; the rest is removed."""
+        for path, target in zip(self._strata_logs(name), self._strata_logs(new_name)):
+            try:
+                os.replace(path, target)   # a log already there is left over from an older config of that name
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logbuf.log("[!]", f"Could not rename {path} after renaming {name}: {exc}")
+        self._remove_strata_files(name, self._strata_files(name))
+
     def delete(self, name: str) -> dict:
+        """Delete a config and everything Strata keeps under its name, logs too (user, 2026-12-23). The model files stay."""
         if self.launcher.active == name:
             raise mc.ConfigError(f"{name} is the loaded model. Unload it first.")
         self.store.delete(name)
         self.launcher.forget_output(name)
         if self.config_dir:
             dashboard_groups.forget_config(self.config_dir, name, self.owner)   # its group stays, also when empty
+        self._remove_strata_files(name, self._strata_logs(name) + self._strata_files(name))
         return {"deleted": name}
 
     def dashboard_groups(self) -> dict:
@@ -647,6 +754,14 @@ class AppState:
     def plan(self, name: str, body: dict | None = None) -> dict:
         """Strata's plan for saved settings, or for the form's unsaved settings when `body` is given."""
         cfg = mc.from_dict(body, self.store._roots) if body else self.store.load(name)
+        cfg, setup_flags = self._hy41_launch(cfg)
+        if setup_flags is not None:
+            files = self._hy41_files(cfg)[1]
+            have = model_files.files_bytes(Path(cfg.model_path).parent, [str(f["name"]) for f in files])   # half a download counts
+            gb = max(0, sum(f.get("bytes") or 0 for f in files) - have) / 1e9
+            return {"exit_code": None, "plan": None, "info": supervisor_info(
+                f"Strata plans {cfg.family} {cfg.model} from its files, so its plan works after the download. "
+                f"Still to download: {gb:.1f} GB; Strata's setup also wants about 40 GB of free space to prepare the model.")}
         code, stdout = self.launcher.plan(name, mc.to_flags(cfg))
         data = commands.first_json(stdout)
         if isinstance(data, dict):
@@ -657,16 +772,39 @@ class AppState:
         return {"exit_code": code, "plan": None,
                 "text": strata_error(stdout.strip()[-4000:] or f"strata launch --plan ended with exit code {code}.")}
 
+    def _launch_note(self, line: str, family: str) -> str | None:
+        """Our words under a line of `strata launch`; logged once per load, although Strata writes the line twice."""
+        note = launch_notes.explain(line, family, self.strata_models_dir)
+        return supervisor_info(note, "launch-note") if note else None
+
     def load(self, name: str) -> dict:
         if not self.report.can_load:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
+        run_cfg, setup_flags = self._hy41_launch(cfg)
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
-        self.launcher.start(name, mc.to_flags(cfg))
+        maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
+        self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, before=lambda: self._rotate_engine_log(name),
+                            explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else ""))
+        if setup_flags is not None:
+            supervisor_info(f"`strata launch` does not download {cfg.family} {cfg.model}, so Strata's setup runs first.")
         self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}
+
+    def _rotate_engine_log(self, name: str) -> None:
+        """Before a load: an engine log over ENGINE_LOG_MAX_BYTES becomes `.1` (an older `.1` goes) and the engine starts
+        a new one. Strata only appends to it (serve/appendlog.py). At the load, not at the unload, so the last run's log
+        and memory figures stay on the pages, and a crash is covered too (user, 2026-12-23)."""
+        path = self.engine_log_dir / f"{name}.engine.log"
+        try:
+            if path.stat().st_size > ENGINE_LOG_MAX_BYTES:
+                os.replace(path, path.with_name(path.name + ".1"))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logbuf.log("[!]", f"Could not rotate {path}: {exc}")
 
     def unload(self) -> dict:
         if self.launcher.active is None:
