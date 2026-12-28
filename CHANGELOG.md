@@ -3,6 +3,29 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.10.1] - 2026-12-28
+
+Built on Strata `0.2.44`. Fork build of upstream v1.1.10 with on-demand loading.
+
+- [BUG] Fixed an issue where Hy4.1-Flash launch output gave false messages about answering one request at a time and a 128K context limit.
+- [BUG] Fixed an issue where Hy4.1-Flash could show the drafter as off while it was running.
+- [BUG] Fixed an issue where deleting one Hy4.1-Flash build could remove a model file still needed by another build.
+- [BUG] Fixed an issue where Hy4.1-Flash download progress lines pushed other launch output out of the log.
+- [BUG] Fixed an issue where Hy4.1-Flash model folders with picture reader and drafter files were mistaken for multiple models.
+- [NEW] Hy4.1-Flash GGUF builds can now be added, configured, and run on one card with up to 16 requests at once.
+- [NEW] Hy4.1-Flash settings now include experts in RAM, experts on the card, drafted tokens, and DFly2.1 or MTP drafting.
+- [NEW] Hy4.1-Flash model loads now download missing files automatically and show how much is still to download.
+- [NEW] Hy4.1-Flash dashboard shows a speed health note with expert placement, context cache, drafter, and VRAM warnings.
+- [NEW] Hy4.1-Flash memory estimates warn when RAM is too tight and the model will read from the SSD.
+- [NEW] Hy4.1-Flash after a load shows the VRAM given to the experts.
+- [NEW] Hy4.1-Flash version names show Compact, Balanced, and Full quality builds.
+- [NEW] The KV format now starts from the engine's default when switching to a different engine, and keeps your choice while staying on the same engine.
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.
+
 ## [v1.1.10] - 2026-12-26
 
 Built on Strata `0.2.44`.
