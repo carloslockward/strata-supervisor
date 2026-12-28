@@ -20,8 +20,9 @@ CONVERSATION_FLAG = re.compile(r"\s--conversation-cache-mib (\d+)(?:\s|$)")
 # NemoChonk-Nano-95B-A7B's .strata builds (Strata 0.2.35, serve/nemochonk_kind.py memory_args, taken from its source,
 # not from a real log yet): Strata writes "--ram-gib X" (the RAM the experts may pin, worked out at every start) and,
 # only with a VRAM reserve, "--vram-gib N" for the first card ("--vram-gib1" for the second, not read here).
+# Hy4.1-Flash (Strata 0.2.43, strata_control/hy4_flash.py config(), from its source): strata-hy4 gets "--expert-vram X".
 NATIVE_FLAGS = {
-    "native_vram_cap_gib": re.compile(r"\s--(?:vram-experts-gb|vram-gib) ([\d.]+)(?:\s|$)"),
+    "native_vram_cap_gib": re.compile(r"(?:\s--(?:vram-experts-gb|vram-gib)|/strata-hy4 .*?\s--expert-vram) ([\d.]+)(?:\s|$)"),
     "native_ram_cap_gib": re.compile(r"\s--(?:ram-experts-gb|ram-gib) ([\d.]+)(?:\s|$)"),
 }
 SSD_FLAG = re.compile(r"\s--ssd-experts(?:\s|$)")

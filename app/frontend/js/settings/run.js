@@ -13,7 +13,9 @@ const short = (n) => (n % 1048576 === 0 ? `${n / 1048576}M` : n % 1024 === 0 ? `
 
 export function runSection(ctx) {
   const { cfg, cat } = ctx;
-  let kvWanted = cfg.kv;  // the KV format asked for, kept while the list changes with the family (sync)
+  // The KV format asked for, kept while the list changes with the version (sync): the one picked here, else the saved one
+  // while the engine stays the same. A new config and another engine start with that engine's default.
+  let kvPicked = null, savedEngine = null;
 
   const contexts = el("datalist", { id: "dl-contexts" },
     ...(cat.contexts.length ? cat.contexts.map(contextText) : ["32k", "64k", "128k", "256k"]).map((x) => el("option", { value: x })));
@@ -62,6 +64,8 @@ export function runSection(ctx) {
     const kvList = engine.kv(backend());
     const list = kvList || FLASH_KV;
     kv.replaceChildren(...list.map(([v, t]) => el("option", { value: v }, t)));
+    if (savedEngine === null) savedEngine = engine.id;
+    const kvWanted = kvPicked !== null ? kvPicked : ctx.entry && savedEngine === engine.id ? cfg.kv : null;
     kv.value = list.some(([v]) => v === kvWanted) ? kvWanted : list[0][0];
     kv.disabled = !kvList;
     kvExplain.textContent = engine.kvHint(backend());
@@ -108,9 +112,9 @@ export function runSection(ctx) {
     const no = engine.id === "qwen4" && row.dflash2 === false;
     for (const o of drafting.options) if (o.value === "dflash2") o.disabled = no && drafting.value !== "dflash2";
     // the Coder's draft layer off: no drafter to choose (model_config refuses the two together)
-    const layerOff = engine.id === "flash" && mtp.value === "off";
+    const layerOff = (engine.id === "flash" || engine.id === "hy41") && mtp.value === "off";
     for (const o of drafting.options) if (o.value) o.disabled = o.disabled || (layerOff && drafting.value !== o.value);
-    draftingExplain.textContent = layerOff ? "the draft layer is off, so there is no drafter to choose"
+    draftingExplain.textContent = layerOff ? engine.id === "hy41" ? "drafting is off, so there is no drafter to choose" : "the draft layer is off, so there is no drafter to choose"
       : !no ? (engine.id === "qwen4" && row.dflash2_hint ? `${DFLASH2_HINT}. ${row.dflash2_hint}` : own.hint || DFLASH2_HINT)
         : drafting.value === "dflash2"
           ? `${row.dflash2_note || "Strata does not offer DFlash2 for this build on this card."} Choose Strata's choice.`
@@ -143,7 +147,7 @@ export function runSection(ctx) {
       // a new choice changes the note and whether DFlash2 can be chosen again; sync() would skip it (same engine)
       drafting.addEventListener("change", () => { draftingWanted = drafting.value; syncDrafting(ctx.engine, ctx.row); });
       mtp.addEventListener("change", () => syncDrafting(ctx.engine, ctx.row));
-      kv.addEventListener("input", () => { kvWanted = kv.value; });
+      kv.addEventListener("input", () => { kvPicked = kv.value; });
     },
     /** The fields whose change moves the estimate (the KV cache per session; the draft layer takes VRAM too). */
     estimateInputs: [context, kv, parallel, mtp],

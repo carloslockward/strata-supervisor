@@ -2,7 +2,7 @@
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
-import { GIB } from "../units.js";
+import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
@@ -16,8 +16,8 @@ export const TILE_HELP = {
     + "or how many tokens are written of the request's maximum.",
   Speed: "Tokens per second. While reading: how fast the prompt is read. While writing: how fast the answer is written "
     + "right now, with this request's mean below. When idle: the last request's writing speed and how fast its prompt was read.",
-  Queue: "Requests that wait because every slot is busy. A slot is one request the model works on at the same time "
-    + "(\u201cParallel requests\u201d in the config); \u201crunning\u201d counts the busy ones.",
+  Queue: "Requests the model answers right now (\u201crunning\u201d) and those that wait for their turn. How many it answers "
+    + "at the same time is set by \u201cParallel requests\u201d in the config; more than that wait here.",
   Context: "How much of the context window the current or last request fills: prompt, earlier messages and answer, "
     + "in tokens, against the most the model can see at once. Tokens \u201cfrom the cache\u201d were kept from an "
     + "earlier request and not read again.",
@@ -448,7 +448,7 @@ export function dashboardPage() {
         : st === "unloading" ? "Unloading." : "Live figures show up when the model is ready."));
       return;
     }
-    show(err ? banner("error", err) : null, liveTiles(m));
+    show(err ? banner("error", err) : null, live.speed_health ? banner("note", live.speed_health) : null, liveTiles(m));
   }
 
   // The config's Logs tab, from the loading card and next to "Test chat" (user, 2026-12-05)
@@ -506,8 +506,7 @@ export function dashboardPage() {
         : last ? lastText() : "No request yet.", null);
     const queueCount = (l.queued || 0) + (l.waiting || 0);
     const queue = liveTile("Queue", [badge(queueCount ? `${queueCount} waiting` : "empty", queueCount ? "warn" : "")],
-      `${num(l.running || 0)} running` + (l.parallel ? ` of ${num(l.parallel)} at once` : "") +
-        (e.parallel && e.parallel !== l.parallel ? ` (up to ${num(e.parallel)})` : "") + ".", null);
+      `${num(runningCount(l))}${l.parallel ? ` of ${num(l.parallel)}` : ""} running.`, null);
     const ctx = e.max_context ? (100 * m.context_used) / e.max_context : null;
     const context = liveTile("Context", [badge(ctx !== null ? `${ctx.toFixed(ctx < 10 ? 1 : 0)} %` : "–", "plain")],
       `${num(m.context_used)} of ${num(e.max_context)} tokens ${busy ? "in this request" : last ? "in the last request" : "used"}` +

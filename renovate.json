@@ -18,7 +18,9 @@
   ],
   "packageRules": [
     {
+      "description": "Switched off: a version check script outside GitHub finds new Strata versions, and Renovate's branches conflicted with that. Remove \"enabled\": false to get the pull requests back.",
       "matchDepNames": ["ghcr.io/niko1221/strata"],
+      "enabled": false,
       "commitMessageTopic": "Strata base image",
       "labels": ["strata-update"],
       "prBodyNotes": [

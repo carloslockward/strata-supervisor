@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Strata Supervisor: a power switch over Strata's three bars (DESIGN.md, section 6, variant B). -->
+<style>
+.ring { stroke: #221e1f; } .bar { fill: #221e1f; } .stem { stroke: #10b981; } .mid { fill: #10b981; }
+@media (prefers-color-scheme: dark) {
+  .ring { stroke: #eef1f3; } .bar { fill: #eef1f3; } .stem { stroke: #34d399; } .mid { fill: #34d399; }
+}
+</style>
+<g fill="none" stroke-width="4.5" stroke-linecap="round">
+<path class="ring" d="M22.8 11.3A12 12 0 1 0 41.2 11.3"/><path class="stem" d="M32 4V18"/>
+</g>
+<rect class="bar" x="18" y="37" width="28" height="6" rx="3"/>
+<rect class="mid" x="12" y="46.5" width="40" height="6" rx="3"/>
+<rect class="bar" x="18" y="56" width="28" height="6" rx="3"/>
+<!-- red TEST from the lower left to the upper right corner: the test container's icon -->
+<g transform="translate(32 32) rotate(-45) scale(.92)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path stroke="#14181c" stroke-width="7.5" d="M-33.5 -10H-20.5M-27.0 -10V10M-2.5 -10H-15.5V10H-2.5M-15.5 0H-4.5M15.5 -10H2.5V0H15.5V10H2.5M20.5 -10H33.5M27.0 -10V10"/>
+<path stroke="#eb1e28" stroke-width="4.5" d="M-33.5 -10H-20.5M-27.0 -10V10M-2.5 -10H-15.5V10H-2.5M-15.5 0H-4.5M15.5 -10H2.5V0H15.5V10H2.5M20.5 -10H33.5M27.0 -10V10"/>
+</g>
+</svg>

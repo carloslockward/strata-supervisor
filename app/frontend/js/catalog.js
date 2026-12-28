@@ -20,7 +20,7 @@ export const RAM_MODES = [
 export const DEFAULTS = { model: "", family: "", model_path: "", context: "32k", kv: "int8", vision: "off", mtp: "", parallel: 0,
   gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "",
   thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
-  effort: "", drafting: "", ple: "", loop: "" };
+  effort: "", drafting: "", ple: "", loop: "", hy4_resident_experts: "", hy4_expert_vram_gib: 0, hy4_draft_tokens: 0 };
 
 export const PLE_HINT = "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it";
 export const PLE_BF16_HINT = "the n-gram table the model reads beside its weights. BF16 is slightly closer to the original model on "
@@ -35,8 +35,12 @@ export const DRAFTING = {
   coder: { choices: [["", "Strata's choice (DFlash2 on RTX 4090 and RTX 50, else the draft layer)"], ["mtp", "the draft layer (MTP)"],
     ["dflash2", "DFlash2 (fetches its drafter once)"]],
     hint: "DFlash2 drafts with a separate small model; Strata measured it faster for the Coder on RTX 4090 and RTX 50 cards only" },
+  // Hy4.1-Flash (0.2.43, strata_control/hy4_flash.py); not for Hy4.0's builds
+  "hy4-flash": { choices: [["", "Strata's choice (DFly2.1)"], ["mtp", "the model's own draft layer (MTP)"]],
+    hint: "DFly2.1 is a small extra file (0.9 GB) that Strata downloads with the model; the draft layer is part of the model and "
+      + "takes about 4 GB of VRAM" },
 };
-export const draftingOf = (row) => (row && DRAFTING[row.family]) || null;
+export const draftingOf = (row) => (row && (row.family !== "hy4-flash" || row.hy41) && DRAFTING[row.family]) || null;
 
 export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster for code, JSON and tool calls, chat can be a "
   + "little slower";
@@ -88,6 +92,16 @@ export const FAMILY_OPTIONS = {
       choices: [["", "Strata's choice (xhigh)"], ["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"]],
       hint: "how hard it thinks before it answers; it cannot be switched off. A request can still ask for another level." },
   ],
+  // Hy4.1-Flash (Strata 0.2.43): `strata launch` --resident-experts, --expert-vram and --draft-tokens.
+  hy41: [
+    { name: "hy4_resident_experts", label: "Experts in RAM",
+      choices: [["", "Strata's choice (all)"], ["on", "only what the card does not hold"], ["off", "all"]],
+      hint: "all: a copy of every expert is kept in RAM, also of those on the card · only what the card does not hold: uses less RAM" },
+    { name: "hy4_expert_vram_gib", label: "Experts on the card", number: [0, 4096], unit: "GiB",
+      hint: "VRAM for the experts · 0 = Strata's choice: what the card has left" },
+    { name: "hy4_draft_tokens", label: "Drafted tokens", number: [0, 7], unit: "tokens",
+      hint: "how many tokens the drafter guesses per step · 0 = Strata's choice" },
+  ],
 };
 export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 
@@ -99,10 +113,13 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 //   flash    Qwen3.8-Flash-Next and its editions: Strata's main engine, everything in the form applies.
 //   own      Qwen3.6-35B-A3B and Ornith (catalog own_path, Strata 0.2.16 and later): an engine path of its own on the
 //            main card only (its engine takes the first visible card, so a helper would take the main card's place).
-//   hy4, inkling, ling32, qwen4, nemochonk, glimmer: families with an engine program and model files of their own (catalog
+//   hy41     Hy4.1-Flash, the GGUF builds of Strata 0.2.43 (catalog native "hy4" with hy41 set).
+//   hy4, inkling, ling32, qwen4, nemochonk, glimmer, dsv41: families with an engine program and model files of their own (catalog
 //            native, Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
 //
-// Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. Inkling-2-Mini's is DFlash 2 (Strata
+// Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. That is Hy4.0, no longer
+// offered since Strata 0.2.43. Hy4.1-Flash runs on one card (hy4_flash.py defaults()), with DFly2.1 as an extra file.
+// Inkling-2-Mini's is DFlash 2 (Strata
 // 0.2.23), a file Strata downloads beside every build (dflash2.safetensors); without it the model starts without a
 // drafter (inkling_kind.drafter_args). Strata measures at the first start of a setup whether it is faster on this card
 // and keeps it only then (inkling_kind.wants_drafter, "auto"), and leaves it off on a CUDA layer split (#6741).
@@ -114,13 +131,18 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Strata decides, not the main role. One request at a time. Its drafter is
+// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 (3090 + 5060 Ti): the engine gets the wrong number for the
+// second card and runs on one alone, with both on the weaker one; so a new config starts on the main card only
+// (startOneCard). One request at a time. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
 //
 // Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model in .gguf files on strata-glimmer. One card, or two at most, split
 // by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
 // itself (model_config.to_flags), and a new config starts on the main card only (startOneCard).
+//
+// DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): .gguf files on strata-dsv41, split over every card that is on. Strata's launch
+// passes no thinking effort to it, and its setup plans the memory for one request, so the form offers neither (model_config.py).
 //
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
@@ -140,9 +162,10 @@ const GLIMMER_RAM_TEXT = "This model runs on its own engine program and is not m
   + "VRAM reserve. The memory figures on the model page are Strata's own.";
 const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card as helper splits the model over both by "
   + "their memory, for the bigger versions. Two cards are not tested yet and answer one request at a time.";
-const NEMOCHONK_CARD_TEXT = "Strata uses a second card for this model only on NVIDIA and only when the whole model "
-  + "fits in the video memory of both cards; otherwise it runs on the strongest card and keeps the rest in RAM. "
-  + "Strata decides which card computes, not the main role.";
+const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
+  + "figures count every card as big as the biggest one.";
+const NEMOCHONK_CARD_TEXT = "Use one card for this model, the strongest. In our test (Strata 0.2.42, two NVIDIA cards) "
+  + "Strata did not use a second card: with both on, the model ran on the weaker one alone and kept the rest in RAM.";
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -157,6 +180,8 @@ const OWN_CARD_TEXT = "This model runs on one card only, the main one. The other
   + "extra store, so this UI keeps this model on one card until Strata fixes that.";
 const SIDECAR_CARD_TEXT = "This model runs on one card only, the main one: Strata plans it for one card and keeps whatever "
   + "does not fit there in RAM (or on the SSD). The other cards stay off.";
+
+const HY41_CARD_TEXT = "This model runs on one card only, the main one. What does not fit there is kept in RAM or read from the SSD.";
 
 const DRAFT_LAYER = { label: "Draft layer (MTP)", overviewLabel: "Draft layer", auto: "Strata's choice",
   off: "off (saves about 1 GB VRAM, slower)", canTurnOn: true, hint: "" };
@@ -237,6 +262,7 @@ export const ENGINES = {
     // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
     ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
+    startOneCard: true,
     ramNote: NEMOCHONK_RAM_TEXT,
     // Strata 0.2.36: the drafter is on by default on the cards that draft with it (probe fields dmtp5_default and
     // dmtp5_possible, nemochonk_fit.default_drafting / drafts_here); a build installed by 0.2.35 has no DMTP5 file
@@ -268,13 +294,34 @@ ENGINES.glimmer = {
     hint: "a small model that drafts several words per step; the answer stays the same · fetched once (1.6 GB) when it is "
       + "on · Strata keeps the last choice for a downloaded model: after off, choose on to get it back" },
   readerChoice: true,
-  // Strata 0.2.38: the AMD engine loads the reader into RAM whatever --vision-mode says (glimmer_hip_engine.cu)
-  pictureHint: (row) => (row && row.native_fit && row.native_fit.backend === "hip"
-    ? "on downloads the picture reader file with the model (2.1 GB) · on AMD cards Strata reads pictures on the CPU, about "
-      + "2 GB of RAM, whatever place is chosen"
-    : "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
-      + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
-      + "RAM · Strata keeps the last place for a downloaded model"),
+  // the AMD engine honours the place too since Strata 0.2.39 (glimmer_hip_engine.cu; before: always RAM)
+  pictureHint: () => "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
+    + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
+    + "RAM · Strata keeps the last place for a downloaded model",
+};
+
+ENGINES.dsv41 = {
+  ...NATIVE, id: "dsv41", parallelMax: 1, cardsNote: DSV41_CARD_TEXT,
+  drafter: { ...NATIVE.drafter, label: "Drafter (DSpark-3)", auto: "Strata's choice (on)", overviewAuto: "Strata's choice (on)",
+    hint: "a small model that drafts several words per step; the answer stays the same · its file (8.5 GB) is downloaded "
+      + "with the model, also with off" },
+  // dsv41_family.vision_device: the card from 23.5 GiB, else the CPU; `strata launch` has no working gpu|cpu for it
+  pictureHint: () => "on downloads the picture reader file with the model (0.5 GB); Strata places it: on a card of 24 GB "
+    + "and more on the card, else on the CPU",
+};
+
+// Hy4.1-Flash (Strata 0.2.43, strata_control/hy4_gguf.py and hy4_flash.py): KV_CHOICES, MAX_PARALLEL, default_vision_mode().
+ENGINES.hy41 = {
+  ...NATIVE, id: "hy41", oneCard: true, parallelMax: 16, cardLimit: () => 1, cardsNote: HY41_CARD_TEXT,
+  parallelHint: (top) => `0 = one at a time (Strata's default, the fastest for one user) · up to ${top}`,
+  // hy4_flash.kv_format(): without --kv int8 where the engine has it, else fp16 (the AMD engine 0.1.95 refuses int8)
+  kv: () => [["", "Strata's choice (int8, or fp16 where the engine has no int8)"], ["int8", "int8"], ["fp16", "fp16 (about 1.7 times int8)"]],
+  kvHint: () => "the context cache on the card: about 1 GiB with int8 at 128K, 1.7 GiB with fp16 · not every engine has int8",
+  drafter: { ...NATIVE.drafter, label: "Drafting", overviewLabel: "Drafting", auto: "Strata's choice (on)", overviewAuto: "Strata's choice (on)",
+    hint: "drafts several words per step; the answer stays the same · Strata turns it down itself where it does not pay" },
+  readerChoice: true,
+  pictureHint: () => "on downloads the picture reader file with the model (1 GB) and lets Strata place it: on a card of 22 GB and "
+    + "more on the card, else on the CPU · on the card: about 2 GB of VRAM · on the CPU: no VRAM",
 };
 
 export const nativeKind = (row) => (row && row.native) || null;
@@ -282,7 +329,7 @@ export const isOwnPath = (row) => Boolean(row && row.own_path);
 
 /** The engine kind a catalog row runs on; Flash-Next's for a version Strata does not list. */
 export function engineOf(row) {
-  const kind = nativeKind(row);
+  const kind = row && row.hy41 ? "hy41" : nativeKind(row);
   if (kind) return ENGINES[kind] || { ...NATIVE, id: kind };
   return isOwnPath(row) ? OWN : FLASH;
 }
@@ -299,7 +346,7 @@ export function maxParallel(row) {
 
 /** What 0 parallel requests means for a row, in the overview and the form's check. */
 export function parallelDefault(row) {
-  if (maxParallel(row) === 1 || engineOf(row).splitOneRequest) return "one at a time";
+  if (maxParallel(row) === 1 || engineOf(row).splitOneRequest || engineOf(row).id === "hy41") return "one at a time";
   return engineOf(row).id === "qwen4" ? "Strata's choice" : "fit to the cards";
 }
 
@@ -362,7 +409,8 @@ export const VERSION_LABELS = { Q2_0: "Fastest", IQ2_XS: "Compact", IQ3_XXS: "Ba
   "Gyro-S": "Smallest", "Gyro-M": "Small memory",
   "SQ-64": "Flagship", "SQ-96": "High quality", "SQ-128": "Highest quality", "SQ-20": "Lossless", "SQ-15": "Flagship", "SQ-10": "Compact",
   NVFP4: "NVFP4 (Strata’s version)", "NVFP4-NVIDIA": "NVFP4 (NVIDIA’s version)", "NVFP4-QAD": "NVFP4 (NVIDIA, trained for FP4)",
-  // Hy4-Flash GGUF builds by AngelSlim (Strata 0.2.25, NVIDIA only)
+  // Hy4.1-Flash GGUF builds by AngelSlim (Strata 0.2.43), and the two of Hy4.0, which the app still names
+  IQ2_CH: "Compact", IQ2_AH: "Balanced", Q4_K_M: "Full quality",
   Q4_K_M_MTP_Q8_0: "Full model", Q4_K_M_MTP_Q8_0_Prune25: "Less RAM" };
 export const EDITIONS = { swift: "Swift 1.5", coder: "Coder", unsloth: "Unsloth", gyro: "Gyro" };
 export const GROUPS = [
@@ -380,10 +428,16 @@ export function groupOf(row) {
 
 /** The plain name of a version, or its own name when it has none. */
 export function plainLabel(row) {
+  if (row.family === "deepseek41") return (row.model || "").replace(/^GSQ-RCO-/, "GSQ-RCO · ");
+  // Kujirachan's builds of Muse-Glimmer and NemoChonk (Strata 0.2.41), named like the app
+  const chips = /^(GSQ-RCO-)?CHiPS-(.+)$/i.exec(row.model || "");
+  if (chips && ["glimmer", "nemochonk"].includes(row.family)) return `Kujirachan CHiPS · ${chips[1] ? "GSQ-RCO " : ""}${chips[2]}`;
+  if (row.family === "nemochonk") return (row.model || "").replace(/^GSQ-RCO-/, "GSQ-RCO · ");  // ISTA-DASLab's GGUF builds (0.2.42)
   if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
     const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
     return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;
   }
+  if (row.model === "Q4_K_M" && row.family !== "hy4-flash") return row.model;  // Ornith's Q4_K_M is its smallest build
   return VERSION_LABELS[row.model] || row.model;
 }
 
@@ -469,6 +523,7 @@ export function downloadGb(row, cfg) {
   if (!row.native || !Array.isArray(row.files) || !row.files.every((x) => typeof x.bytes === "number")) return row.download_gb;
   let files = row.files.filter((x) => cfg.vision !== "off" || !isPictureFile(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
+  if (row.hy41 && cfg.mtp === "off") files = files.filter((x) => !/-dfly/i.test(x.name));
   const extra = row.option_files || {};
   if (nemochonkDrafts(row, cfg) && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
   if (glimmerDrafts(row, cfg) && extra.dflash && typeof extra.dflash.bytes === "number") files = [...files, extra.dflash];

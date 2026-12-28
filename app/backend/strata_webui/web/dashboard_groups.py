@@ -126,6 +126,20 @@ def write(config_dir: Path, groups: object, owner: Owner) -> list[dict]:
     return groups
 
 
+def rename_config(config_dir: Path, name: str, new_name: str, owner: Owner) -> None:
+    """A renamed config keeps its group and its place in it."""
+    with _lock:
+        try:
+            groups = read(config_dir)
+        except ConfigError:
+            return  # a broken file is left as it is; the page shows why it cannot be read
+    if not any(name in g["configs"] for g in groups):
+        return
+    # a name left over by hand in the file must not end up twice
+    write(config_dir, [{"name": g["name"], "configs": [new_name if c == name else c for c in g["configs"] if c != new_name]}
+                       for g in groups], owner)
+
+
 def forget_config(config_dir: Path, name: str, owner: Owner) -> None:
     """A deleted config leaves its group; the group stays, also when it is empty now. No file: nothing to do."""
     with _lock:

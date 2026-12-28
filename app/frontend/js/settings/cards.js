@@ -84,8 +84,8 @@ export function cardsSection(ctx) {
     /** How many cards the model may run on: every card with Strata's choice. */
     inUse: () => (autoRoles ? gpus().length : cardsOn()),
     /**
-     * A one-card engine turns the helpers off (form.js, sync). Muse-Glimmer (startOneCard) only when it is chosen anew,
-     * so a saved second card stays.
+     * A one-card engine turns the helpers off (form.js, sync). Muse-Glimmer and NemoChonk (startOneCard) only when chosen
+     * anew, so a saved second card stays.
      */
     sync() {
       const chosenNow = ctx.engine.id !== syncedEngine && !(syncedEngine === null && ctx.entry);

@@ -16,3 +16,10 @@ export function contextTokens(text) {
 
 /** A context in tokens as the lists show it: "128k" for whole multiples of 1024. */
 export const contextText = (t) => (t % 1024 === 0 ? t / 1024 + "k" : String(t));
+
+/**
+ * How many requests run now (/metrics live). Strata counts them only for an engine with slots; one that takes a
+ * single request at a time (Muse-Glimmer, DeepSeek) has running null, also while it answers.
+ */
+export const runningCount = (live) => (typeof live.running === "number" ? live.running
+  : live.state === "reading" || live.state === "generating" ? 1 : 0);

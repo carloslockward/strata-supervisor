@@ -4,6 +4,7 @@ import { el, banner, facts } from "./dom.js";
 /** Strata's answer to `--plan --output json`: {"schema_version", "ok", "plan": {...}}, a refusal is {"ok": false, "error": {...}}. */
 export function renderPlan(box, r) {
   box.replaceChildren();
+  if (r.info) { box.append(banner("note", r.info)); return; }  // Hy4.1-Flash before its download: Strata cannot plan it yet
   if (!r.plan) { box.append(banner("error", r.text || `Strata error: strata launch --plan ended with exit code ${r.exit_code}.`)); return; }
   if (r.plan.ok === false && r.plan.error) { box.append(banner("error", r.plan.error.message || JSON.stringify(r.plan.error))); return; }
   const p = r.plan.plan || {};
