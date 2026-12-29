@@ -2,7 +2,7 @@
 import { state } from "../state.js";
 import { el, icon, go, badge, banner, cardHead, meter, patch, patchElement } from "../dom.js";
 import { titleOf, ramModeLabel, catalogRow } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, offeredBadge, loadButton, unloadActive } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, offeredBadge, loadButton, taggedLine, unloadActive } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 
 export function configsPage() {
@@ -21,7 +21,7 @@ export function configsPage() {
         el("div", { class: "sub" }, c.error ? el("span", { class: "error-text" }, c.error)
           : [el("span", { class: "mono" }, c.name), ` · ${c.config.context} · ${ramModeLabel(c.config)}`])),
       prog ? el("div", { class: "row-progress" },
-        el("div", { class: "progress", title: prog.text }, prog.text),
+        el("div", { class: "progress", title: taggedLine(prog.text) }, taggedLine(prog.text)),
         prog.pct !== null ? meter(prog.pct, "progress:strata") : null) : null,
       c.config && !c.config.model_path ? offeredBadge(catalogRow(c.config)) : null,
       picturesBadge(c.config),

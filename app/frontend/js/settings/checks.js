@@ -1,5 +1,6 @@
 // Checks while typing: a field turns red as soon as its value is wrong, and back when it is right. The rules mirror
 // model_config.py, so most mistakes show before Save. Hovering a red field tells why.
+import { textNode } from "../dom.js";
 import { FAMILY_OPTIONS } from "../catalog.js";
 
 const whole = (v, lo, hi) => /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
@@ -43,7 +44,7 @@ export function formChecks(ctx, err) {
 
   /** An error of Save or Plan: the text beside the buttons, and its field marked, opened and in view. */
   function showError(e) {
-    err.textContent = e.message;
+    err.replaceChildren(textNode(e.message));
     const node = e.field || fieldOfMessage(e.message);
     if (!node) return;
     markField(node, e.message);

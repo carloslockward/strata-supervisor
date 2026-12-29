@@ -3,6 +3,30 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.11] - 2026-12-29
+
+Built on Strata `0.2.45`.
+
+- [BUG] Fixed an issue where Hy4.1-Flash launch output said thinking effort was only for Qwen4.
+- [BUG] Fixed an issue where Qwen4 context cache settings did not take effect.
+- [BUG] Fixed an issue where Hy4.1-Flash with two cards used the faster card as the helper and left the main card holding only experts.
+- [BUG] Fixed an issue where Hy4.1-Flash download size or file list still counted the drafter file when drafting was off.
+- [BUG] Fixed an issue where Hy4.1-Flash model folders with an Engram table were mistaken for multiple models.
+- [NEW] Hy4.1-Flash GGUF builds from ISTA-DASLab and Xylolabs can now be added, configured, and run.
+- [NEW] Hy4.1-Flash version names show GSQ-RCO and Xylolabs builds.
+- [NEW] Hy4.1-Flash can now run on two cards, with the second card holding more experts.
+- [NEW] Hy4.1-Flash settings now include thinking effort, with levels that match the chosen build.
+- [NEW] Hy4.1-Flash settings now include context cache on the card.
+- [NEW] Qwen4 and NemoChonk settings now include context cache on the card and growing context cache.
+- [NEW] Models with a separate picture reader now have a tokens per picture setting.
+- [NEW] Hy4.1-Flash parked conversations are shown on the dashboard and Models page, with file count, size, and a delete button.
+- [NEW] The dashboard and model memory view show experts held by a second helper card.
+- [NEW] Memory estimates show experts on the second card for Qwen3.6 and Ornith when a helper card is used.
+- [NEW] Download progress now shows exact counts for Qwen3.8-Flash-Next, Qwen3.6, and Ornith.
+- [NEW] Download progress now appears for model downloads of 10 GB or more, not only very large downloads.
+- [NEW] Hy4.1-Flash uses an older picture reader file already on disk instead of downloading a new one.
+- [NEW] Log and status messages show the sender, such as Strata info, in italics.
+
 ## [v1.1.10.1] - 2026-12-28
 
 Built on Strata `0.2.44`. Fork build of upstream v1.1.10 with on-demand loading.

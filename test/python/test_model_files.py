@@ -70,6 +70,19 @@ class ModelFilesTest(unittest.TestCase):
         self.assertFalse((self.data / "packs" / "coder-iq1_m").exists())
         self.assertTrue((self.data / "mtp").exists())
 
+    def test_parked_conversations(self) -> None:
+        # Hy4.1-Flash (Strata 0.2.45): the engine's parked conversations, an entry of its own beside the models
+        folder = self.data / "sessions" / "hy4-flash"
+        folder.mkdir(parents=True)
+        self.assertIsNone(model_files.listing(self.data, self.own)["parked"])
+        (folder / "a.stpark").write_bytes(b"x" * 70)
+        entry = model_files.listing(self.data, self.own)["parked"]
+        self.assertEqual((entry["name"], entry["files"], entry["size_bytes"]), ("sessions/hy4-flash", 1, 70))
+        self.assertEqual(model_files.delete(entry["path"], self.data, self.own)["freed_bytes"], 70)
+        self.assertFalse(folder.exists())
+        self.assertTrue((self.data / "models" / "mmproj.gguf").exists())
+        self.assertIsNone(model_files.listing(self.data, self.own)["parked"])
+
     def test_delete_file_takes_its_mark(self) -> None:
         model_files.delete(str(self.data / "models" / "mmproj.gguf"), self.data, self.own)
         self.assertFalse((self.data / "models" / "mmproj.gguf.done").exists())

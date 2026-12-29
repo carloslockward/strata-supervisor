@@ -246,12 +246,13 @@ def _file_entries(folder: Path, prefix: str = "") -> list[dict]:
 MAIN_SUBDIR = "main"
 
 
-# Hy4.1-Flash (Strata 0.2.43): shard 1 is a build's own; setup prepares packs/hy4-flash-<build> from it (hy4_gguf.model_key).
-HY41_SHARD1 = re.compile(r"^Hy4\.1-flash-(.+)-00001-of-00002\.gguf$", re.IGNORECASE)
+# Hy4.1-Flash: a build's own file, shard 1 (Strata 0.2.43) or the whole model without its Engram table (GSQ-RCO, 0.2.45);
+# setup prepares packs/hy4-flash-<build> from it (hy4_gguf.model_key).
+HY41_OWN_FILE = re.compile(r"^Hy4\.1-flash-(?:(?P<shard>.+)-00001-of-00002|(?P<whole>GSQ-RCO-[A-Z0-9_]+))\.gguf$", re.IGNORECASE)
 
 
 def _keep_linked_builds(path: Path) -> bool:
-    """Hy4.1-Flash's builds share shard 2 (63 GB). Strata gives it a second name with a hard link, and where the disk has
+    """Hy4.1-Flash's builds share shard 2 (63 GB; Xylolabs' builds one of 36 GB). Strata gives it a second name with a hard link, and where the disk has
     none with a symlink to the first name (hy4_gguf.deduplicate_shard2). Before that first name is deleted the file moves
     to the link's name, so the other build keeps it. True when it moved."""
     if path.is_symlink():
@@ -275,13 +276,25 @@ def _family_entries(folder: Path) -> list[dict]:
         if entry["kind"] == "folder" and path.name == MAIN_SUBDIR and any(p.is_dir() for p in _children(path)):
             out.extend(_file_entries(path, f"{folder.name}/{MAIN_SUBDIR}/"))
             continue
-        shard1 = HY41_SHARD1.match(path.name)
-        if shard1 and entry["kind"] == "file":
-            pack = folder.parent.parent / "packs" / f"{folder.name.lower()}-{shard1.group(1).lower()}"
+        own = HY41_OWN_FILE.match(path.name)
+        if own and entry["kind"] == "file":
+            pack = folder.parent.parent / "packs" / f"{folder.name.lower()}-{(own['shard'] or own['whole']).lower()}"
             if pack.is_dir():
                 entry["pack"], entry["pack_bytes"] = str(pack), _size(pack)[0]
         out.append(entry)
     return out
+
+
+# Hy4.1-Flash (Strata 0.2.45, hy4_flash.session_cache_dir()): the engine parks earlier conversations here, up to 32 GiB, to go
+# on with them faster. Not a model, but it takes space on the same disk; the engine starts without it (session_disk.hpp).
+PARKED_DIR = "sessions/hy4-flash"
+
+
+def parked(strata_data: Path) -> dict | None:
+    """The parked conversations as an entry the pages can delete; None when there are none."""
+    folder = strata_data / PARKED_DIR
+    files = [p for p in _children(folder) if p.is_file()] if folder.is_dir() and not folder.is_symlink() else []
+    return {**_entry(folder, "parked"), "name": PARKED_DIR, "files": len(files)} if files else None
 
 
 def listing(strata_data: Path, own_root: Path) -> dict:
@@ -300,13 +313,15 @@ def listing(strata_data: Path, own_root: Path) -> dict:
         strata.append(entry)
     own = [_entry(p, "folder" if p.is_dir() else "file") for p in _children(own_root)]
     return {"strata_dir": str(models), "own_dir": str(own_root), "own_exists": own_root.is_dir(),
-            "own_writable": own_root.is_dir() and os.access(own_root, os.W_OK), "strata": strata, "own": own}
+            "own_writable": own_root.is_dir() and os.access(own_root, os.W_OK), "strata": strata, "own": own,
+            "parked": parked(strata_data)}
 
 
 def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
     """Delete one listed entry. A Strata model takes its pack and its .done mark with it. Returns the bytes removed."""
     current = listing(strata_data, own_root)
-    entry = next((e for e in current["strata"] + current["own"] if e["path"] == path_text), None)
+    extra = [current["parked"]] if current["parked"] else []
+    entry = next((e for e in current["strata"] + current["own"] + extra if e["path"] == path_text), None)
     if entry is None:
         raise FileError("This entry is not in the lists (any more). Reload the page.")
     path, moved = Path(entry["path"]), False           # moved: another build keeps the file, so nothing is freed

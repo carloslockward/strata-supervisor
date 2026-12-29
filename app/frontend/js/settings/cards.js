@@ -1,6 +1,7 @@
 // Settings form, section 3 "Cards": Strata's choice, or a role per card (main, helper, off), the text --gpu-roles takes.
 import { state, backend } from "../state.js";
 import { el, card, chips } from "../dom.js";
+import { byBackend } from "../catalog.js";
 import { parseRoles, defaultRoles } from "../estimate.js";
 
 const AUTO_TEXT = "Strata's choice: Strata picks the cards and their roles when the model loads. Pick a role on a card to set them yourself.";
@@ -13,7 +14,8 @@ export function cardsSection(ctx) {
   // No roles saved (gpu_roles ""): Strata picks the cards at load time (no --gpu-roles). Kept until a role is picked.
   let autoRoles = gpus().length > 0 && !ctx.cfg.gpu_roles;
   let syncedEngine = null;  // the engine of the last sync(), null before the first
-  const oneCard = () => ctx.engine.oneCard;
+  const oneCard = () => byBackend(ctx.engine.oneCard, backend());
+  const engineNote = () => byBackend(ctx.engine.cardsNote, backend());
 
   const quick = el("div");
   const gpuTiles = el("div", { class: "tiles" });
@@ -42,8 +44,8 @@ export function cardsSection(ctx) {
     }) : el("span"));
     gpuTiles.classList.remove("invalid");
     gpuTiles.replaceChildren(...list.map(tile));
-    cardsNote.textContent = autoRoles ? AUTO_TEXT : ctx.engine.cardsNote;
-    cardsNote.classList.toggle("hidden", !autoRoles && (!ctx.engine.cardsNote || list.length < 2));
+    cardsNote.textContent = autoRoles ? AUTO_TEXT : engineNote();
+    cardsNote.classList.toggle("hidden", !autoRoles && (!engineNote() || list.length < 2));
     // Hy4-Flash and Inkling-2-Mini use only so many cards; Strata drops the last ones, and the main card is last.
     const inUse = autoRoles ? 0 : cardsOn();
     const limit = ctx.engine.cardLimit(backend());
@@ -84,7 +86,7 @@ export function cardsSection(ctx) {
     /** How many cards the model may run on: every card with Strata's choice. */
     inUse: () => (autoRoles ? gpus().length : cardsOn()),
     /**
-     * A one-card engine turns the helpers off (form.js, sync). Muse-Glimmer and NemoChonk (startOneCard) only when chosen
+     * A one-card engine turns the helpers off (form.js, sync). Those that start on one card (startOneCard) only when chosen
      * anew, so a saved second card stays.
      */
     sync() {
