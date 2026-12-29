@@ -21,9 +21,9 @@ from strata_webui.strata.placeholder import Placeholder  # noqa: E402
 from strata_webui.web import api  # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_strata.py"
-# Strata's line as seen in 0.2.42 (runner.py check_pictures())
-LINE = ("[!] Pictures could not be switched on: this engine does not carry the picture reader, or this model cannot read "
-        "pictures, so it will answer text only.")
+# Strata's line, from Hy4.0 (settings.py, 0.2.43 to 0.2.45)
+LINE = "[!] Hy4-Flash answers one request at a time, so --parallel 2 is not used."
+OURS = launch_notes.HY41_LINES[0][1]
 
 
 class LaunchNotesTest(unittest.TestCase):
@@ -32,30 +32,17 @@ class LaunchNotesTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.models = self.root / "Strata-data" / "models"
-        (self.models / "deepseek41").mkdir(parents=True)
-
-    def add_reader(self, name: str = "mmproj-DeepSeek-V4.1-Flash-1214-Q8_0.gguf") -> None:
-        (self.models / "deepseek41" / name).touch()
-
-    def test_only_deepseek_with_the_reader_on_disk(self) -> None:
-        self.assertIsNone(launch_notes.explain(LINE, "deepseek41", self.models))   # no file: Strata is right
-        self.add_reader("mmproj-DeepSeek-V4.1-Flash-1214-Q8_0.gguf.part")
-        self.assertIsNone(launch_notes.explain(LINE, "deepseek41", self.models))
-        self.add_reader()
-        self.assertEqual(launch_notes.explain(LINE, "deepseek41", self.models), launch_notes.DSV41_PICTURES)
-        self.assertIsNone(launch_notes.explain(LINE, "inkling-2-mini", self.models))
-        self.assertIsNone(launch_notes.explain("Strata is serving.", "deepseek41", self.models))
-        self.assertIsNone(launch_notes.explain(LINE, "deepseek41", None))
 
     def test_hy41_warnings_from_the_older_model(self) -> None:
         for line in ("[!] Hy4-Flash answers one request at a time, so --parallel 2 is not used.",
                      "[!] 256K is more than Hy4-Flash is set up for (128K)."):
-            self.assertIn("older Hy4.0", launch_notes.explain(line, "hy4-flash", self.models))
-            self.assertIsNone(launch_notes.explain(line, "ling-3.2-air", self.models))
-        self.assertIsNone(launch_notes.explain("Strata is serving.", "hy4-flash", self.models))
+            self.assertIn("older Hy4.0", launch_notes.explain(line, "hy4-flash"))
+            self.assertIn("does take the thinking effort", launch_notes.explain(
+                "[!] --effort is for Qwen4-35B-A3B only and is not used with this model.", "hy4-flash"))
+            self.assertIsNone(launch_notes.explain(line, "ling-3.2-air"))
+        self.assertIsNone(launch_notes.explain("Strata is serving.", "hy4-flash"))
 
     def test_load_puts_it_below_stratas_line_and_logs_it_once(self) -> None:
-        self.add_reader()
         env = {"FAKE_STRATA_STATE": str(self.root / "fake-state"), "FAKE_LAUNCH_SECONDS": "0.1", "FAKE_LAUNCH_SAYS": LINE}
         with mock.patch.dict(os.environ, env), mock.patch.object(messages, "log") as log:
             (self.root / "config").mkdir()
@@ -66,19 +53,19 @@ class LaunchNotesTest(unittest.TestCase):
                                store=model_config.ConfigStore(self.root / "config", Owner(os.getuid(), os.getgid()), (self.root,)),
                                gpu_source=None, strata_bin=FAKE, python_bin=Path(sys.executable),
                                engine_log_dir=self.root / "logs", strata_models_dir=self.models)
-            (self.root / "config" / "ds.toml").write_text('model = "GSQ-RCO-IQ1_S"\nfamily = "deepseek41"\nvision = "on"\n')
+            (self.root / "config" / "hy.toml").write_text('model = "IQ2_CH"\nfamily = "hy4-flash"\nparallel = 2\nmodel_path = "%s"\n' % self.models)
             for _ in range(2):   # a second load logs it again
-                app.load("ds")
+                app.load("hy")
                 deadline = time.monotonic() + 10
-                while not any("ended with exit code" in line for line in launcher.output("ds")) and time.monotonic() < deadline:
+                while not any("ended with exit code" in line for line in launcher.output("hy")) and time.monotonic() < deadline:
                     time.sleep(0.02)
-                out = launcher.output("ds")
+                out = launcher.output("hy")
                 at = [i for i, line in enumerate(out) if line == LINE]
                 self.assertEqual(len(at), 2)
                 for i in at:
-                    self.assertEqual(out[i + 1], f"Strata Supervisor info: {launch_notes.DSV41_PICTURES}")
+                    self.assertEqual(out[i + 1], f"Strata Supervisor info: {OURS}")
                 launcher.unload()
-            self.assertEqual(sum(launch_notes.DSV41_PICTURES in str(c) for c in log.call_args_list), 2)
+            self.assertEqual(sum(OURS in str(c) for c in log.call_args_list), 2)
 
 
 if __name__ == "__main__":

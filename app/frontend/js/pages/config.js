@@ -209,6 +209,7 @@ function flashMemory(est, m, cfg, live) {
   const ownPath = Boolean(est && est.ownPath);
   const rows = [
     [ownPath ? "Experts on the main card" : "Experts on the cards", est ? `≈ ${gib(est.onCards)}` : "—", mGib(m.vram_experts_gib)],
+    ...(ownPath && est.onPeer > 0 ? [["Experts on the second card", `≈ ${gib(est.onPeer)}`, mGib(m.helper_experts_gib)]] : []),
     ...(ownPath ? [["Context cache (main card)", `≈ ${gib(est.cardCacheGib)}`,
       typeof m.session_gib === "number" ? gib(m.session_gib * (m.sessions || 1)) : "—"]] : []),
     ["Experts in RAM", est ? `≈ ${gib(est.ramExperts[cfg.ram_mode] ?? est.ramExperts.normal)}` : "—", mGib(m.ram_experts_gib)],
@@ -223,7 +224,7 @@ function flashMemory(est, m, cfg, live) {
     badge(`${gib((usage.anon + usage.shmem) / GIB)} held`, "plain"), badge(`${gib(usage.file_cache / GIB)} file cache`, "plain")) : null;
   return [table, now,
     el("p", { class: "hint flush" }, (ownPath
-      ? "This model runs on Strata's own engine path on the main card only. When not every expert fits there, the engine keeps all of them in RAM. "
+      ? "This model runs on Strata's own engine path on the main card. When not every expert fits there, the engine keeps all of them in RAM, also with a second card. "
       : "") + "The estimate follows Strata's rules with sizes measured on one card; the real values come from the engine log after a load. "
       + "The file cache (model files read at load) is not counted: the system frees it when RAM is needed.")].filter(Boolean);
 }

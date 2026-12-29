@@ -24,7 +24,7 @@ def cfg(**values) -> mc.ModelConfig:
 
 
 class Hy41Test(unittest.TestCase):
-    """Hy4.1-Flash, the GGUF builds of Strata 0.2.43: one card with --gpu, KV formats, a drafter and options of its own."""
+    """Hy4.1-Flash, the GGUF builds of Strata 0.2.43 and 0.2.45: cards with --gpu, KV formats, a drafter and options of its own."""
 
     def flags(self, **values) -> list[str]:
         return mc.to_flags(cfg(model="IQ2_CH", family="hy4-flash", **values))
@@ -39,6 +39,34 @@ class Hy41Test(unittest.TestCase):
         self.assertEqual(self.flags(drafting="mtp", hy4_resident_experts="on", hy4_expert_vram_gib=12, hy4_draft_tokens=4)[-7:],
                          ["--drafting", "mtp", "--resident-experts", "--expert-vram", "12", "--draft-tokens", "4"])
         self.assertIn("--no-resident-experts", self.flags(hy4_resident_experts="off"))
+
+    def test_two_cards_main_first(self) -> None:
+        gpu = lambda roles: self.flags(gpu_roles=roles)[-2:]  # noqa: E731
+        self.assertEqual(gpu("0=helper,1=main"), ["--gpu", "1,0"])
+        self.assertEqual(gpu("0=main,1=helper,2=off"), ["--gpu", "0,1"])
+        self.assertEqual(mc.hy41_setup_flags(cfg(model="IQ2_CH", family="hy4-flash", gpu_roles="0=helper,1=main"))[-2:], ["--gpu", "1"])
+
+    def test_options_of_strata_0_2_45(self) -> None:
+        self.assertEqual(self.flags(effort="off", kv_resident="32k")[-4:], ["--kv-resident", "32k", "--effort", "off"])
+        q4 = lambda **v: mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", vision="on", **v))  # noqa: E731
+        # Qwen4: by --set, `strata launch` drops the two named flags there (Strata 0.2.45)
+        self.assertEqual(q4(kv_resident="16k", kv_grow="off")[-4:], ["--set", "kv-resident=16384", "--set", "kv-grow=off"])
+        self.assertEqual(q4(kv_resident="off", kv_grow="on")[-4:], ["--set", "kv-resident=0", "--set", "kv-grow="])
+        nemo = lambda **v: mc.to_flags(cfg(model="Ultra", family="nemochonk", **v))  # noqa: E731
+        self.assertIn("--no-kv-grow", nemo(kv_grow="off"))
+        self.assertIn("--kv-grow", nemo(kv_grow="on"))
+        self.assertEqual(q4(vision_tokens=1024)[-2:], ["--vision-tokens", "1024"])
+        flash = mc.to_flags(cfg(model="Q2_0", family="qwen", vision="off", vision_tokens=1024))
+        self.assertNotIn("--vision-tokens", flash)              # pictures off: nothing to say
+        self.assertIn("--kv-resident", mc.to_flags(cfg(model="Ultra", family="nemochonk", kv_resident="off")))
+        for wrong in ({"family": "nemochonk", "vision_tokens": 5}, {"family": "qwen", "kv_grow": "on"}, {"family": "hy4-flash", "kv_grow": "on"},
+                      {"family": "qwen4-35b-a3b", "kv_resident": "7k"}, {"family": "qwen", "vision_tokens": -1}):
+            with self.assertRaises(mc.ConfigError):
+                cfg(model="X", **wrong)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-64", family="hy4-flash", effort="off")   # Hy4.0
+        plain = mc.dumps(cfg(model="Q2_0", family="qwen"))
+        self.assertFalse(any(k in plain for k in ("vision_tokens", "kv_resident", "kv_grow")))
 
     def test_the_old_builds_keep_their_rules(self) -> None:
         flags = mc.to_flags(cfg(model="SQ-64", family="hy4-flash", gpu_roles="0=main,1=helper"))
@@ -75,6 +103,16 @@ class Hy41Test(unittest.TestCase):
             # shard 1 takes the data setup prepared from it along
             self.assertEqual(model_files.delete(str(name("IQ2_CH", 1)), data, own)["freed_bytes"], 11)
             self.assertFalse(pack.exists())
+            # GSQ-RCO (0.2.45): the model in one file; the Engram table beside it is every build's, without prepared data
+            for gsq in ("hy4-flash-gsq-rco-iq2_s", "hy4-flash-gsq-rco-q3_k_s"):
+                (data / "packs" / gsq).mkdir()
+            for file in ("Hy4.1-flash-GSQ-RCO-IQ2_S.gguf", "Hy4.1-flash-Engram-BF16.gguf"):
+                (folder / file).write_bytes(b"1")
+            packs = {e["name"].partition("/")[2]: e.get("pack") for e in model_files.listing(data, own)["strata"]}
+            self.assertEqual(packs["Hy4.1-flash-GSQ-RCO-IQ2_S.gguf"], str(data / "packs" / "hy4-flash-gsq-rco-iq2_s"))
+            self.assertIsNone(packs["Hy4.1-flash-Engram-BF16.gguf"])
+            model_files.delete(str(folder / "Hy4.1-flash-GSQ-RCO-IQ2_S.gguf"), data, own)
+            self.assertEqual([p.name for p in (data / "packs").iterdir()], ["hy4-flash-gsq-rco-q3_k_s"])
 
 
 class NativeFlagsTest(unittest.TestCase):
@@ -270,7 +308,7 @@ class NemoChonkTest(unittest.TestCase):
         cfg(model="Compact", family="qwen4-35b-a3b", effort="low")
         with self.assertRaises(mc.ConfigError) as caught:
             cfg(model="SQ-20", family="inkling-2-mini", effort="low")
-        self.assertIn("Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B", str(caught.exception))
+        self.assertIn("Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B, Muse-Glimmer 1.5 30B and Hy4.1-Flash", str(caught.exception))
 
     def test_dmtp5_on_disk(self) -> None:
         from types import SimpleNamespace

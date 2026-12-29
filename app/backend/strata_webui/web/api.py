@@ -100,7 +100,7 @@ def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dic
     elif cfg.mtp == "off":
         # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter), nor
         # Hy4.1-Flash's DFly2.1 file (mc.hy41_setup_flags)
-        out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.") and "-dfly" not in str(f.get("name", "")).lower()]
+        out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.") and "dfly" not in str(f.get("name", "")).lower()]
     ple = extra.get(cfg.ple) if cfg.ple else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
         if ple.get("replaces"):  # a GGUF build's table (Strata 0.2.32: default or bf16) in place of its shard 2
@@ -112,6 +112,17 @@ def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dic
     if cfg.loop == "on" and isinstance(loop, dict) and isinstance(loop.get("bytes"), int):
         out.append(loop)
     return out
+
+
+def _with_old_reader(files: list[dict], row: dict, folder: Path | None) -> list[dict]:
+    """Hy4.1-Flash: the picture reader an older Strata wrote (catalog `old_files`) in place of the one offered now, when only
+    the old one is on disk: Strata's setup keeps it and downloads no other (setup.py hy4_gguf_fetch)."""
+    old = next((n for n in row.get("old_files") or [] if is_picture_file(n) and folder and (folder / n).is_file()
+                and not (folder / f"{n}.part").exists()), None) if row.get("hy41") else None
+    if old is None:
+        return files
+    return [{"name": old, "bytes": (folder / old).stat().st_size}
+            if is_picture_file(f.get("name")) and not (folder / str(f["name"])).is_file() else f for f in files]
 
 
 @dataclass
@@ -143,6 +154,7 @@ class AppState:
     _models_cache: commands.Cached | None = field(default=None, repr=False)
     _catalog_cache: commands.Cached | None = field(default=None, repr=False)
     _speed_kept: tuple | None = None   # _speed_health(): (launch, time, text)
+    _helper_kept: tuple | None = None  # _helper_experts(): (launch, figures or None)
     _set_up_again: bool = False   # the running load fetches a build Strata still lists as installed (_runs_setup_again)
     _gpu_cache: commands.Cached | None = field(default=None, repr=False)
     _own_cache: commands.Cached | None = field(default=None, repr=False)
@@ -223,14 +235,22 @@ class AppState:
         files = [f for f in row.get("files") or [] if isinstance(f, dict) and f.get("name")
                  and (cfg.vision != "off" or not is_picture_file(f["name"]))]
         folder = self.strata_models_dir / mc.HY4
-        first = files[0]["name"] if files else f"Hy4.1-flash-{cfg.model}-00001-of-00002.gguf"
-        return folder / str(first), _with_options(files, row, cfg)
+        single = cfg.model.upper().startswith("GSQ-RCO-")   # one file and the shared Engram table (0.2.45), not two shards
+        first = files[0]["name"] if files else f"Hy4.1-flash-{cfg.model}{'' if single else '-00001-of-00002'}.gguf"
+        return folder / str(first), _with_old_reader(_with_options(files, row, cfg), row, folder)
 
     def _hy41_launch(self, cfg: mc.ModelConfig) -> tuple[mc.ModelConfig, list[str] | None]:
-        """How a load of Hy4.1-Flash runs (Strata 0.2.43): `strata launch` takes it only with the path of its first file
-        and refuses to download it, so Strata's setup downloads it first when a file is missing. Returns the config with
-        that path, and the setup's flags or None. Every other config, and own GGUF files, unchanged."""
-        if not mc.is_hy41(cfg) or cfg.model_path or self.strata_models_dir is None:
+        """How a load of Hy4.1-Flash runs: with the path of its first file, and Strata's setup before it when a file is
+        missing. `strata launch` refused to download it in Strata 0.2.43. In 0.2.45 it would, but without the path its start
+        with pictures stops ("pictures require the model and its vision shard", runner.py build_config(), read). Returns the
+        config with that path, and the setup's flags or None. Every other config, and own GGUF files, unchanged."""
+        if not mc.is_hy41(cfg):
+            return cfg, None
+        if self.report.backend == "cuda" and mc.cards_in_use(cfg.gpu_roles) > 1:
+            # Works around a Strata bug (0.2.45, seen): serve/server.py ordered_gpus() puts the faster card last, as for a layer
+            # split, so the helper computed and the main card only held experts. The engine's own variable keeps the order
+            cfg = replace(cfg, extra_set=[*cfg.extra_set, f"CUDA_VISIBLE_DEVICES={mc.cards_main_first(cfg.gpu_roles)}"])
+        if cfg.model_path or self.strata_models_dir is None:
             return cfg, None
         first, files = self._hy41_files(cfg)
         whole = bool(files) and all((first.parent / str(f["name"])).is_file()
@@ -255,6 +275,17 @@ class AppState:
             self._speed_kept = (key, now, text if isinstance(text, str) and text else None)
         text = self._speed_kept[2]
         return strata_info(text, key="speed-health") if text else None
+
+    def _helper_experts(self, name: str) -> dict | None:
+        """The experts on the helper card (GiB, and their number or their share of all), from the engine's log: Strata's /metrics counts the main card's only. Read once
+        per launch, when the model is ready: the engine writes it while it starts."""
+        key = (name, (self.launcher.last_launch() or (None, None))[1])
+        if self._helper_kept is None or self._helper_kept[0] != key:
+            report = memory_report(self.engine_log_dir / f"{name}.engine.log") or {}
+            found = {"gib": report["helper_experts_gib"], "count": report.get("helper_experts"),
+                     "share": report.get("helper_experts_share")} if "helper_experts_gib" in report else None
+            self._helper_kept = (key, found)
+        return self._helper_kept[1]
 
     def _runs_setup_again(self, cfg: mc.ModelConfig) -> bool:
         """Does a load of a Muse-Glimmer build run Strata's setup again, although Strata lists the build as installed
@@ -305,6 +336,7 @@ class AppState:
             files = [f for f in row["files"] if isinstance(f, dict) and isinstance(f.get("bytes"), int)
                      and (cfg.vision != "off" or not is_picture_file(f.get("name", "")))]
             files = _with_options(files, {**row, "installed": False} if self._set_up_again else row, cfg)
+            files = _with_old_reader(files, row, folder)
             if not files:
                 return None
             names = [str(f["name"]) for f in files]
@@ -312,6 +344,16 @@ class AppState:
             return {"bytes": model_files.files_bytes(folder, names) if folder else 0,
                     "total_bytes": sum(f["bytes"] for f in files), "exact": True,
                     "writing": bool(folder) and model_files.being_written(folder, names)}
+        if isinstance(row.get("download_files"), list):
+            # Flash-Next, Qwen3.6 and Ornith: their files by name and pinned size, counted by Strata's finished pieces too
+            files = [f for f in row["download_files"] if cfg.vision != "off" or not f["vision"]]
+            by_folder: dict[Path, list[str]] = {}
+            for f in files:
+                path = self.strata_models_dir / f["name"]
+                by_folder.setdefault(path.parent, []).append(path.name)
+            return {"bytes": sum(model_files.files_bytes(d, names) for d, names in by_folder.items()),
+                    "total_bytes": sum(f["bytes"] for f in files), "exact": True,
+                    "writing": any(model_files.being_written(d, names) for d, names in by_folder.items())}
         size = model_files.folder_bytes(folder) if folder else 0
         return {"bytes": size, "total_bytes": int(row["download_gb"] * 1e9)}
 
@@ -397,7 +439,8 @@ class AppState:
         except metrics.MetricsError as exc:
             return {"name": name, "metrics": None, "error": supervisor_error(exc, key="live-metrics")}
         maybe(supervisor_error, None, "live-metrics")
-        return {"name": name, "metrics": metrics.summary(data), "error": None, "speed_health": self._speed_health(name)}
+        return {"name": name, "metrics": metrics.summary(data), "error": None, "speed_health": self._speed_health(name),
+                "helper_experts": self._helper_experts(name)}
 
     def models(self, fresh: bool = False) -> dict:
         """The configs and Strata's list. `fresh`: the page opened a view that shows what is on disk (Models page,
@@ -551,6 +594,8 @@ class AppState:
             result = model_files.delete(path, self.strata_models_dir.parent, self.models_root)
         except model_files.FileError as exc:
             raise mc.ConfigError(str(exc)) from None
+        if path == str(self.strata_models_dir.parent / model_files.PARKED_DIR):   # no model changed: Strata's list stays
+            return result
         for cache in (self._own_cache, self._trained_cache, self._catalog_cache):   # "on disk" and the folder list change
             cache.invalidate()
         return result
@@ -752,7 +797,7 @@ class AppState:
 
     def _launch_note(self, line: str, family: str) -> str | None:
         """Our words under a line of `strata launch`; logged once per load, although Strata writes the line twice."""
-        note = launch_notes.explain(line, family, self.strata_models_dir)
+        note = launch_notes.explain(line, family)
         return supervisor_info(note, "launch-note") if note else None
 
     def load(self, name: str) -> dict:
@@ -766,7 +811,7 @@ class AppState:
         self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, before=lambda: self._rotate_engine_log(name),
                             explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else ""))
         if setup_flags is not None:
-            supervisor_info(f"`strata launch` does not download {cfg.family} {cfg.model}, so Strata's setup runs first.")
+            supervisor_info(f"Strata's setup downloads and prepares {cfg.family} {cfg.model} first, then the model starts.")
         self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}

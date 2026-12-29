@@ -5,7 +5,7 @@
 // Strata sends the thinking part as delta.reasoning_content and the answer as delta.content; the last chunk carries
 // usage and timings (checked with Inkling-2-Mini, Strata 0.2.24).
 import { chatKey } from "../api.js";
-import { el, icon, banner, card, patch } from "../dom.js";
+import { el, icon, banner, card, patch, textNode } from "../dom.js";
 import { seesPictures } from "../catalog.js";
 import { modelState } from "../model-state.js";
 import { renderMarkdown } from "../markdown.js";
@@ -205,7 +205,7 @@ export function chatTab(body, name, entry) {
     // only the waiting line's text changes each second; looked up each time, the tab may have been drawn anew
     const clock = setInterval(() => {
       const line = document.querySelector(".chat .waiting");
-      if (line) line.textContent = waitText(answer.started, Date.now(), answer.withPicture);
+      if (line) line.replaceChildren(textNode(waitText(answer.started, Date.now(), answer.withPicture)));
     }, 1000);
     try {
       const messages = list.filter((m) => m !== answer && !m.error).map(toRequest);

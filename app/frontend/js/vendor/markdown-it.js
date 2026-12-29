@@ -1,4 +1,4 @@
-/*! markdown-it 15.2.1 https://github.com/markdown-it/markdown-it @license MIT */
+/*! markdown-it 15.2.2 https://github.com/markdown-it/markdown-it @license MIT */
 // \0rolldown/runtime.js
 var e = Object.defineProperty, t = (t, n) => {
 	let r = Object.setPrototypeOf({}, null);
@@ -647,11 +647,11 @@ var Ke = {
 // src/helpers/parse_link_label.ts
 function qe(e, t, n) {
 	var r, i;
-	let a = n ? (r = e.linkLabelEnds) == null ? e.linkLabelEnds = {} : r : (i = e.imageLabelEnds) == null ? e.imageLabelEnds = {} : i, o = e.posMax, s = a[t];
+	let a = n ? (r = e.linkLabelEnds) == null ? e.linkLabelEnds = /* @__PURE__ */ new Map() : r : (i = e.imageLabelEnds) == null ? e.imageLabelEnds = /* @__PURE__ */ new Map() : i, o = e.posMax, s = a.get(t);
 	if (s !== void 0) return s < o ? s : -1;
 	let c = e.pos, l = -1, u = 1;
 	for (e.pos = t + 1; e.pos < o;) {
-		var d, f;
+		var d;
 		let t = e.src.charCodeAt(e.pos);
 		if (t === 93 && (u--, u === 0)) {
 			l = e.pos;
@@ -663,11 +663,12 @@ function qe(e, t, n) {
 			if (n) break;
 			continue;
 		}
-		if (a[r] === -1) break;
-		let i = (d = a[r]) == null ? (f = e.linkLabelEnds) == null ? void 0 : f[r] : d;
-		i !== void 0 && i >= 0 && (e.pos = i), u++;
+		let i = a.get(r);
+		if (i === -1) break;
+		let o = i == null ? (d = e.linkLabelEnds) == null ? void 0 : d.get(r) : i;
+		o !== void 0 && o >= 0 && (e.pos = o), u++;
 	}
-	return e.pos = c, (l >= 0 || o === e.src.length) && (a[t] = l), l;
+	return e.pos = c, (l >= 0 || o === e.src.length) && a.set(t, l), l;
 }
 // src/helpers/parse_link_destination.ts
 function Je(e, t, n) {

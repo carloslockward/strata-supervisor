@@ -70,8 +70,8 @@ def family_module(kind):
     except Exception:
         return None
 def hy4_gguf_build(kind, model):
-    # AngelSlim's Hy4.1-Flash GGUF builds (Strata 0.2.43): an engine and rules of their own, and `strata launch` does not
-    # download them (strata_cli/launch/cmd.py): the supervisor runs Strata's setup first (web/api.py load()).
+    # The Hy4.1-Flash GGUF builds (AngelSlim's since Strata 0.2.43, ISTA-DASLab's and Xylolabs' since 0.2.45): an engine
+    # and rules of their own; the supervisor runs Strata's setup before their first start (web/api.py _hy41_launch()).
     if kind != "hy4":
         return False
     try:
@@ -383,9 +383,46 @@ def nemochonk_drafting(kind, model):
         return default, possible
     except Exception:
         return None, None
+def download_files(kind, family, model):
+    # Qwen3.8-Flash-Next and its editions, Qwen3.6 and Ornith: the files setup fetches and their pinned sizes (strata_mcp.py
+    # expected_files(), and fam_pin() or file_pin() for the shards it names without a size, as files_here() does), for the exact count while
+    # they download. Names relative to the models folder; the picture reader of Flash-Next lies beside the model folders. None
+    # when a size is not known offline, and for the native families ("files" has theirs).
+    if kind:
+        return None
+    try:
+        from pathlib import Path
+        setup, root = cat.strata.setup_module(), Path("/m")
+        out = []
+        for f in cat.mcp.expected_files(setup, family, model, root, True):
+            size = f.get("bytes")
+            if size is None:
+                entry, path = setup.FAMILIES[family], Path(f["path"])
+                size = (setup.fam_pin(entry, path) if "sha256" in entry else setup.file_pin(setup.model_hf(entry, model) + path.name))[0]
+            out.append({"name": Path(f["path"]).relative_to(root).as_posix(), "bytes": int(size), "vision": f.get("role") == "vision"})
+        return out or None
+    except Exception:
+        return None
+def effort_levels(kind, model):
+    # Hy4.1-Flash (Strata 0.2.45): the thinking levels a build's chat template knows (hy4_flash.reasoning_level). ISTA-DASLab's
+    # and Xylolabs' builds have two; Strata turns low and max into high there. None where the family has one list.
+    if not hy4_gguf_build(kind, model):
+        return None
+    try:
+        from strata_control import hy4_gguf
+        return ["off", "high"] if hy4_gguf.is_two_level_template_build(model) else ["off", "low", "high", "xhigh"]
+    except Exception:
+        return None
 def native_old_files(kind, model):
     # Names an older Strata wrote that this one still uses when they are on disk (Inkling-2-Mini 0.2.23: the
     # 0.2.22 picture reader, the 0.2.22 SQ-20 file), and drafter files it no longer uses (DSpark, mtp.safetensors).
+    # Hy4.1-Flash: the picture reader of 0.2.43 and 0.2.44 (hy4_gguf.VISION_BF16_FILE), which setup takes instead of a download.
+    if hy4_gguf_build(kind, model):
+        try:
+            from strata_control import hy4_gguf
+            return [hy4_gguf.VISION_BF16_FILE], []
+        except Exception:
+            return [], []
     mod = family_module(kind)
     if kind != "inkling" or mod is None:
         return [], []
@@ -416,6 +453,7 @@ for fam in cat.strata.model_table(hw):
             "native": kind, "native_fit": nfit if isinstance(nfit, dict) else None,
             "files": planned or (native_files(kind, size.get("model")) if kind else None),
             "option_files": option_files(kind, size.get("model")),
+            "download_files": download_files(kind, fam.get("family"), size.get("model")),
             "ple_choices": ple_choices(kind, size.get("model")),
             "old_files": old_used, "retired_files": old_unused,
             # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
@@ -429,6 +467,7 @@ for fam in cat.strata.model_table(hw):
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
             "loadable": loadable(size, fam),
             "hy41": hy4_gguf_build(kind, size.get("model")),
+            "effort_levels": effort_levels(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
             "gguf_made": gguf_made(kind, size.get("model")),

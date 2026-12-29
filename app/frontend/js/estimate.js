@@ -1,6 +1,6 @@
 // Memory estimates and the fit verdict of the version picker, and the card roles they assume. No DOM here, so the
 // tests run it in Node (test/js).
-import { state } from "./state.js";
+import { backend, state } from "./state.js";
 import { RAM_MODES, catalogRow, nativeKind, isOwnPath } from "./catalog.js";
 import { GIB, GB_PER_GIB, gib, contextTokens } from "./units.js";
 
@@ -78,9 +78,10 @@ function othersMib(g) {
 
 /**
  * Qwen3.6-35B-A3B and other families with an engine path of their own (Strata's strata_control/own_path_fit.py and
- * setup.py, install_own_path, v0.2.17): one card only, the main one. The card holds a fixed part (dense weights,
+ * setup.py, install_own_path, v0.2.17): the main card holds a fixed part (dense weights,
  * buffers, staging) and the context cache of each session; the experts get what is left. When they do not all fit,
- * the engine keeps a copy of every expert in RAM (its "hybrid" mode). No RAM modes, no VRAM reserve, no KV format.
+ * the engine keeps a copy of every expert in RAM (its "hybrid" mode), also with a second card, which holds more of them
+ * (Strata 0.2.45, --peer-device, one helper on NVIDIA; 600 MiB stay free there, --peer-reserve-mib). No RAM modes, no VRAM reserve, no KV format.
  */
 function ownPathEstimate(cfg, row, experts) {
   const fit = row.context_fit || {};
@@ -99,10 +100,13 @@ function ownPathEstimate(cfg, row, experts) {
     onCards = Math.min(experts, Math.max(0, card - fit.fixed_gb - sessions * cacheGib - extraStateGib));
   }
   const inRam = onCards >= experts ? 0 : experts;
+  const helpers = gpus().filter((g) => roles[g.index] === "helper");
+  const onPeer = backend() === "cuda" && helpers.length === 1
+    ? Math.min(experts - onCards, Math.max(0, ((helpers[0].vram_total_mib || 0) - othersMib(helpers[0]) - 600) / 1024)) : 0;
   const ramExperts = Object.fromEntries(RAM_MODES.map((m) => [m.id, inRam]));
   // No conversation cache in RAM: that is Flash-Next's engine (generate.cpp); strata-q36 has none (measured 2026-11-20:
   // UD-Q4_K_XL held 19.2 GiB in the container with 18.75 GiB of experts pinned).
-  return { experts, onCards, ramExperts, conversation: 0, base: EST.baseGib, ownPath: true,
+  return { experts, onCards, onPeer, ramExperts, conversation: 0, base: EST.baseGib, ownPath: true,
     cardCacheGib: sessions * cacheGib, total: () => inRam + EST.baseGib };
 }
 

@@ -58,6 +58,10 @@ export function progressOf(lines) {
   return null;
 }
 
+/** A line of the launch output as the page shows it: Strata's words behind "Strata info:", as everywhere (user, 2026-12-29);
+ * a line of our own (launch_notes.py) has its tag already. */
+export const taggedLine = (text) => (/^Strata (Supervisor )?(info|error):/.test(text) ? text : `Strata info: ${text}`);
+
 // Second sign of a download: the model's folder grows between two polls (status.model.download). A model that is
 // already on disk and only loads into memory does not count.
 let lastDownloadBytes = null, folderGrowing = false, lastGrowth = 0;
@@ -75,11 +79,11 @@ export function trackDownload() {
 // loads. Shown only where it adds something: the folder grew in the last 15 s (Strata writes its piece list every
 // 5 s), a file is still missing, and Strata's own line has no figure below 99.5 %.
 // `strata launch` writes that line only every 10 % (strata_cli/launch/cmd.py _printer(), Strata 0.2.40), so on a big
-// build it stands still for a long time (DeepSeek-V4.1-Flash-1214: 22 GB). From BIG_BYTES on our count shows for the
+// build it stands still for a long time (DeepSeek-V4.1-Flash-1214: 22 GB; Qwen3.6: 2.4 GB). From BIG_BYTES on our count shows for the
 // whole download, where it is exact (web/api.py _download_size()): also while a file is being written behind another
 // line of Strata's ("The model files are on this computer; checking them" while the Engram table loads).
 const GROWTH_WINDOW_MS = 15000;
-const BIG_BYTES = 50e9;
+const BIG_BYTES = 10e9;
 const STRATA_DOWNLOADS = /^(Downloading|Getting) the (model files|picture reader)/;
 export function ownDownload() {
   const d = state.status && state.status.model.download;
@@ -142,7 +146,7 @@ export function progressBlock(prog, own, waiting = null) {
   const free = freeSpace();
   const pair = (text, bar) => el("div", { class: "progress-pair" }, el("div", { class: "small muted" }, text), bar);
   return el("div", { class: "progress-block" },
-    prog ? pair(prog.text, prog.pct !== null ? meter(prog.pct, "progress:strata") : null)
+    prog ? pair(taggedLine(prog.text), prog.pct !== null ? meter(prog.pct, "progress:strata") : null)
       : waiting ? el("div", { class: "small muted" }, waiting) : null,
     own ? pair(own.text, meter(own.pct, "progress:own")) : null,
     // the free space is general information, not about one bar: set further apart (user, 2026-12-15)
