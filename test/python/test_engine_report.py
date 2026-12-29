@@ -81,6 +81,13 @@ class EngineReportTest(unittest.TestCase):
         all_vram = engine_report.parse(["strata-q36: every routed expert in VRAM (19.80 GiB) in 4.1 s"])
         self.assertEqual(all_vram, {"vram_experts_gib": 19.8, "ram_experts_gib": 0.0})
 
+    def test_experts_on_the_helper_card(self) -> None:
+        # as the engines wrote them on two cards (Strata 0.2.45)
+        hy4 = "HY4_FLASH_PEER_TIER dev=1 layers=11/41 moe=11.12GiB dense_tp=(lm:1 attn:1 shexp:0 d1=2.91GiB d0=1.37GiB) upload_ms=35201.5"
+        q36 = "strata-q36: CUDA1: 5240 experts, 9.36 GiB on the second card (131 of 256 per layer, 600 MiB kept free there, after card 0's first 125)"
+        self.assertEqual(engine_report.parse([hy4]), {"helper_experts_share": 11 / 41, "helper_experts_gib": 11.12})
+        self.assertEqual(engine_report.parse([q36]), {"helper_experts": 5240, "helper_experts_gib": 9.36})
+
     def test_qwen4_and_ling_lines(self) -> None:
         # Qwen4 on the main engine (every card since Strata 0.2.34): worded as its source prints it; strata-ling32 the same
         main = engine_report.parse(["strata generate: expert cache 5120 slots, 9.75 GiB of VRAM; policy is",

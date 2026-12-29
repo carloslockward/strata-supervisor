@@ -6,6 +6,7 @@ import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, isPictureFile, nativeKind, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
 import { offeredBadge, updateLabel } from "../model-state.js";
+import { parkedRow } from "../parked.js";
 
 const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
 
@@ -154,11 +155,11 @@ export function modelFilesPage(focus = null) {
       if (/-Loop\.safetensors$/.test(file)) return cfg.loop === "on";
     }
     if (row.files.some((x) => x.name === file && wanted(x.name))) return true;
-    // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20): Strata still runs it, but only
+    // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20; Hy4.1-Flash 0.2.43: picture reader): Strata still runs it, but only
     // while the file of the current name is not there (inkling_family.VISION_FILES, model_file_in).
     if (!(row.old_files || []).includes(file) || !wanted(file)) return false;
     const onDisk = new Set((data ? data.strata : []).filter((e) => e.kind !== "partial").map((e) => e.name));
-    const sameRole = (name) => /vision/i.test(name) === /vision/i.test(file) && !/^dflash2\./.test(name);
+    const sameRole = (name) => isPictureFile(name) === isPictureFile(file) && !/^dflash2\./.test(name);
     return !row.files.some((x) => sameRole(x.name) && onDisk.has(`${folder}/${x.name}`));
   }
 
@@ -204,6 +205,7 @@ export function modelFilesPage(focus = null) {
     const out = [];
     const done = new Set();
     const folded = foldedGroups();
+    let parkedShown = false;
     const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => splitName(e.name)[0]))];
     for (const folder of folders) {
       const inFolder = entries.filter((e) => splitName(e.name)[0] === folder);
@@ -228,8 +230,10 @@ export function modelFilesPage(focus = null) {
       const shared = inFolder.filter((e) => !done.has(e));
       shared.forEach((e) => done.add(e));
       if (shared.length) body.push(...rows(shared, "strata", ""));
+      if (folder.toLowerCase() === "hy4-flash" && data.parked) { body.push(parkedRow(data.parked, load, blockedText())); parkedShown = true; }
       out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded));
     }
+    if (data.parked && !parkedShown) out.push(parkedRow(data.parked, load, blockedText()));   // the model is deleted, its conversations are still there
     const rest = entries.filter((e) => !done.has(e));
     if (!out.length) return rows(rest, "strata", "Strata has not downloaded a model yet.");
     if (rest.length) out.push(...group("\u0000other", "Other models", null, rest, rows(rest, "strata", ""), folded));

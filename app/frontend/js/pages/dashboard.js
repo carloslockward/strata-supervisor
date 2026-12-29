@@ -4,6 +4,7 @@ import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
+import { parkedLines } from "../parked.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 import { draftingWord, parseDraftingNote, probeLine } from "../drafter.js";
@@ -145,7 +146,7 @@ export function dashboardPage() {
   function configRow(c, grouped, place) {
     const cfg = c.config;
     const own = files && files.own ? files.own : [];
-    let modelText, where, kind, onDiskNow = null, extra = null, upd = [null, null];
+    let modelText, where, kind, onDiskNow = null, extra = null, upd = [null, null], parked = null;
     if (!cfg) {
       modelText = el("span", { class: "error-text" }, c.error);
     } else if (cfg.model_path) {
@@ -163,11 +164,13 @@ export function dashboardPage() {
       // (removed at an image update, host/startup.py) and stays old in the catalog cache until it is read again.
       onDiskNow = files && row ? onDisk(row) : null;
       extra = offeredBadge(row);
+      // the engine keeps them for the model, so every config of it shows them
+      parked = row && row.hy41 && files && files.parked ? parkedLines(files.parked, load) : null;
       upd = updateBadge(updateEntryOf(cfg), c.name);   // the bar's key per config: two rows with one key jump
     }
     const st = modelState(c.name);
     // keyed by its place too: its drag and drop listeners (dragSource, dropTarget) belong to that group
-    const node = el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
+    const node = el("div", { class: "row" + (parked ? " with-parked" : ""), onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
       el("span", { class: "dot " + st }),
       el("div", { class: "grow" },
         el("div", { class: "title mono" }, c.name),
@@ -181,7 +184,8 @@ export function dashboardPage() {
       stateBadge(st),
       grouped ? moveMenu(c.name) : null,
       // far right: load, greyed while another model is loaded; stop (or cancel) only on the loaded one (user, 2026-12-05)
-      loadButton(c.name, false));
+      loadButton(c.name, false),
+      parked);   // below all of it, over the whole width
     if (grouped) dragSource(node, c.name);
     return node;
   }
@@ -567,13 +571,19 @@ export function dashboardPage() {
     // disk (file_blobs, file_mb; low-RAM modes). Shares and counts as Strata gives them.
     const slots = has(e.expert_slots) ? e.expert_slots : null, total = has(e.experts) ? e.experts : null;
     const mib = has(e.expert_cache_mib) ? e.expert_cache_mib : null;
+    // a second card as helper: Strata's figures are the main card's, the helper's come from the engine's log (engine_report.py)
+    const helper = (live && live.helper_experts) || null;
+    const onCard = (n, gb) => `${n !== null ? `${num(n)}${total ? ` of ${num(total)}` : ""} experts` : "experts"}${gb ? ` (${gb} GB)` : ""}`;
+    const onHelper = helper && (has(helper.count) ? helper.count : has(helper.share) && total ? Math.round(helper.share * total) : null);
     const hit = has(last.hit_rate) ? last.hit_rate : null, pcie = has(last.pcie_share) ? last.pcie_share : null;
     const ram = has(last.ram_blobs) ? last.ram_blobs : null, disk = has(last.file_blobs) ? last.file_blobs : null;
     const diskMb = has(last.file_mb) ? last.file_mb : null;
     let experts = null;
     if (slots !== null || hit !== null || pcie !== null || ram !== null || disk !== null) {
       const gpu = [
-        slots !== null ? `${num(slots)}${total ? ` of ${num(total)}` : ""} experts ${mib ? `(${(mib / 1024).toFixed(1)} GB in VRAM)` : "in VRAM"}` : null,
+        ...(helper && slots !== null
+          ? [`main card: ${onCard(slots, mib && (mib / 1024).toFixed(1))}`, `helper card: ${onCard(onHelper, helper.gib.toFixed(1))}`]
+          : [slots !== null ? `${num(slots)}${total ? ` of ${num(total)}` : ""} experts ${mib ? `(${(mib / 1024).toFixed(1)} GB in VRAM)` : "in VRAM"}` : null]),
         hit !== null || pcie ? "last request: " + [
           hit !== null ? `${(100 * hit).toFixed(1)} % found in VRAM` : null,
           pcie ? `${(100 * pcie).toFixed(1)} % over PCIe from RAM` : null,

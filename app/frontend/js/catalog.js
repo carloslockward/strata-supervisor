@@ -20,7 +20,8 @@ export const RAM_MODES = [
 export const DEFAULTS = { model: "", family: "", model_path: "", context: "32k", kv: "int8", vision: "off", mtp: "", parallel: 0,
   gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "",
   thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
-  effort: "", drafting: "", ple: "", loop: "", hy4_resident_experts: "", hy4_expert_vram_gib: 0, hy4_draft_tokens: 0 };
+  effort: "", drafting: "", ple: "", loop: "", hy4_resident_experts: "", hy4_expert_vram_gib: 0, hy4_draft_tokens: 0,
+  kv_resident: "", kv_grow: "", vision_tokens: 0 };
 
 export const PLE_HINT = "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it";
 export const PLE_BF16_HINT = "the n-gram table the model reads beside its weights. BF16 is slightly closer to the original model on "
@@ -45,10 +46,26 @@ export const draftingOf = (row) => (row && (row.family !== "hy4-flash" || row.hy
 export const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster for code, JSON and tool calls, chat can be a "
   + "little slower";
 
+export const EFFORT_HINT = "how hard it thinks before it answers; off answers at once. A request can still ask for another level.";
+
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's
 // choice. "basic" ones sit in section 2, the others in the collapsed Advanced card (the rule for every family). Two
 // families may have an option of the same name (effort: Qwen4, NemoChonk, Muse-Glimmer); each gets its own field (fields.js).
+//
+// Three options of Strata 0.2.45 that several engines take (model_config.py KV_RESIDENT_MODES, KV_GROW_MODES, takes_vision_tokens).
+const KV_RESIDENT = { name: "kv_resident", label: "Context cache on the card",
+  choices: [["", "Strata's choice"], ["off", "all of it"], ["16k", "16K tokens, the rest in RAM"], ["32k", "32K tokens, the rest in RAM"],
+    ["48k", "48K tokens, the rest in RAM"], ["64k", "64K tokens, the rest in RAM"], ["128k", "128K tokens, the rest in RAM"]],
+  hint: "for long contexts on a small card: leaves more VRAM for the experts, but takes RAM and can be slower" };
+const KV_GROW = { name: "kv_grow", label: "Growing context cache",
+  choices: [["", "Strata's choice"], ["on", "on"], ["off", "off: all of it reserved at the start"]],
+  hint: "on: the cache takes VRAM only as the context fills, the experts use the rest until then" };
+const VISION_TOKENS = { name: "vision_tokens", label: "Tokens per picture", number: [0, 16384], unit: "tokens",
+  hint: "the most tokens one picture becomes, e.g. 1024 for small print; more is more exact and slower · 0 = Strata's choice" };
+
 export const FAMILY_OPTIONS = {
+  flash: [VISION_TOKENS],
+  own: [VISION_TOKENS],
   ling32: [
     { name: "thinking", label: "Thinking", basic: true, choices: [["", "Strata's choice (off)"], ["on", "on"], ["off", "off"]],
       hint: "on: it thinks before it answers (shown as reasoning). A request can still ask the other way." },
@@ -78,6 +95,7 @@ export const FAMILY_OPTIONS = {
       hint: PLE_HINT },
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
       hint: "the model goes over its reasoning a second time; one request at a time" },
+    KV_RESIDENT, KV_GROW, VISION_TOKENS,
   ],
   // NemoChonk-Nano-95B-A7B (Strata 0.2.35): the model card's levels low, high and max (Strata takes xhigh for max,
   // nemochonk_family.REASONING_ALIASES); off answers without the reasoning block.
@@ -85,6 +103,7 @@ export const FAMILY_OPTIONS = {
     { name: "effort", label: "Thinking effort", basic: true,
       choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "max"]],
       hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
+    KV_RESIDENT, KV_GROW,
   ],
   // Muse-Glimmer 1.5 30B (Strata 0.2.38, glimmer_family.REASONING_LEVELS); it always thinks: Strata reads "off" as low.
   glimmer: [
@@ -92,8 +111,13 @@ export const FAMILY_OPTIONS = {
       choices: [["", "Strata's choice (xhigh)"], ["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"]],
       hint: "how hard it thinks before it answers; it cannot be switched off. A request can still ask for another level." },
   ],
-  // Hy4.1-Flash (Strata 0.2.43): `strata launch` --resident-experts, --expert-vram and --draft-tokens.
+  // Hy4.1-Flash (Strata 0.2.43): `strata launch` --resident-experts, --expert-vram and --draft-tokens; since 0.2.45 also
+  // --effort (the form shows only the levels of the chosen build, probe field effort_levels) and --kv-resident.
   hy41: [
+    { name: "effort", label: "Thinking effort", basic: true,
+      choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "max"]],
+      hint: EFFORT_HINT },
+    KV_RESIDENT,
     { name: "hy4_resident_experts", label: "Experts in RAM",
       choices: [["", "Strata's choice (all)"], ["on", "only what the card does not hold"], ["off", "all"]],
       hint: "all: a copy of every expert is kept in RAM, also of those on the card · only what the card does not hold: uses less RAM" },
@@ -112,13 +136,15 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 //
 //   flash    Qwen3.8-Flash-Next and its editions: Strata's main engine, everything in the form applies.
 //   own      Qwen3.6-35B-A3B and Ornith (catalog own_path, Strata 0.2.16 and later): an engine path of its own on the
-//            main card only (its engine takes the first visible card, so a helper would take the main card's place).
-//   hy41     Hy4.1-Flash, the GGUF builds of Strata 0.2.43 (catalog native "hy4" with hy41 set).
+//            main card; since Strata 0.2.45 a second NVIDIA card can hold more experts (--peer-device, runner.py
+//            apply_cards(); up to 0.2.44 the helper took the main card's place).
+//   hy41     Hy4.1-Flash, the GGUF builds of Strata 0.2.43 and 0.2.45 (catalog native "hy4" with hy41 set).
 //   hy4, inkling, ling32, qwen4, nemochonk, glimmer, dsv41: families with an engine program and model files of their own (catalog
 //            native, Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
 //
 // Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. That is Hy4.0, no longer
-// offered since Strata 0.2.43. Hy4.1-Flash runs on one card (hy4_flash.py defaults()), with DFly2.1 as an extra file.
+// offered since Strata 0.2.43. Hy4.1-Flash runs on one card, since Strata 0.2.45 also on two NVIDIA or two AMD cards
+// (hy4_flash.py defaults()), with DFly2.1 as an extra file.
 // Inkling-2-Mini's is DFlash 2 (Strata
 // 0.2.23), a file Strata downloads beside every build (dflash2.safetensors); without it the model starts without a
 // drafter (inkling_kind.drafter_args). Strata measures at the first start of a setup whether it is faster on this card
@@ -131,8 +157,8 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 (3090 + 5060 Ti): the engine gets the wrong number for the
-// second card and runs on one alone, with both on the weaker one; so a new config starts on the main card only
+// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 and 0.2.45 (3090 + 5060 Ti): the engine gets the wrong
+// number for the second card and runs on one alone (up to 0.2.44 the weaker one, since 0.2.45 the main card); so a new config starts on the main card only
 // (startOneCard). One request at a time. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
@@ -161,11 +187,12 @@ const GLIMMER_RAM_TEXT = "This model runs on its own engine program and is not m
   + "card. What does not fit there is kept in RAM and computed by the CPU, which is slower. There are no RAM modes and no "
   + "VRAM reserve. The memory figures on the model page are Strata's own.";
 const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card as helper splits the model over both by "
-  + "their memory, for the bigger versions. Two cards are not tested yet and answer one request at a time.";
+  + "their memory, for the bigger versions. Two cards answer one request at a time and are slower when the "
+  + "model fits on one.";
 const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
   + "figures count every card as big as the biggest one.";
-const NEMOCHONK_CARD_TEXT = "Use one card for this model, the strongest. In our test (Strata 0.2.42, two NVIDIA cards) "
-  + "Strata did not use a second card: with both on, the model ran on the weaker one alone and kept the rest in RAM.";
+const NEMOCHONK_CARD_TEXT = "Use one card for this model, the strongest. In our test (Strata 0.2.45, two NVIDIA cards) "
+  + "Strata did not use a second card: with both on, the model ran on the main card alone and kept the rest in RAM.";
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -174,14 +201,24 @@ const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps ever
 const NATIVE_RAM_TEXT = "This model runs on its own engine program with its own model files. It places the experts itself: "
   + "on the card, in RAM, and what does not fit is read from the SSD. There are no RAM modes and no VRAM reserve. "
   + "The memory figures on the model page are Strata's own.";
-const OWN_CARD_TEXT = "This model runs on one card only, the main one. The other cards stay off; as helpers they would take "
-  + "the main card's place, because its engine uses the first card it sees. Strata can use a second NVIDIA card for more "
-  + "experts (--peer-device), but in Strata 0.2.22 it then computes on the helper card and leaves the main card as the "
-  + "extra store, so this UI keeps this model on one card until Strata fixes that.";
+const OWN_CARD_TEXT = (backend) => (isCuda(backend)
+  ? "The main card runs this model. A second card as helper holds more of the experts. That can be faster when only a "
+    + "small part of them fits on the main card. Try both: with an RTX 3090 and a slower "
+    + "RTX 5060 Ti, the RTX 3090 alone was faster."
+  : "This model runs on one card only, the main one. The other cards stay off.");
 const SIDECAR_CARD_TEXT = "This model runs on one card only, the main one: Strata plans it for one card and keeps whatever "
   + "does not fit there in RAM (or on the SSD). The other cards stay off.";
 
-const HY41_CARD_TEXT = "This model runs on one card only, the main one. What does not fit there is kept in RAM or read from the SSD.";
+const HY41_CARD_TEXT = (backend) => (hy41Cards(backend) > 1
+  ? "The main card runs this model. A second card of the same make as helper holds more of the experts and can make it much "
+    + "faster. What fits on neither is kept in RAM or read from the SSD."
+  : "This model runs on one card only, the main one. What does not fit there is kept in RAM or read from the SSD.");
+const hy41Cards = (backend) => (backend === "cuda" || backend === "hip" ? 2 : 1);
+
+// Qwen4: `strata launch` without roles splits it over two NVIDIA cards (--layer-split auto, seen since 0.2.42), without the MTP drafter
+const QWEN4_CARD_TEXT = "With a role per card this model runs on one card, the main one, and keeps whatever does not fit there in RAM. "
+  + "The other cards stay off. With \"Strata's choice\" Strata may use several cards; in our test (RTX 3090 and RTX 5060 Ti) that was "
+  + "slower than the RTX 3090 alone.";
 
 const DRAFT_LAYER = { label: "Draft layer (MTP)", overviewLabel: "Draft layer", auto: "Strata's choice",
   off: "off (saves about 1 GB VRAM, slower)", canTurnOn: true, hint: "" };
@@ -197,8 +234,12 @@ const FLASH = {
   cardLimit: () => Infinity, cardsNote: "", ramNote: "", pictureHint: () => "",
 };
 
+/** A text or a rule of an engine that may depend on the backend (oneCard, cardsNote). */
+export const byBackend = (value, backend) => (typeof value === "function" ? value(backend) : value);
+
 const OWN = {
-  ...FLASH, id: "own", own: true, oneCard: true,
+  ...FLASH, id: "own", own: true, startOneCard: true,
+  oneCard: (backend) => !isCuda(backend), cardLimit: (backend) => (isCuda(backend) ? 2 : 1),
   // Qwen3.6 and Ornith: fp32 by default; `strata launch --kv` takes fp16 and fp8 of its widths.
   kv: () => [["", "fp32 (Strata's default)"], ["fp16", "fp16 (half of fp32)"], ["fp8", "fp8 (a quarter of fp32)"]],
   kvHint: () => "the context cache on the card: fp16 halves it, fp8 quarters it",
@@ -245,7 +286,7 @@ export const ENGINES = {
       + "about 1 GB of RAM, big pictures are scaled down to about 1 megapixel · Strata keeps the last place for a downloaded model",
   },
   qwen4: {
-    ...NATIVE, id: "qwen4", sidecar: true, oneCard: true, parallelMax: 64, cardLimit: () => 1, cardsNote: SIDECAR_CARD_TEXT,
+    ...NATIVE, id: "qwen4", sidecar: true, oneCard: true, parallelMax: 64, cardLimit: () => 1, cardsNote: QWEN4_CARD_TEXT,
     drafter: MTP_FILE,
     // qwen4_family.KV_CHOICES, KV_BACKENDS: int8 by default, fp8 on CUDA only.
     kv: (backend) => [["", "Strata's default (int8)"], ["int8", "int8"], ["fp16", "fp16 (twice int8)"], ["k8v4", "k8v4 (less than int8)"],
@@ -276,7 +317,7 @@ export const ENGINES = {
     // The picture reader's place (`--vision gpu|cpu`, model_config.READER_CHOICE_FAMILIES): on lets Strata choose.
     readerChoice: true,
     pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); with on, Strata reads pictures on "
-      + "the CPU on a card under 40 GB, else on the card · on the card: faster pictures, about 4 GB less room for the "
+      + "the CPU on a card under 24 GB, else on the card · on the card: faster pictures, about 4 GB less room for the "
       + "experts (the reader and room Strata keeps free beside it) · on the CPU: about 2 GB more RAM",
   },
 };
@@ -312,7 +353,8 @@ ENGINES.dsv41 = {
 
 // Hy4.1-Flash (Strata 0.2.43, strata_control/hy4_gguf.py and hy4_flash.py): KV_CHOICES, MAX_PARALLEL, default_vision_mode().
 ENGINES.hy41 = {
-  ...NATIVE, id: "hy41", oneCard: true, parallelMax: 16, cardLimit: () => 1, cardsNote: HY41_CARD_TEXT,
+  ...NATIVE, id: "hy41", oneCard: (backend) => hy41Cards(backend) === 1, parallelMax: 16, cardLimit: hy41Cards, startOneCard: true,
+  cardsNote: HY41_CARD_TEXT,
   parallelHint: (top) => `0 = one at a time (Strata's default, the fastest for one user) · up to ${top}`,
   // hy4_flash.kv_format(): without --kv int8 where the engine has it, else fp16 (the AMD engine 0.1.95 refuses int8)
   kv: () => [["", "Strata's choice (int8, or fp16 where the engine has no int8)"], ["int8", "int8"], ["fp16", "fp16 (about 1.7 times int8)"]],
@@ -320,7 +362,7 @@ ENGINES.hy41 = {
   drafter: { ...NATIVE.drafter, label: "Drafting", overviewLabel: "Drafting", auto: "Strata's choice (on)", overviewAuto: "Strata's choice (on)",
     hint: "drafts several words per step; the answer stays the same · Strata turns it down itself where it does not pay" },
   readerChoice: true,
-  pictureHint: () => "on downloads the picture reader file with the model (1 GB) and lets Strata place it: on a card of 22 GB and "
+  pictureHint: () => "on downloads the picture reader file with the model (0.8 GB) and lets Strata place it: on a card of 22 GB and "
     + "more on the card, else on the CPU · on the card: about 2 GB of VRAM · on the CPU: no VRAM",
 };
 
@@ -409,7 +451,7 @@ export const VERSION_LABELS = { Q2_0: "Fastest", IQ2_XS: "Compact", IQ3_XXS: "Ba
   "Gyro-S": "Smallest", "Gyro-M": "Small memory",
   "SQ-64": "Flagship", "SQ-96": "High quality", "SQ-128": "Highest quality", "SQ-20": "Lossless", "SQ-15": "Flagship", "SQ-10": "Compact",
   NVFP4: "NVFP4 (Strata’s version)", "NVFP4-NVIDIA": "NVFP4 (NVIDIA’s version)", "NVFP4-QAD": "NVFP4 (NVIDIA, trained for FP4)",
-  // Hy4.1-Flash GGUF builds by AngelSlim (Strata 0.2.43), and the two of Hy4.0, which the app still names
+  // Hy4.1-Flash GGUF builds by AngelSlim (Strata 0.2.43; the others: plainLabel), and the two of Hy4.0, which the app still names
   IQ2_CH: "Compact", IQ2_AH: "Balanced", Q4_K_M: "Full quality",
   Q4_K_M_MTP_Q8_0: "Full model", Q4_K_M_MTP_Q8_0_Prune25: "Less RAM" };
 export const EDITIONS = { swift: "Swift 1.5", coder: "Coder", unsloth: "Unsloth", gyro: "Gyro" };
@@ -422,7 +464,7 @@ export function groupOf(row) {
   const text = `${row.family_title || ""} ${row.family || ""}`;
   if (row.family === "qwen4-35b-a3b") return { id: row.family, title: row.family_title || row.family };  // also "35B-A3B"
   if (/qwen3[._-]?6|35b[-_]?a3b/i.test(text)) return GROUPS[1];
-  if (["qwen", "swift", "coder", "unsloth", "gyro"].includes(row.family) || /qwen3[._-]?8|flash.next/i.test(row.family_title || "")) return GROUPS[0];
+  if (["qwen", "swift", "coder", "unsloth", "gyro", "nvfp4"].includes(row.family) || /qwen3[._-]?8|flash.next/i.test(row.family_title || "")) return GROUPS[0];
   return { id: row.family, title: row.family_title || row.family };
 }
 
@@ -436,6 +478,10 @@ export function plainLabel(row) {
   if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
     const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
     return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;
+  }
+  if (row.family === "hy4-flash") {  // Strata 0.2.45: named by who made the build, like the app; IQ3_XXS and IQ3_S are Flash-Next names too
+    if (/^GSQ-RCO-/.test(row.model || "")) return row.model.replace(/^GSQ-RCO-/, "GSQ-RCO · ");
+    if (["IQ2_M", "IQ3_XXS", "IQ3_S", "IQ4_XS"].includes(row.model)) return `Xylolabs · ${row.model}`;
   }
   if (row.model === "Q4_K_M" && row.family !== "hy4-flash") return row.model;  // Ornith's Q4_K_M is its smallest build
   return VERSION_LABELS[row.model] || row.model;
@@ -523,7 +569,7 @@ export function downloadGb(row, cfg) {
   if (!row.native || !Array.isArray(row.files) || !row.files.every((x) => typeof x.bytes === "number")) return row.download_gb;
   let files = row.files.filter((x) => cfg.vision !== "off" || !isPictureFile(x.name));
   if (engineOf(row).sidecar && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
-  if (row.hy41 && cfg.mtp === "off") files = files.filter((x) => !/-dfly/i.test(x.name));
+  if (row.hy41 && cfg.mtp === "off") files = files.filter((x) => !/dfly/i.test(x.name));
   const extra = row.option_files || {};
   if (nemochonkDrafts(row, cfg) && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
   if (glimmerDrafts(row, cfg) && extra.dflash && typeof extra.dflash.bytes === "number") files = [...files, extra.dflash];

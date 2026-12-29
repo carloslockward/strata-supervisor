@@ -419,6 +419,51 @@ class WebTest(unittest.TestCase):
         old = model_config.from_dict({"model": "SQ-64", "family": "hy4-flash"}, (Path("/models"),))
         self.assertEqual(self.app._hy41_launch(old), (old, None))
 
+    def test_hy41_keeps_the_older_picture_reader(self) -> None:
+        # Strata 0.2.45 offers a new reader file and its setup takes the old one when it is there: nothing is missing then
+        folder = self.hy41_app()
+        row = self.app._catalog_cache.get()["rows"][0]
+        row["files"][3] = {"name": "mmproj-Hy4.1-flash-Q8_0.gguf", "bytes": 784_523_840}
+        row["old_files"] = ["mmproj-Hy4.1-flash-bf16.gguf"]
+        for f in row["files"][:3]:
+            (folder / f["name"]).write_bytes(b"x")
+        cfg = model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash", "vision": "on"}, (Path("/models"),))
+        self.assertIsNotNone(self.app._hy41_launch(cfg)[1])
+        (folder / "mmproj-Hy4.1-flash-bf16.gguf").write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(cfg)[1])
+
+    def test_flash_and_qwen36_downloads_are_counted_by_their_pieces(self) -> None:
+        models = Path(self._tmp.name) / "Strata-data" / "models"
+        folder = models / "qwen36-UD-Q4_K_XL"
+        folder.mkdir(parents=True)
+        self.app.strata_models_dir = models
+        files = [{"name": "qwen36-UD-Q4_K_XL/m.gguf", "bytes": 1000, "vision": False}, {"name": "mmproj.gguf", "bytes": 50, "vision": True}]
+        rows = [{"family": "qwen36", "model": "UD-Q4_K_XL", "folder": "qwen36-UD-Q4_K_XL", "download_gb": 0.1, "download_files": files}]
+        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
+        for name, vision in (("on", "on"), ("off", "off")):
+            self.assertEqual(self.call("POST", f"/api/models/{name}", {"model": "UD-Q4_K_XL", "family": "qwen36", "vision": vision})[0], 200)
+        (folder / "m.gguf.part").write_bytes(b"x" * 1000)       # full length at once, two of ten pieces are there
+        (folder / "m.gguf.part.chunks").write_text(json.dumps({"v": 1, "total": 1000, "chunk": 100, "done": [[0, 1], [5, 6]]}))
+        size = self.app._download_size("on")
+        self.assertEqual((size["bytes"], size["total_bytes"], size["exact"], size["writing"]), (200, 1050, True, True))
+        self.assertEqual(self.app._download_size("off")["total_bytes"], 1000)
+        (models / "mmproj.gguf").write_bytes(b"x" * 50)         # beside the model's folder
+        self.assertEqual(self.app._download_size("on")["bytes"], 250)
+        rows[0]["download_files"] = None                         # no sizes: the folder, not exact
+        self.assertNotIn("exact", self.app._download_size("on"))
+
+    def test_hy41_keeps_the_main_card_first(self) -> None:
+        # Strata 0.2.45 starts two NVIDIA cards with the slower one first, whatever --gpu says
+        self.hy41_app()
+        make = lambda **v: model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash", **v}, (Path("/models"),))  # noqa: E731
+        two = {"gpu_roles": "0=helper,1=main", "extra_set": ["seed=1"]}
+        self.app.report.backend = "cuda"
+        self.assertEqual(self.app._hy41_launch(make(**two))[0].extra_set, ["seed=1", "CUDA_VISIBLE_DEVICES=1,0"])
+        self.assertEqual(self.app._hy41_launch(make(model_path="/models/hy", **two))[0].extra_set[-1], "CUDA_VISIBLE_DEVICES=1,0")
+        self.assertEqual(self.app._hy41_launch(make(gpu_roles="0=main,1=off"))[0].extra_set, [])
+        self.app.report.backend = "hip"
+        self.assertEqual(self.app._hy41_launch(make(**two))[0].extra_set, ["seed=1"])
+
     def test_hy41_plan_and_on_disk(self) -> None:
         folder = self.hy41_app()
         body = {"model": "IQ2_CH", "family": "hy4-flash", "vision": "on"}

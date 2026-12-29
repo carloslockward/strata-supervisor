@@ -110,16 +110,24 @@ TIER_MODES = ("", "A", "B", "C")
 TURBO_SSD_MODES = ("", "on")
 EXPERT_SKIP_MODES = ("", "off", "medium")
 EFFORT_MODES = ("", "off", "low", "high", "xhigh")
+# Strata 0.2.45 (strata_cli/launch/cmd.py). --kv-resident: how much of the context cache stays on the card, the rest in RAM
+# ("off": all of it on the card; runner.py passes it on for Qwen4, NemoChonk and Hy4.1-Flash). --kv-grow / --no-kv-grow: the
+# cache takes VRAM only as the context fills (Qwen4, NemoChonk). --vision-tokens: the most tokens one picture becomes, for
+# the models with a separate picture reader (run config "vision": Flash-Next, Qwen3.6/Ornith, Qwen4).
+KV_RESIDENT_MODES = ("", "off", "16k", "32k", "48k", "64k", "128k")
+KV_GROW_MODES = ("", "on", "off")
+MAX_VISION_TOKENS = 16384
 GLIMMER_EFFORT_MODES = ("", "low", "medium", "high", "xhigh")
 PLE_MODES = ("", "q4", "q8", "default", "bf16")
 LOOP_MODES = ("", "on", "off")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
-    QWEN4: ("effort", "ple", "loop"),
-    NEMOCHONK: ("effort",),
+    QWEN4: ("effort", "ple", "loop", "kv_resident", "kv_grow"),
+    NEMOCHONK: ("effort", "kv_resident", "kv_grow"),
     GLIMMER: ("effort",),
-    # Hy4.1-Flash (0.2.43): --resident-experts / --no-resident-experts, --expert-vram, --draft-tokens
-    HY4: ("hy4_resident_experts", "hy4_expert_vram_gib", "hy4_draft_tokens"),
+    # Hy4.1-Flash (0.2.43): --resident-experts / --no-resident-experts, --expert-vram, --draft-tokens; 0.2.45: --effort
+    # (hy4_flash.reasoning_level: off and high for every build, low and max for AngelSlim's only), --kv-resident
+    HY4: ("effort", "kv_resident", "hy4_resident_experts", "hy4_expert_vram_gib", "hy4_draft_tokens"),
 }
 FAMILY_TITLES = {HY4: "Hy4.1-Flash", LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B",
                  GLIMMER: "Muse-Glimmer 1.5 30B"}
@@ -176,8 +184,10 @@ class ModelConfig:
     turbo_ssd: str = ""
     expert_skip: str = ""
     cpu_coexec: int = 0
-    # Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B (effort only)
+    # Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B, Hy4.1-Flash and Muse-Glimmer 1.5 30B (effort only)
     effort: str = ""
+    kv_resident: str = ""
+    kv_grow: str = ""
     drafting: str = ""
     ple: str = ""
     loop: str = ""
@@ -185,6 +195,8 @@ class ModelConfig:
     hy4_resident_experts: str = ""
     hy4_expert_vram_gib: int = 0
     hy4_draft_tokens: int = 0
+    # The models with a separate picture reader (takes_vision_tokens); 0: Strata's choice
+    vision_tokens: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -212,13 +224,14 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
-                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop", "hy4_resident_experts"):
+                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop", "hy4_resident_experts",
+                 "kv_resident", "kv_grow"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
         setattr(cfg, name, value.strip() if name != "notes" else value)
     for name in ("parallel", "ram_budget_gib", "ling_vram_budget_gib", "ling_ram_budget_gib", "cpu_coexec",
-                 "hy4_expert_vram_gib", "hy4_draft_tokens"):
+                 "hy4_expert_vram_gib", "hy4_draft_tokens", "vision_tokens"):
         if not _is_int(getattr(cfg, name)):
             raise ConfigError(f"{name} must be a whole number.")
     for name in ("vram_reserve_mib", "vram_reserve_later_mib"):
@@ -291,6 +304,12 @@ def _family_options(cfg: ModelConfig) -> None:
         if cfg.family == HY4 and cfg.mtp == "off":
             raise ConfigError("Drafting is off, so there is no drafter to choose: leave the drafter empty or turn drafting on.")
     _one_of("ple", cfg.ple, PLE_MODES)
+    _one_of("kv_resident", cfg.kv_resident, KV_RESIDENT_MODES)
+    _one_of("kv_grow", cfg.kv_grow, KV_GROW_MODES)
+    if not 0 <= cfg.vision_tokens <= MAX_VISION_TOKENS:
+        raise ConfigError(f"vision_tokens must be 0 (Strata's choice) or 1 to {MAX_VISION_TOKENS}.")
+    if cfg.vision_tokens and not takes_vision_tokens(cfg):
+        raise ConfigError("vision_tokens is not for this model: its engine has its own picture reader; leave it 0.")
     _one_of("loop", cfg.loop, LOOP_MODES)
     for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
         if not 0 <= getattr(cfg, name) <= 4096:
@@ -301,7 +320,7 @@ def _family_options(cfg: ModelConfig) -> None:
     if not 0 <= cfg.hy4_draft_tokens <= 7:
         raise ConfigError("hy4_draft_tokens must be 0 (Strata's choice) or 1 to 7.")
     if cfg.family == HY4 and not is_hy41(cfg) and (cfg.drafting or any(getattr(cfg, n) for n in FAMILY_OPTIONS[HY4])):
-        raise ConfigError(f"The drafter and expert options are for Hy4.1-Flash only; leave them empty for {cfg.model}.")
+        raise ConfigError(f"The drafter, effort, cache and expert options are for Hy4.1-Flash only; leave them empty for {cfg.model}.")
     if not 0 <= cfg.cpu_coexec <= 64:
         raise ConfigError("cpu_coexec must be 0 (off) or 1 to 64 threads.")
     owners: dict[str, list[str]] = {}
@@ -362,6 +381,16 @@ def is_hy41(cfg: ModelConfig) -> bool:
     return cfg.family == HY4 and cfg.model.upper() not in HY4_STRATA_BUILDS
 
 
+def kv_resident_tokens(value: str) -> int:
+    """"32k" -> 32768, "off" -> 0 (all of the context cache on the card)."""
+    return 0 if value == "off" else int(value[:-1]) * 1024
+
+
+def takes_vision_tokens(cfg: ModelConfig) -> bool:
+    """`--vision-tokens` (Strata 0.2.45) reaches the picture reader of this family (runner.py derive_config, setup.py)."""
+    return cfg.family not in NATIVE_FAMILIES or cfg.family == QWEN4
+
+
 def own_kv_formats(cfg: ModelConfig) -> tuple[str, ...] | None:
     """The family's own KV formats (OWN_KV_FORMATS); None for the families on Flash-Next's engine."""
     if cfg.family == HY4 and not is_hy41(cfg):
@@ -374,9 +403,15 @@ def main_card(roles: str) -> str:
     return next((part.partition("=")[0] for part in roles.split(",") if part.endswith("=main")), "")
 
 
+def cards_main_first(roles: str) -> str:
+    """The cards that are on as `--gpu` takes them, the main card first ("0=helper,1=main" -> "1,0"); "" without roles."""
+    helpers = [part.partition("=")[0] for part in roles.split(",") if part.endswith("=helper")]
+    return ",".join([main_card(roles), *helpers]) if main_card(roles) else ""
+
+
 def hy41_setup_flags(cfg: ModelConfig) -> list[str]:
     """What Strata's setup needs to download a Hy4.1-Flash build for this config (setup.py install_hy4_flash_gguf). The
-    settings of the start itself come with the launch after it."""
+    settings of the start itself come with the launch after it, the second card too: setup plans for one."""
     flags = ["--family", cfg.family, "--model", cfg.model, "--vision", "no" if cfg.vision == "off" else "yes"]
     if cfg.mtp == "off":
         flags += ["--mtp", "off"]   # setup then leaves the DFly2.1 file out
@@ -413,6 +448,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # Strata's default is said by its name
         flags += ["--kv", "auto"]
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
+    if cfg.vision_tokens and cfg.vision != "off":
+        flags += ["--vision-tokens", str(cfg.vision_tokens)]
     if cfg.family in MTP_FLAG_FAMILIES:
         if cfg.mtp:
             flags += ["--mtp", cfg.mtp]  # the MTP sidecar file, NemoChonk's DMTP5 file; else Strata's default
@@ -429,10 +466,10 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # and since Strata 0.2.41 this engine takes it
         flags += ["--parallel", "1"]
     if is_hy41(cfg):
-        # The one exception to "roles only" (user, 2026-12-26): this engine runs on one card and refuses roles
-        # (strata_control/hy4_flash.py defaults())
-        if main_card(cfg.gpu_roles):
-            flags += ["--gpu", main_card(cfg.gpu_roles)]
+        # The one exception to "roles only" (user, 2026-12-26): Strata refuses roles for this engine and wants --gpu N or,
+        # since 0.2.45, --gpu N,M: the main card, then the one that lends its VRAM (strata_control/hy4_flash.py defaults())
+        if cfg.gpu_roles:
+            flags += ["--gpu", cards_main_first(cfg.gpu_roles)]
     elif cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
@@ -467,9 +504,20 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 
 def _family_flags(cfg: ModelConfig) -> list[str]:
-    """Ling-3.2-Air's, Qwen4-35B-A3B's, NemoChonk-Nano-95B-A7B's and Muse-Glimmer 1.5 30B's own `strata launch` flags, and the drafter
-    (DRAFTING_MODES); nothing for an empty option."""
+    """The families' own `strata launch` flags (FAMILY_OPTIONS) and the drafter (DRAFTING_MODES); nothing for an empty option."""
     flags: list[str] = []
+    if cfg.family == QWEN4:
+        # Works around a Strata bug (0.2.45, seen): `strata launch` takes --kv-resident and --kv-grow for Qwen4 and drops them
+        # without a word (runner.py derive_config() does not call apply_choices()); --set reaches the engine
+        if cfg.kv_resident:
+            flags += ["--set", f"kv-resident={kv_resident_tokens(cfg.kv_resident)}"]
+        if cfg.kv_grow:
+            flags += ["--set", "kv-grow=" if cfg.kv_grow == "on" else "kv-grow=off"]
+    else:
+        if cfg.kv_resident:
+            flags += ["--kv-resident", cfg.kv_resident]
+        if cfg.kv_grow:
+            flags += ["--kv-grow" if cfg.kv_grow == "on" else "--no-kv-grow"]
     if cfg.drafting and cfg.family in DRAFTING_MODES:
         flags += ["--drafting", cfg.drafting]  # DFlash2 or the draft layer by name; Strata fetches DFlash2's drafter once
     if cfg.family == LING:
@@ -498,6 +546,8 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
         if cfg.effort:
             flags += ["--effort", cfg.effort]
     elif is_hy41(cfg):
+        if cfg.effort:
+            flags += ["--effort", cfg.effort]
         if cfg.hy4_resident_experts:
             flags += ["--resident-experts" if cfg.hy4_resident_experts == "on" else "--no-resident-experts"]
         if cfg.hy4_expert_vram_gib:
@@ -513,7 +563,7 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
 def dumps(cfg: ModelConfig) -> str:
     """Flat TOML: strings, integers and one list of strings. Unset optional values are left out, and so are the
     options of one family (FAMILY_OPTIONS) while they are empty, so other configs' files do not grow."""
-    family_only = {n for names in FAMILY_OPTIONS.values() for n in names} | {"drafting"}
+    family_only = {n for names in FAMILY_OPTIONS.values() for n in names} | {"drafting", "vision_tokens"}
     lines = ["# Strata web UI settings for one model. Edit by hand or in the web UI; reload the page after a change."]
     for f in fields(ModelConfig):
         value = getattr(cfg, f.name)

@@ -39,6 +39,24 @@ function setHandler(node, type, fn) {
   node.__on[type] = fn;
 }
 
+/** "Strata info: text" in two parts: who says it and the rest; null for a text without a sender (core/messages.py). */
+export function senderOf(text) {
+  const m = /^(Strata (?:Supervisor )?(?:info|error):)(\s[\s\S]*)?$/.exec(text);
+  return m ? [m[1], m[2] || ""] : null;
+}
+
+/** A text as a node, its sender in italics (user, 2026-12-29). One node, so a flex or grid parent sees one item. */
+export function textNode(text) {
+  const parts = senderOf(text);
+  if (!parts) return document.createTextNode(text);
+  const node = document.createElement("span"), sender = document.createElement("em");
+  sender.textContent = parts[0];
+  node.append(sender, parts[1]);
+  return node;
+}
+
+const PLAIN_TEXT_TAGS = ["option", "textarea", "pre", "title"];   // no elements inside, or text to copy (Logs page)
+
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -48,7 +66,7 @@ export function el(tag, attrs = {}, ...children) {
   }
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    node.append(child instanceof Node ? child : PLAIN_TEXT_TAGS.includes(tag) ? document.createTextNode(String(child)) : textNode(String(child)));
   }
   return node;
 }

@@ -390,3 +390,10 @@ details.group > summary .sub { color: var(--muted); font-size: 12px; }
 .tiles.gpu-tiles { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); }
 .tile .fold-head .gpu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .fold-head > .grow { flex: 1 1 0; }
+
+/* Hy4.1-Flash's parked conversations in a config's row (dashboard), an empty line below the model */
+.row.with-parked { flex-wrap: wrap; row-gap: 18px; }
+.row.with-parked > .grow { flex-basis: 0; }
+.parked { flex: 0 0 100%; box-sizing: border-box; padding-left: 21px; }
+.parked .line { gap: 8px; }
+.parked em { font-size: 12px; }

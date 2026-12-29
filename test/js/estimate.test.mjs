@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { engineOf, kvChoices, maxParallel, parallelDefault, drafterFact, nemochonkDrafts, draftingOf, catalogRow, downloadGb, groupOf, ownFileNames, versionLabel, suggestName,
+import { byBackend, engineOf, kvChoices, maxParallel, parallelDefault, drafterFact, nemochonkDrafts, draftingOf, catalogRow, downloadGb, groupOf, ownFileNames, versionLabel, suggestName,
   FLASH_KV } from "../../app/frontend/js/catalog.js";
 import { parseRoles, defaultRoles, engineOrder, memoryEstimate, fitOf, ramEstimates, conversationCapGib, EST,
   PIN_HEADROOM_GIB } from "../../app/frontend/js/estimate.js";
@@ -42,7 +42,11 @@ test("engine kinds and what they allow", () => {
   assert.ok(kvChoices(qwen4, "cuda").some(([v]) => v === "fp8"));
   assert.equal(engineOf(inkling).cardLimit("cuda"), 4);
   assert.equal(engineOf(inkling).cardLimit("hip"), 2);
-  assert.equal(engineOf(q36).oneCard, true);
+  // Qwen3.6: a second card only on NVIDIA (Strata 0.2.45); the UI reads both rules by backend
+  const cards = (row, b) => [byBackend(engineOf(row).oneCard, b), engineOf(row).cardLimit(b)];
+  assert.deepEqual(cards(q36, "cuda"), [false, 2]);
+  assert.deepEqual(cards(q36, "hip"), [true, 1]);
+  assert.match(byBackend(engineOf(q36).cardsNote, "hip"), /one card only/);
   assert.equal(engineOf({ native: "ling32" }).oneCard, true);
   assert.equal(engineOf(inkling).oneCard, false);
 });
@@ -55,13 +59,15 @@ test("parallel limits: the build's own figure beats the engine's", () => {
   assert.equal(maxParallel({ ...flash, parallel_max: 2 }), 8);  // only native builds bring their own
 });
 
-test("Hy4.1-Flash (Strata 0.2.43): one card, formats and a drafter of its own; Hy4.0 keeps its rules", () => {
+test("Hy4.1-Flash (Strata 0.2.43): cards, formats and a drafter of its own; Hy4.0 keeps its rules", () => {
   setup();
   const hy41 = { family: "hy4-flash", model: "IQ2_CH", native: "hy4", hy41: true, parallel_max: null,
     files: [{ name: "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", bytes: 62e9 }, { name: "Hy4.1-flash-DFly2.1-Q8_0.gguf", bytes: 1e9 },
       { name: "mmproj-Hy4.1-flash-bf16.gguf", bytes: 2e9 }],
     native_fit: { mode: "near_resident_ssd", context: 131072, placement: { vram_gb: 12, ram_gb: 5, ssd_gb: 6 }, fit: { level: "tight", text: "wants about 64 GB" } } };
-  assert.equal(engineOf(hy41).oneCard, true);
+  // two NVIDIA or two AMD cards since Strata 0.2.45
+  assert.deepEqual(["cuda", "hip", "sycl"].map((b) => [byBackend(engineOf(hy41).oneCard, b), engineOf(hy41).cardLimit(b)]),
+    [[false, 2], [false, 2], [true, 1]]);
   assert.deepEqual(kvChoices(hy41, "cuda").map(([v]) => v), ["", "int8", "fp16"]);   // "": Strata takes what its engine can
   assert.equal(maxParallel(hy41), 16);
   assert.equal(parallelDefault(hy41), "one at a time");
@@ -73,6 +79,31 @@ test("Hy4.1-Flash (Strata 0.2.43): one card, formats and a drafter of its own; H
   const fit = fitOf({ family: "hy4-flash", model: "IQ2_CH" });
   assert.equal(fit.level, "slow");                 // Strata's own warning, not "fits"
   assert.match(fit.text, /wants about 64 GB/);
+});
+
+test("Hy4.1-Flash builds of Strata 0.2.45: names, and the drafter under its other name", () => {
+  const name = (model, family = "hy4-flash") => versionLabel({ family, family_title: "Tencent Hy4.1-Flash", model });
+  assert.equal(name("GSQ-RCO-IQ2_XXS"), "GSQ-RCO · IQ2_XXS");
+  assert.equal(name("IQ3_S"), "Xylolabs · IQ3_S");        // not Flash-Next's "High quality"
+  assert.equal(name("IQ2_CH"), "Compact");
+  assert.equal(versionLabel({ family: "qwen", family_title: "Qwen3.8-Flash-Next", model: "IQ3_S" }), "High quality");
+  const gsq = { family: "hy4-flash", model: "GSQ-RCO-IQ2_XXS", native: "hy4", hy41: true, files: [
+    { name: "Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf", bytes: 44e9 }, { name: "Hy4.1-flash-Engram-BF16.gguf", bytes: 127e9 },
+    { name: "dfly-Hy4.1-flash-Q8_0.gguf", bytes: 1e9 }, { name: "mmproj-Hy4.1-flash-Q8_0.gguf", bytes: 1e9 }] };
+  assert.equal(downloadGb(gsq, { vision: "off", mtp: "off" }), 171);
+  assert.deepEqual(ownFileNames(gsq), ["Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf"]);
+});
+
+test("Qwen3.6 with a second card: it holds experts, the RAM copy stays (Strata 0.2.45)", () => {
+  setup({ gpus: [{ index: 0, name: "a", vram_total_mib: 16384 }, { index: 1, name: "b", vram_total_mib: 8192 }] });
+  const cfg = { family: "qwen36", model: "UD-Q4_K_XL", context: "32k", kv: "", ram_mode: "normal", gpu_roles: "0=main,1=helper" };
+  assert.equal(memoryEstimate(cfg).onPeer, 0);            // AMD: no second card
+  state.status.checks.backend = "cuda";
+  const two = memoryEstimate(cfg), one = memoryEstimate({ ...cfg, gpu_roles: "0=main,1=off" });
+  assert.ok(two.onPeer > 7 && two.onPeer < 7.5);
+  assert.equal(one.onPeer, 0);
+  assert.equal(two.onCards, one.onCards);
+  assert.deepEqual(two.ramExperts, one.ramExperts);
 });
 
 test("drafter line of the overview", () => {
