@@ -258,9 +258,9 @@ The form adapts when you pick one:
 Strata 0.2.43 replaces Hy4.0 with Hy4.1-Flash: `IQ2_CH` "Compact", `IQ2_AH` "Balanced" and `Q4_K_M` "Full quality".
 Strata 0.2.45 adds ISTA-DASLab's `GSQ-RCO-IQ2_XXS`, `-IQ2_S`, `-Q2_K_XL` and `-Q3_K_S`, and Xylolabs' `IQ2_M`, `IQ3_XXS`,
 `IQ3_S` and `IQ4_XS`.
-`IQ2_CH` is tested on an AMD RX 7900 XTX with 45 GB of RAM for the container: about 5 to 6 tokens per second, 38 GB of RAM
-in use (Strata 0.2.44). The first start took 7.5 minutes, because Strata checks a 63 GB file once; the next one about
-3.5 minutes. With Strata 0.2.45 it also ran on NVIDIA with 30 GB of RAM for the container: 2 to 6 tokens per second on an RTX 3090
+`IQ2_CH` is tested on an AMD RX 7900 XTX with 45 GB of RAM for the container: about 6 to 7 tokens per second, 36 GB of RAM
+in use (Strata 0.2.45). The first start took 7.5 minutes (Strata 0.2.44), because Strata checks a 63 GB file once; later ones
+about 4 minutes. With Strata 0.2.45 it also ran on NVIDIA with 30 GB of RAM for the container: 2 to 6 tokens per second on an RTX 3090
 alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
 
 - **Size:** `IQ2_CH` is a download of about 128 GB, `Q4_K_M` about 170 GB. Strata also wants about 40 GB of free space to
@@ -275,8 +275,11 @@ alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
   only. Two AMD cards are not tested; with two unlike ones Strata 0.2.45 may compute on the slower one.
 - **Thinking effort** (section 2): off or high, for the first three builds also low and max; high by default. A request to
   the API can still ask for another level.
-- **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8` (AMD RX 7000 with
-  Strata 0.2.44, where a load with `int8` is refused). **Context:** 4K to 1M.
+- **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8`. AMD RX 7000 has it
+  since Strata 0.2.45. **Context:** 4K to 1M.
+- **Slower than usual?** Restart the container, then load this model first. Files of models loaded before can stay in the
+  container's memory cache; Strata's engine then takes less RAM and reads more from the SSD. In our test (AMD, 45 GB for the
+  container) that meant 2 instead of 6 to 7 tokens per second.
 - **Parallel requests:** 0 means one at a time, the fastest for one user. Up to 16.
 - **Drafting:** on by default with DFly2.1, a small extra file (0.9 GB) that comes with the download. You can choose the
   model's own draft layer instead, or switch drafting off.
@@ -601,3 +604,32 @@ Timeout"). The UI stops the model within 8 seconds; in tests it took about 4 sec
 | Unload did not finish | The banner names the state. Press Unload again. If it stays, restart the container. |
 | A model answers slowly | Compare "Only 0" with the split, and a RAM mode without SSD reads. The Overview shows how many experts are on the cards. |
 | The page says "web UI not reachable" | The browser lost the connection to the UI. If the container runs, open the browser console for the error and report it. |
+
+## 14. Tested models
+
+Loaded through the web UI and asked for a text answer, most of them also for a picture. With 32K context where nothing else is said. The speeds are tokens
+per second in short answers, one to three each: a rough guide, not a benchmark. "–" means not tested.
+
+- **NVIDIA:** Unraid server, image `cuda13`, RTX 3090 (24 GB) and RTX 5060 Ti (16 GB), 30 GB of RAM for the container, Strata
+  0.2.45 where no other version is given.
+- **AMD:** Linux PC, image `rocm-gfx110x`, RX 7900 XTX (24 GB), 45 GB of RAM for the container, files on a
+  USB SSD, Strata 0.2.45 where no other version is given in brackets.
+
+| Model | Build | RTX 3090 alone | RTX 3090 + RTX 5060 Ti | RX 7900 XTX | Pictures |
+| --- | --- | --- | --- | --- | --- |
+| Inkling-2-Mini | `SQ-10` | – | 68 | 97 to 146 | yes |
+| Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | – | 72 | 70 to 77 | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 73 to 79 | 103 to 116 | yes |
+| Qwen4-35B-A3B | `UD-IQ3_XXS` | – | 88 | 127 to 131 | yes |
+| Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 78 to 144 | yes |
+| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | uses the main card only | – | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | – | 85 | yes |
+| Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 6 to 7 | yes |
+| DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
+| Ling-3.2-Air | `SQ-96` | – | – | 1.7 to 1.8, with "RAM budget" 38 GiB | yes |
+| Qwen3.6-35B-A3B | `UD-Q4_K_XL` | 158 to 162 | 119 to 124 | works (0.2.17) | yes |
+| Qwen3.8-Flash-Next | `Q2_0` | – | works (0.2.9, 64K) | – | – |
+| Qwen3.8-Flash-Next Coder | `IQ1_M` | – | – | works (0.2.16) | – |
+
+Everything else in the list comes from Strata's own catalog and is not tested here: the other builds, the other image flavors, two AMD
+cards. Reports are welcome.

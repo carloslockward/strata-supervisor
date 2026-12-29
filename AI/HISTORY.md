@@ -145,6 +145,34 @@ picture (red circle, "58") described right, unload. 32K, pictures on.
 At least 7.9 GB of the server's RAM stayed free, the swap grew by 0.8 GB at most. The older Hy4.1 picture reader (`…-bf16.gguf`) was taken without a download.
 The update arrow works (Inkling, both files). Ling (engine 0.1.83, only three lines of its server code changed) not run, nor the eight new Hy4.1 builds (not on the disk).
 
+**AMD, same day:** Linux PC with RX 7900 XTX, image `rocm-gfx110x`, container 45 GB (`--memory-swap -1`), files on a USB SSD, all through
+the web UI: load, `17*23` → `391`, a longer text, the same kind of picture (red circle, "58") described right, unload. 32K, one card.
+
+| Config | Load | tok/s (short text, long text, picture) | Notes |
+| --- | --- | --- | --- |
+| Inkling `SQ-10` | 58 s | 146, 113, 97 | drafter on by Strata's measurement (1.25x) |
+| Inkling `UD-IQ1_S` | 61 s | 77, 73, 70 | right after its update by the arrow (both files, 38 s) |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 56 s | 120, 144, 78 | picture read on the card in 6.7 s |
+| Qwen4 `Compact` | 181 s | 113, 116, 103 | |
+| Qwen4 `UD-IQ3_XXS` | 341 s | 128, 131, 127 | |
+| NemoChonk `Compact` | 173 s | 85, 86, 85 | `vram_reserve_mib = 2048` |
+| Own GGUF Orca-Inkling as `SQ-15` | 53 s | 63, 62, – | pictures off |
+| Own GGUF Orca `IQ3_XXS` as `UD-IQ3_XXS` | 266 s | 8, 23, – | pictures off |
+| Hy4.1 `IQ2_CH`, after the models above | 247 s | 2.2, –, 2.3 | `--kv q8` by Strata's choice; RAM budget 27.0 GB, 2759 experts (5.85 GB) on the SSD |
+| Hy4.1, the same, first model after a container restart | 250 s | 6.2, –, 7.4 | RAM budget 33.3 GB, 1 expert on the SSD, 35.7 GB in RAM |
+| Ling `SQ-96`, "RAM budget" 38 | 148 s | 1.8, –, 1.7 | tier C: 18.01 GiB on the card, 36.15 GiB pinned, 41.67 GiB on the SSD; no MTP (Strata's choice) |
+
+Hy4.1's slow run: the budget counts the container's active file cache as used (8.7 GB of `active_file` read after the run, left by the models before);
+the restart cleared it. At least 17 GB of the PC's RAM stayed free. After a picture request the Hy4.1 engine log gets "native ERR image: 0 files
+for 1 image placeholders" about once a second until the unload: Strata's idle warm-up (`server.py` `_run_idle_warmup_once()`, new in 0.2.45)
+sends the last prompt again without its picture. The answers were right. DeepSeek, Qwen3.6 and Coder not run on AMD.
+
+Ling `SQ-96` without a "RAM budget" did not get ready: engine 0.1.83 planned 47.85 GiB of page-locked RAM ("RAM plan 50.34 of 50.68 GiB"), more than the
+container's limit of 45 GiB; the allocation stood at the limit and the load was cancelled after about 80 s (no OOM kill, RAM free again). On 2026-12-13
+(engine 0.1.73) it planned 39.64 GiB of 42.48. With "RAM budget" 38 in the form
+(`--ram-budget-gib`) it planned 35.15 GiB ("RAM plan 37.65 of 38.00 GiB") and ran, see the table; at least 17 GB of the PC's RAM stayed free. The "ERR image" lines came
+with Ling too.
+
 ## Section 15, earlier "Last check" entries
 
  Before that `v0.2.43` on 2026-12-26, against `v0.2.42` (sources of the tag compared for the points below; Hy4-Flash's builds replaced by Hy4.1-Flash GGUF builds, supported, section 6; retired builds that are installed load again (`own_size_names()` counts `legacy_models`); the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; catalog check: 109 → 106 models without a card (the three `SQ-*` builds gone), on NVIDIA 108 with the three Hy4.1 builds (`UkisAI-GSQ-RCO-Q2_K_XL` is hidden there by Strata, no kernels), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.95; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: Inkling `SQ-10` and the retired `UD-IQ1_S`, Qwen4 `UD-IQ3_XXS`, Muse-Glimmer `GSQ-RCO-IQ3_S` (one card) and NemoChonk `GSQ-RCO-IQ2_XXS`, each with chat, picture and unload; the update arrow works; no Hy4.1 build was downloaded or run).
