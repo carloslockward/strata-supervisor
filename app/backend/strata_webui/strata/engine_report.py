@@ -61,6 +61,11 @@ PATTERNS = {
     # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
     # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
     "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
+    # A second card as helper holds experts of its own (seen on 2026-12-29 with Strata 0.2.45); Strata's /metrics counts the main
+    # card only. Hy4.1-Flash: "HY4_FLASH_PEER_TIER dev=1 layers=11/41 moe=11.12GiB dense_tp=(...) ..."; Qwen3.6:
+    # "strata-q36: CUDA1: 5240 experts, 9.36 GiB on the second card (131 of 256 per layer, ...)"
+    "hy4_helper": re.compile(r"HY4_FLASH_PEER_TIER .*?\blayers=(\d+)/(\d+) moe=([\d.]+)GiB"),
+    "q36_helper": re.compile(r"strata-q36: CUDA\d+: (\d+) experts, ([\d.]+) GiB on the second card"),
 }
 MAX_LOG_BYTES = 16 * 1024 * 1024
 GIB_PER_MIB = 1 / 1024
@@ -108,6 +113,12 @@ def parse(lines: list[str]) -> dict:
             if key in ("sessions", "q36_sessions"):
                 out["sessions"] = int(m.group(1))
                 out["session_gib"] = float(m.group(2))
+            elif key == "hy4_helper":    # whole layers, every layer with the same number of experts
+                out["helper_experts_share"] = int(m.group(1)) / max(1, int(m.group(2)))
+                out["helper_experts_gib"] = float(m.group(3))
+            elif key == "q36_helper":
+                out["helper_experts"] = int(m.group(1))
+                out["helper_experts_gib"] = float(m.group(2))
             elif key == "q36_all_vram":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = 0.0

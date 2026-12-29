@@ -118,7 +118,36 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.45 (2026-12-29)
+
+Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23` → `391`, a
+picture (red circle, "58") described right, unload. 32K, pictures on.
+
+| Config | Cards | Load | tok/s (text, picture) | Notes |
+| --- | --- | --- | --- | --- |
+| Inkling `SQ-10` | both (Strata's choice) | 99 s | 69, 68 | drafter off by Strata's measurement |
+| Inkling `UD-IQ1_S` | both | 140 s | 73, 72 | no longer offered, still loads |
+| Qwen4 `UD-IQ3_XXS` | both (layer split) | 394 s | 88, 89 | run config written anew; no MTP on two cards, the same on 2026-12-25/26 |
+| Qwen4 `Compact` | both | 321 s | 79, 73 | no MTP |
+| Qwen4 `Compact` | 3090 | 95 to 111 s | 117 to 126, 141 | with MTP; `kv_resident = "16k"`: "KV streaming: 16384 of 32768 cells", only by `--set` |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 3090 | 90 s | 143, 136 | |
+| Muse-Glimmer, the same | both (`--gpus 2`) | 95 s | 104, 109 | first start on two cards |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | 3090 | 130 s | 141, 156 | reader on the card; `kv_grow = "on"`: "elastic KV (--kv-grow) ON" |
+| NemoChonk, the same | both, fresh run config | 154 s | 140 to 160 | `--peer-device 0` refused by the engine, 3090 alone |
+| Qwen3.6 `UD-Q4_K_XL` | 3090 | 50 s after the download | 162, 158 | 125 of 256 experts per layer on the card, all 18.75 GiB pinned |
+| Qwen3.6, the same | both (`--peer-device 1`) | 153 s | 124, 119 | 131 of 256 on the 5060 Ti (9.36 GiB), none on the CPU |
+| NemoChonk, the same | 3090, fresh run config | 156 s | 147, 158 | "Strata's choice" started without the DMTP5 drafter although its file is there and the probe says on (`dmtp5_default`); also with both cards; not slower |
+| DeepSeek `GSQ-RCO-IQ1_S` | both | 190 s | 1.0, 1.5 | no wrong picture message any more |
+| Hy4.1 `IQ2_CH` | 3090 | 206 s, again 123 s | 1.7, 5.9, again 1.8, 5.6 | pack made by the launch itself; RAM budget 18.4 GiB, rest from the SSD |
+| Hy4.1, the same | both, order swapped by Strata | 225 s | 16.2, 27.6 | 5060 Ti computed, 19.2 GiB of experts on the 3090 |
+| Hy4.1, the same | both, with our `CUDA_VISIBLE_DEVICES` | 228 s | 22.9, 31.5 | 3090 computes, 11.1 GiB of experts on the 5060 Ti |
+
+At least 7.9 GB of the server's RAM stayed free, the swap grew by 0.8 GB at most. The older Hy4.1 picture reader (`…-bf16.gguf`) was taken without a download.
+The update arrow works (Inkling, both files). Ling (engine 0.1.83, only three lines of its server code changed) not run, nor the eight new Hy4.1 builds (not on the disk).
+
 ## Section 15, earlier "Last check" entries
+
+ Before that `v0.2.43` on 2026-12-26, against `v0.2.42` (sources of the tag compared for the points below; Hy4-Flash's builds replaced by Hy4.1-Flash GGUF builds, supported, section 6; retired builds that are installed load again (`own_size_names()` counts `legacy_models`); the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; catalog check: 109 → 106 models without a card (the three `SQ-*` builds gone), on NVIDIA 108 with the three Hy4.1 builds (`UkisAI-GSQ-RCO-Q2_K_XL` is hidden there by Strata, no kernels), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.95; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: Inkling `SQ-10` and the retired `UD-IQ1_S`, Qwen4 `UD-IQ3_XXS`, Muse-Glimmer `GSQ-RCO-IQ3_S` (one card) and NemoChonk `GSQ-RCO-IQ2_XXS`, each with chat, picture and unload; the update arrow works; no Hy4.1 build was downloaded or run).
 
  Before that `v0.2.42` on 2026-12-24, against `v0.2.41` (sources of the tag compared for the points below; no new family, 5 more builds: ISTA-DASLab's GSQ-RCO GGUF builds of NemoChonk, section 6; NemoChonk engine packages for RX 9000 and Strix Halo on Linux; Muse-Glimmer's drafter word in `/metrics` is right now; streamed answers come as HTTP/1.1 chunks, the proxy passes them on (run against a stand-in); `strata launch` stops the model itself when a load is cancelled, our cancel fits unchanged; the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; catalog check: 104 → 109 models, names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.94; `strata install` and `UD-IQ1_S` still refused in the image; loads on two NVIDIA cards (2026-12-25): Inkling `SQ-10`, Qwen4 `UD-IQ3_XXS`, Muse-Glimmer `GSQ-RCO-IQ3_S` (one card) and NemoChonk `GSQ-RCO-IQ2_XXS` (section 6), each with chat, picture and unload; the update arrow works).
 

@@ -10,7 +10,7 @@
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, go, cardHead } from "../dom.js";
-import { DEFAULTS, ENGINES, FAMILY_OPTIONS, PLE_BF16_HINT, PLE_HINT, configEntry, engineOf } from "../catalog.js";
+import { DEFAULTS, EFFORT_HINT, ENGINES, FAMILY_OPTIONS, PLE_BF16_HINT, PLE_HINT, configEntry, engineOf } from "../catalog.js";
 import { defaultRoles } from "../estimate.js";
 import { renderPlan } from "../plan-view.js";
 import { deleteConfig, setCrumb, showView } from "../shell.js";
@@ -70,7 +70,8 @@ export function settingsForm(body, name, entry) {
     // 0.2.32), and the Coder has a drafter list of its own (0.2.32), so they are part of the key; so is whether DFlash2
     // can be chosen and Strata's line about it (0.2.33), which can differ between builds.
     const key = `${engine.id}|${row && row.family}|${row && row.reads_pictures}|${row && row.parallel_max}|${row && (row.ple_choices || []).join(",")}`
-      + `|${row && row.dflash2}|${row && row.dflash2_note}|${row && row.dflash2_hint}`;
+      + `|${row && row.dflash2}|${row && row.dflash2_note}|${row && row.dflash2_hint}`
+      + `|${row && (row.effort_levels || []).join(",")}`;
     if (key === syncedKey) return;
     syncedKey = key;
     ctx.row = row;
@@ -80,6 +81,7 @@ export function settingsForm(body, name, entry) {
     // The family's own options: only those of the chosen family are shown and sent (formConfig).
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== engine.id);
     syncPle(row);
+    syncEffort(row);
     ctx.cards.sync();
   };
 
@@ -98,6 +100,20 @@ export function settingsForm(body, name, entry) {
     label.querySelector("i").textContent = ple.value && !allowed.includes(ple.value)
       ? "this build does not take that table; choose Strata's choice"
       : allowed.includes("bf16") ? PLE_BF16_HINT : PLE_HINT;
+  }
+
+  /**
+   * Hy4.1-Flash's thinking effort: only the levels the chosen build knows (probe field effort_levels, Strata 0.2.45). A
+   * saved level it does not know stays selected with a note.
+   */
+  function syncEffort(row) {
+    const effort = (ctx.familyControls.hy41 || {}).effort;
+    const levels = row && row.effort_levels;
+    if (!effort || ctx.engine.id !== "hy41") return;
+    const known = (v) => !levels || !levels.length || levels.includes(v);
+    for (const o of effort.options) if (o.value) o.hidden = o.disabled = !known(o.value) && o.value !== effort.value;
+    effort.closest("label").querySelector("i").textContent = effort.value && !known(effort.value)
+      ? "this build knows only off and high; Strata takes high" : EFFORT_HINT;
   }
 
   /** The settings as the form shows them now, as /api/models/<name> takes them. */
@@ -159,6 +175,7 @@ export function settingsForm(body, name, entry) {
   ctx.run.wire();
   const pleControl = (ctx.familyControls.qwen4 || {}).ple;
   if (pleControl) pleControl.addEventListener("change", () => syncPle(ctx.row));
+  ctx.familyControls.hy41.effort.addEventListener("change", () => syncEffort(ctx.row));
   ctx.memory.wire();
   for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
   ctx.model.start();

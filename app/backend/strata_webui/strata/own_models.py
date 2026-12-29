@@ -18,8 +18,10 @@ IDENTIFY_TIMEOUT_S = 60.0  # measured about 1 s for an 85 GB folder (0.2.22); St
 SHARD = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
 
-# Files that lie beside a Hy4.1-Flash model (Strata 0.2.43): the picture reader and the DFly2.1 drafter
-HY41_COMPANION = re.compile(r"^(mmproj.*|.*dfly.*)\.gguf$", re.IGNORECASE)
+# Files that lie beside a Hy4.1-Flash model (Strata 0.2.43): the picture reader, the DFly2.1 drafter and, beside a model in
+# one file (ISTA-DASLab's GSQ-RCO, 0.2.45), the Engram table ("Hy4.1-flash-Engram-BF16.gguf", "ngram.gguf";
+# hy4_gguf.is_engram_gguf_name)
+HY41_COMPANION = re.compile(r"^(mmproj.*|.*dfly.*|(.*[-_.])?(ngram|engram)([-_.].*)?)\.gguf$", re.IGNORECASE)
 HY41_ARCHITECTURE = "hy_v4_flash"
 
 
@@ -31,7 +33,7 @@ def _is_hy41(path: Path) -> bool:
 
 
 def hy41_first_shard(folder: Path) -> Path | None:
-    """The first file of the Hy4.1-Flash model in a folder, beside its picture reader and drafter; None for any other
+    """The first file of the Hy4.1-Flash model in a folder, beside its picture reader, drafter and Engram table; None for any other
     folder, for a file, and when the folder holds several models."""
     if not folder.is_dir():
         return None

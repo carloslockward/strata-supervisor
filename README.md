@@ -196,6 +196,35 @@ checks them itself, as it does on its own port.
 
 To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 
+## Tested models
+
+Loaded through the web UI and asked for a text answer, most of them also for a picture. With 32K context where nothing else is said. The speeds are tokens
+per second in short answers, one or two each: a rough guide, not a benchmark. "–" means not tested.
+
+- **NVIDIA:** Unraid server, image `cuda13`, RTX 3090 (24 GB) and RTX 5060 Ti (16 GB), 30 GB of RAM for the container, Strata
+  0.2.45 where no other version is given.
+- **AMD:** Linux PC, image `rocm-gfx110x`, RX 7900 XTX (24 GB), 45 GB of RAM for the container, files on a
+  USB SSD, Strata version in brackets.
+
+| Model | Build | RTX 3090 alone | RTX 3090 + RTX 5060 Ti | RX 7900 XTX | Pictures |
+| --- | --- | --- | --- | --- | --- |
+| Inkling-2-Mini | `SQ-10` | – | 68 | works (0.2.29) | yes |
+| Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | – | 72 | 76 (0.2.21) | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 73 to 79 | 123 to 154 (0.2.33, 0.2.34) | yes |
+| Qwen4-35B-A3B | `UD-IQ3_XXS` | – | 88 | 143 (0.2.27) | yes |
+| Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 83 to 85 (0.2.38, 0.2.40) | yes |
+| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | uses the main card only | – | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | – | 78 (0.2.35) | yes |
+| Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 5 to 6 (0.2.44) | yes |
+| DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
+| Ling-3.2-Air | `SQ-96` | – | – | 0.2 to 0.3 (0.2.27) | yes |
+| Qwen3.6-35B-A3B | `UD-Q4_K_XL` | 158 to 162 | 119 to 124 | works (0.2.17) | yes |
+| Qwen3.8-Flash-Next | `Q2_0` | – | works (0.2.9, 64K) | – | – |
+| Qwen3.8-Flash-Next Coder | `IQ1_M` | – | – | works (0.2.16) | – |
+
+Everything else in the list comes from Strata's own catalog and is not tested here: the other builds, the other image flavors, two AMD
+cards. Reports are welcome.
+
 ## Known limitations
 
 - One image per Strata flavor is published: `cuda13`, `cuda12`, `rocm-gfx120x`, `rocm-gfx110x` and
@@ -204,24 +233,23 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - The UI depends on some internals of Strata (catalog, log lines, folder layout). A new Strata
   version may need an update of this project; the Strata version is pinned in the `Dockerfile`
   (`STRATA_VERSION`).
-- Qwen3.6-35B-A3B runs on one card only (Strata's own engine path for it); the form sets the other
-  cards to off. Tested locally on an RX 7900 XTX only.
+- Qwen3.6-35B-A3B runs on the main card (Strata's own engine path for it); on NVIDIA a second card can hold more of
+  the experts (Strata 0.2.45).
 - Inkling-2-Mini (Strata 0.2.19) runs on an engine of its own and can use several cards: up to 4 NVIDIA or 2 AMD
-  cards. Several cards are not tested yet.
-- Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card. Their own
-  settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
+  cards.
+- Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card, the one you choose
+  as main. With "Strata's choice" Strata decides: with two NVIDIA cards it split Qwen4 over both, which was slower in our
+  test. Their own settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
 - NemoChonk-Nano-95B-A7B (Strata 0.2.35) runs on an engine of its own. Strata offers it on NVIDIA and on AMD
   RX 7000 / RX 6000, since Strata 0.2.42 also on RX 9000 and Strix Halo (not tested). It runs on
-  one card plus RAM: in our test with two NVIDIA cards Strata 0.2.42 did not use the second one.
+  one card plus RAM: in our test with two NVIDIA cards Strata 0.2.45 did not use the second one.
 - Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
-  it answers one request at a time. Two cards are not tested yet.
+  it answers one request at a time.
 - DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and
   Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata
-  does not pass the effort on for this model and plans its memory for one request. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
-  with 45 GB of RAM and the files on a USB SSD).
-- Tencent Hy4.1-Flash (Strata 0.2.43) runs on an engine of its own, on one card plus RAM and SSD. It is a very big
-  download (128 GB and more), and Strata names 64 GB of RAM for the smallest build. Tested with that build (`IQ2_CH`)
-  on one RX 7900 XTX: about 5 to 6 tokens per second with 45 GB of RAM.
+  does not pass the effort on for this model and plans its memory for one request. It runs slowly on the cards tested here.
+- Tencent Hy4.1-Flash (Strata 0.2.43) runs on an engine of its own, on one card or two of the same make
+  plus RAM and SSD. It is a very big download (about 94 GB and more), and Strata names 48 to 128 GB of RAM.
   Builds of the older Hy4.0 (`SQ-64`, `SQ-96`, `SQ-128`) can no longer be downloaded; files already on disk stay in the list.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.
 - Tuning (`--tune`) is not offered.

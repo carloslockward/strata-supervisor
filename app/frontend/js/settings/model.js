@@ -219,7 +219,7 @@ export function modelSection(ctx) {
     if (r.installed) {
       return [badge("on disk", "ok"), ...lifecycleBadges(r).filter(Boolean),
         el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR),
-          r.offered === false ? ". " + oldText(r) : "", r.update ? (r.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
+          ...(r.offered === false ? [". ", oldText(r)] : []), ...(r.update ? [r.offered === false ? " " : ". ", UPDATE_TEXT] : []))];
     }
     const dl = downloadGb(r, ctx.formConfig());
     const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";

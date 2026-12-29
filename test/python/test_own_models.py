@@ -109,6 +109,16 @@ class OwnModelsTest(unittest.TestCase):
             cfg = mc.from_dict({"model": "IQ2_CH", "family": "hy4-flash", "model_path": str(folder)}, (Path(tmp),))
             flags = mc.to_flags(cfg)
             self.assertEqual(flags[flags.index("--model-path") + 1], str(first.resolve()))
+            # GSQ-RCO (0.2.45): one model file with its Engram table beside it, under either of its names
+            for engram in ("ngram.gguf", "Hy4.1-flash-Engram-BF16.gguf"):
+                gsq = Path(tmp) / engram
+                gsq.mkdir()
+                trunk = gsq / "Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf"
+                write_gguf(trunk, {"general.architecture": "hy_v4_flash"})
+                for name in (engram, "dfly-Hy4.1-flash-Q8_0.gguf", "mmproj-Hy4.1-flash-Q8_0.gguf"):
+                    write_gguf(gsq / name, {"general.architecture": "hy_v4_flash"})
+                self.assertEqual(own_models.hy41_first_shard(gsq), trunk)
+                self.assertEqual([own_models.describe_folder(gsq)[k] for k in ("error", "complete")], [None, True])
             # another family's folder with two models is still refused
             other = Path(tmp) / "two"
             other.mkdir()

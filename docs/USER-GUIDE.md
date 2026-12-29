@@ -195,9 +195,10 @@ the limit into account.
 Strata runs Qwen3.6-35B-A3B (versions `UD-Q4_K_XL`, `UD-Q6_K_XL`, `Q8_0`) on an engine of its own. Some settings
 work differently for it, and the form adapts when you pick it:
 
-- **One card only**, the main one. The other cards are set to **off**; helper is not offered. Strata can use a
-  second NVIDIA card as extra room for experts, but in Strata 0.2.22 the card roles come out the wrong way round
-  (the helper card computes, the main card only stores experts), so the UI leaves this out until Strata fixes it.
+- **Cards:** the main card runs the model. On NVIDIA a second card as **helper** can hold more of the experts (since
+  Strata 0.2.45; before, Strata swapped the two cards). That can be faster when only a small part of them fits on the main
+  card. RAM still holds a copy of all of them. Try both: with `UD-Q4_K_XL` an RTX 3090 alone wrote 162 tokens per second, with
+  an RTX 5060 Ti as helper 124. A new config starts on the main card only. On AMD it is one card.
 - **KV format** of its own: `fp32` (Strata's default), `fp16` (half the context cache) or `fp8` (a quarter).
 - **No RAM modes, no VRAM reserve.** The engine keeps every expert it can on the main card. When
   not all fit, it keeps a copy of every expert in RAM (page-locked, so swap does not help). The fit marker
@@ -255,16 +256,25 @@ The form adapts when you pick one:
 ### Tencent Hy4.1-Flash
 
 Strata 0.2.43 replaces Hy4.0 with Hy4.1-Flash: `IQ2_CH` "Compact", `IQ2_AH` "Balanced" and `Q4_K_M` "Full quality".
+Strata 0.2.45 adds ISTA-DASLab's `GSQ-RCO-IQ2_XXS`, `-IQ2_S`, `-Q2_K_XL` and `-Q3_K_S`, and Xylolabs' `IQ2_M`, `IQ3_XXS`,
+`IQ3_S` and `IQ4_XS`.
 `IQ2_CH` is tested on an AMD RX 7900 XTX with 45 GB of RAM for the container: about 5 to 6 tokens per second, 38 GB of RAM
-in use. The first start took 7.5 minutes, because Strata checks a 63 GB file once; the next one about 3.5 minutes. The
-two bigger builds are not tested.
+in use (Strata 0.2.44). The first start took 7.5 minutes, because Strata checks a 63 GB file once; the next one about
+3.5 minutes. With Strata 0.2.45 it also ran on NVIDIA with 30 GB of RAM for the container: 2 to 6 tokens per second on an RTX 3090
+alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
 
 - **Size:** `IQ2_CH` is a download of about 128 GB, `Q4_K_M` about 170 GB. Strata also wants about 40 GB of free space to
-  prepare the model. It names 64, 80 and 128 GB of RAM for the three builds; with less, more is read from the SSD, which is slow.
+  prepare the model. It names 64, 80 and 128 GB of RAM for these three builds; with less, more is read from the SSD, which is slow.
+  The GSQ-RCO builds are 44, 54, 59 and 69 GB (48, 64, 64 and 80 GB of RAM). They share one Engram table of 127 GB, so the first
+  of them is a download of about 173 GB or more, each further one only its own file.
 - **Loading** works like any other model. The first load downloads the files with Strata's setup and then starts the
   model. You can cancel it; the next load goes on where it stopped. **Check download** and **Plan** say how much is still
   missing, and show Strata's plan once the files are there.
-- **Card:** one card, the main one.
+- **Cards:** the main card, and since Strata 0.2.45 a second one as **helper** when both are NVIDIA or both AMD; it holds
+  more of the experts, which helps a lot when they do not fit into VRAM and RAM. Two at most. A new config starts on the main card
+  only. Two AMD cards are not tested; with two unlike ones Strata 0.2.45 may compute on the slower one.
+- **Thinking effort** (section 2): off or high, for the first three builds also low and max; high by default. A request to
+  the API can still ask for another level.
 - **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8` (AMD RX 7000 with
   Strata 0.2.44, where a load with `int8` is refused). **Context:** 4K to 1M.
 - **Parallel requests:** 0 means one at a time, the fastest for one user. Up to 16.
@@ -272,17 +282,34 @@ two bigger builds are not tested.
   model's own draft layer instead, or switch drafting off.
 - **Pictures:** Strata puts the picture reader on a card of 22 GB and more, else on the CPU. You can choose the place yourself.
 - **Advanced:** whether RAM holds a copy of every expert or only those the card does not hold, how much VRAM the experts
-  get, and how many tokens the drafter guesses.
+  get, how much of the context cache stays on the card (see "Settings of several models" below), and how many tokens the
+  drafter guesses.
+- **Parked conversations:** since Strata 0.2.45 the engine keeps earlier conversations on the SSD, up to 32 GB in
+  `/data/Strata-data/sessions/hy4-flash`. The Models page and the dashboard show their size and can delete them.
+  To switch that off, put `session-cache-dir=off` under **Advanced**.
 - **Dashboard:** while it runs, a line from Strata sums up where the experts are, the context cache and the drafter, and
   warns when another program takes VRAM.
 - **Your own files:** put both parts of one build into a folder under `/models`, the picture reader (`mmproj-…`) and the
-  drafter (`…DFly2.1…`) beside them, and choose the folder under **GGUF file**.
-- **Deleting:** the builds share their second part (63 GB). It is stored once, and deleting one build keeps it for the others.
+  drafter (`…DFly2.1…`) beside them, and choose the folder under **GGUF file**. A GSQ-RCO build is one file and needs its
+  Engram table (`Hy4.1-flash-Engram-BF16.gguf` or `ngram.gguf`) in the same folder.
+- **Deleting:** the builds share their second part (63 GB, Xylolabs' builds one of 36 GB). It is stored once, and deleting one build keeps it for the others. The Engram table
+  of the GSQ-RCO builds is a file of its own on the Models page: delete it only with the last of them.
+
+### Settings of several models
+
+New in Strata 0.2.45, under **Advanced**. Empty means Strata's choice.
+
+- **Tokens per picture** (Qwen3.8-Flash-Next, Qwen3.6, Ornith, Qwen4-35B-A3B): the most tokens one picture becomes. More, for
+  example 1024, helps with small print and takes longer, on the CPU most of all.
+- **Context cache on the card** (Qwen4-35B-A3B, NemoChonk, Hy4.1-Flash): keeps only so many tokens of the context cache on the
+  card and the rest in RAM. For long contexts on a small card; it can be slower.
+- **Growing context cache** (Qwen4-35B-A3B, NemoChonk): the cache takes VRAM only as the context fills.
 
 ### inclusionAI Ling-3.2-Air and Qwen4-35B-A3B
 
-Two more models on engine programs of their own (Strata 0.2.25 and 0.2.26). They run on **one card**, the main one;
-what does not fit there stays in RAM (and for Ling also on the SSD). Like Hy4-Flash and Inkling-2-Mini they have no
+Two more models on engine programs of their own (Strata 0.2.25 and 0.2.26). They run on **one card**, the main one,
+when you give the cards roles. With "Strata's choice" Strata decides: with an RTX 3090 and an RTX 5060 Ti it split Qwen4 over both
+and left the drafter off (`Compact`: 73 to 79 tokens per second, on the RTX 3090 alone 117 to 142). What does not fit on the card stays in RAM (and for Ling also on the SSD). Like Hy4-Flash and Inkling-2-Mini they have no
 RAM modes and no VRAM reserve, and all builds of one model are in one folder
 (`/data/Strata-data/models/ling-3.2-air` or `.../qwen4-35b-a3b`).
 
@@ -362,8 +389,8 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   ISTA-DASLab's GGUF builds, which Strata recommends: `GSQ-RCO-IQ3_S` (40.0 GB, the best of them), `-IQ3_XXS` (37.0 GB),
   `-IQ2_S` (34.1 GB), `-IQ2_XS` (31.1 GB) and `-IQ2_XXS` (28.1 GB, the smallest). The drafter and the picture reader are
   the same files for all builds. The picture reader
-  (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 40 GB, else on the
-  card; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
+  (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 24 GB, else on the
+  card (up to Strata 0.2.44 under 40 GB); **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
   the experts get about 4 GB less VRAM; on the CPU it takes about 2 GB of RAM. A
   folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default). It answers
   one request at a time.
@@ -383,10 +410,9 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   lets the engine fill the card almost completely. If the card also drives a display or other programs use it, set
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
 - **Cards:** use one, the strongest; a new config starts on the main card only. Strata means to use a second NVIDIA card
-  when the whole model fits in the video memory of both, but in our test with Strata 0.2.42 (RTX 3090 and RTX 5060 Ti) it
-  did not: with both cards on, the model ran on the weaker one alone (about 80 instead of 124 tokens per second) and kept
-  the rest in RAM. If you have an older config with two cards or "Strata's choice", set it to the strongest card ("Only 0"
-  if that is card 0).
+  when the whole model fits in the video memory of both, but in our tests with Strata 0.2.42 and 0.2.45 (RTX 3090 and
+  RTX 5060 Ti) it did not: the model ran on one card alone and kept the rest in RAM. Since 0.2.45 that is the main card, so make
+  the strongest card the main one.
 
 ### Meta Muse-Glimmer 1.5 30B
 
@@ -415,7 +441,8 @@ it fits, and there are no RAM modes and no VRAM reserve. All its builds are in o
   the API can still ask for another level.
 - **Parallel requests:** up to 64 on one card, one at a time by default. Each one needs room for its own context.
 - **Cards:** a new config starts on the main card only. A second card as helper splits the model over both by their
-  memory, for the bigger builds; the main card holds the last part and the drafter. With two cards it answers one
+  memory, for the bigger builds; a build that fits on one card is faster there (`GSQ-RCO-IQ3_S`: 143 tokens per second on an
+  RTX 3090, 104 with an RTX 5060 Ti as helper). The main card holds the last part and the drafter. With two cards it answers one
   request at a time. Two at most. Strata's figures in the list and on the model page are for one card.
 
 ### DeepSeek-V4.1-Flash-1214
