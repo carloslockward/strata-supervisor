@@ -3,6 +3,33 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.2.0.1] - 2026-12-30
+
+Built on Strata `0.2.46`. Fork build of upstream v1.2.0 with on-demand loading.
+
+- [BUG] Fixed an issue where turning off growing context cache for Qwen4 on AMD cards did not take effect.
+- [BUG] Fixed an issue where the chat view jumped while answers streamed or pictures loaded.
+- [BUG] Fixed an issue where Inkling-2-Mini SQ-20 files were not recognized as belonging to their build.
+- [NEW] Added a Downloads page for model downloads and file updates.
+- [NEW] Model files can now be downloaded without loading the model.
+- [NEW] Downloads and updates can be queued, moved, paused, cancelled, retried, and removed.
+- [NEW] Cancelling a download can delete what was downloaded or keep it for the next try.
+- [NEW] The download queue warns when the data disk does not have enough free space.
+- [NEW] A download or update can wait until the loaded model is unloaded when it would touch the same files.
+- [NEW] The sidebar, top bar, dashboard, Models page, and config pages show download and update progress.
+- [NEW] The Models page can search by model, file, or config.
+- [NEW] The Models page marks builds whose download was left unfinished.
+- [NEW] Qwen4 Unsloth builds now show when a newer published file is available.
+- [NEW] Updating a Qwen4 Unsloth file keeps the old file working until the new one is checked, and restores it if the update is interrupted.
+- [NEW] The Model configs page now uses the same groups, search, folding, and drag-and-drop as the dashboard.
+- [NEW] The chat shows how full the context is with a ring beside New chat.
+- [NEW] Qwen4 launch errors on AMD cards now explain that growing context cache may be the cause.
+- [NEW] On-demand loading (off by default): with ON_DEMAND=1, a request for a model that is not loaded loads it first, and a model unused for KEEP_ALIVE unloads again.
+- [NEW] New settings for on-demand loading: Keep loaded for (KEEP_ALIVE), Unload when unused (IDLE_UNLOAD), Load timeout (LOAD_TIMEOUT), and Max queued requests (MAX_QUEUE).
+- [NEW] The web UI port serves a llama.cpp-style model list and load/unload routes, so OpenWebUI's llama.cpp connection shows the loaded model with a green dot and Eject.
+- [NEW] The dashboard shows the idle countdown, requests in use, and requests waiting for a load under the loaded model.
+- [BUG] A status timeout while a model stops is no longer shown as a Strata error, and a finished unload is logged.
+
 ## [v1.2.0] - 2026-12-30
 
 Built on Strata `0.2.46`.
