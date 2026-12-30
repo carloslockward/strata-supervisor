@@ -50,7 +50,8 @@ class Hy41Test(unittest.TestCase):
         self.assertEqual(self.flags(effort="off", kv_resident="32k")[-4:], ["--kv-resident", "32k", "--effort", "off"])
         q4 = lambda **v: mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", vision="on", **v))  # noqa: E731
         # Qwen4: by --set, `strata launch` drops the two named flags there (Strata 0.2.45)
-        self.assertEqual(q4(kv_resident="16k", kv_grow="off")[-4:], ["--set", "kv-resident=16384", "--set", "kv-grow=off"])
+        self.assertEqual(q4(kv_resident="16k", kv_grow="off")[-6:],
+                         ["--set", "kv-resident=16384", "--set", "kv-grow=off", "--set", "STRATA_HIP_VMM=0"])
         self.assertEqual(q4(kv_resident="off", kv_grow="on")[-4:], ["--set", "kv-resident=0", "--set", "kv-grow="])
         nemo = lambda **v: mc.to_flags(cfg(model="Ultra", family="nemochonk", **v))  # noqa: E731
         self.assertIn("--no-kv-grow", nemo(kv_grow="off"))
@@ -780,6 +781,11 @@ def gguf_files(build=None):
     if build == "GSQ-RCO-Q4_K_S":
         out["ple_bf16"] = ("Qwen4-35B-A3B-ngram-BF16.gguf", 41, "h")
     return out
+GGUF_QUANTS = {"UD-IQ3_XXS": {}, "UD-Q8_K_XL": {"revision": "252c8a4e"}}
+GGUF_SHARD1_ALT = {"UD-IQ3_XXS": ((15, "e1"), (15, "e0")), "UD-Q8_K_XL": ((18, "e35"),)}
+def gguf_shard1_pins(build=None):
+    first = gguf_files(build)["shard1"]
+    return [first] + [(first[0], size, sha) for size, sha in GGUF_SHARD1_ALT.get(build, ())]
 def gguf_files_of(vision=True, mtp=False, build=None):
     files = gguf_files(build)
     return [files[r][0] for r in ["shard1", "shard2"] + (["mmproj"] if vision else [])]
@@ -952,6 +958,10 @@ class ProbeTest(unittest.TestCase):
                          {"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 11, "hint": "v3 may run slower on this PC."})
         self.assertIsNone(q4["Balanced"]["tier_update"])        # installed, no update
         self.assertIsNone(q4["UD-IQ3_XXS"]["tier_update"])
+        # Strata 0.2.46: earlier published files of Unsloth's builds, told apart by size and SHA-256
+        self.assertEqual(q4["UD-IQ3_XXS"]["shard1_pins"], {"file": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+                                                           "pins": [[17, "e"], [15, "e1"], [15, "e0"]], "newer": True})
+        self.assertIsNone(q4["Compact"]["shard1_pins"])
         self.assertIsNone(rows["inkling-2-mini"]["tier_update"])
         # Strata 0.2.31: UkisAI's shard does not carry the build id, so the probe names it
         self.assertEqual(q4["UkisAI-GSQ-RCO-IQ2_S"]["build_files"], ["Swift-Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"])

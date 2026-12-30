@@ -372,6 +372,13 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   Qwen4 engine first when needed, downloads v3 next to v2, checks it, puts it in place and deletes v2 last. If anything
   fails, v2 keeps working. A bar under the file shows the download and then the check. On AMD cards where v3 no longer
   fits the card, Strata adds "v3 may run slower on this PC."; then it is your choice.
+- **Newer files of Unsloth's Qwen4 builds** (since Strata 0.2.46): Unsloth published most of its `UD-` builds again
+  ("Dynamic v3.5"). A file you downloaded earlier keeps working, and Strata loads it as before. Its config shows
+  "update available", and on the Models page the file has the green download arrow. The update downloads the whole model
+  file (17.3 GB for `UD-IQ3_XXS`), checks it, deletes the old file last and prepares the new one for the engine. If the
+  download fails or the container stops meanwhile, the old file comes back. The next try goes on where the download
+  stopped, if Strata picks the same download source again (it takes the faster of two each time). It needs free space for the new file and for the file Strata makes from it, about twice the model file; the
+  page says so when there is too little. `UD-Q8_K_XL` has no update yet: Strata still downloads the earlier file for it.
 - **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.34): Strata runs `Compact`, `Balanced` and `Ultra` on its
   main engine on every card (NVIDIA since Strata 0.2.32, AMD since 0.2.34), also with several requests at once. For
   that Strata converts the build once from the files on the disk into the folder `main/<build>` beside them (about

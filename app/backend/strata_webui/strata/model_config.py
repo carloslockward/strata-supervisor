@@ -513,6 +513,10 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--set", f"kv-resident={kv_resident_tokens(cfg.kv_resident)}"]
         if cfg.kv_grow:
             flags += ["--set", "kv-grow=" if cfg.kv_grow == "on" else "kv-grow=off"]
+        if cfg.kv_grow == "off":
+            # On AMD Strata's server puts --kv-grow back for Compact, Balanced and Ultra (serve/qwen4_kind.py extra_args(), 0.2.46,
+            # seen). The engine's own switch for the memory it needs then turns it off; only the AMD engine reads this variable.
+            flags += ["--set", "STRATA_HIP_VMM=0"]
     else:
         if cfg.kv_resident:
             flags += ["--kv-resident", cfg.kv_resident]

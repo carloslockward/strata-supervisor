@@ -15,11 +15,11 @@ from pathlib import Path
 
 from .core.commands import run_command
 from .core.logbuf import log  # printed and kept for the web UI's Logs page
-from .core.messages import supervisor_error
+from .core.messages import supervisor_error, supervisor_info
 from .core.ownership import Owner, owner_from_env
 from .host.gpus import source_for_backend
 from .host.startup import Paths, Report, run_checks
-from .strata import model_config
+from .strata import model_config, model_files
 from .strata.launcher import Launcher
 from .strata.placeholder import Placeholder
 from .web import api, changelog, server
@@ -66,6 +66,13 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         owner = owner_from_env(env)
     except ValueError:
         owner = Owner(99, 100)  # already reported by the start checks
+
+    try:   # before anything can load: an update of a model file that a stop of the container cut off (model_files.py)
+        for path, result in model_files.settle_all(paths.data / "Strata-data" / "models"):
+            supervisor_info(f"The update of {path.name} was cut off: " + (
+                "the old file is back and keeps working." if result == "restored" else "the newer file was complete and is in place."))
+    except OSError as exc:
+        supervisor_error(f"An update of a model file that was cut off could not be cleaned up ({exc}).")
 
     placeholder = Placeholder(report.port)
     if not placeholder.hold():

@@ -125,6 +125,21 @@ def _with_old_reader(files: list[dict], row: dict, folder: Path | None) -> list[
             if is_picture_file(f.get("name")) and not (folder / str(f["name"])).is_file() else f for f in files]
 
 
+def _with_older_shard(files: list[dict], row: dict, folder: Path | None) -> list[dict]:
+    """Qwen4's Unsloth builds: the size of an earlier published shard 1 that is on disk whole (catalog `shard1_pins`) in place
+    of the one Strata downloads now. Strata uses the old file as it is, so the count would never reach its total."""
+    pins = row.get("shard1_pins")
+    if not pins or folder is None:
+        return files
+    path = folder / str(pins["file"])
+    if path.with_name(path.name + ".part").exists() or not path.is_file():
+        return files
+    size = path.stat().st_size
+    if not any(size == p[0] for p in pins["pins"]):
+        return files
+    return [{**f, "bytes": size} if f.get("name") == pins["file"] else f for f in files]
+
+
 @dataclass
 class AppState:
     """Everything the API needs. Built once by the supervisor."""
@@ -199,8 +214,9 @@ class AppState:
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")
+            state["launch_note"] = self.launcher.launch_note(active)
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_note=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         if state["download"] is not None:
             # read along with the download bar, not on its own (user, 2026-12-13): no polling of the disk otherwise
@@ -336,7 +352,7 @@ class AppState:
             files = [f for f in row["files"] if isinstance(f, dict) and isinstance(f.get("bytes"), int)
                      and (cfg.vision != "off" or not is_picture_file(f.get("name", "")))]
             files = _with_options(files, {**row, "installed": False} if self._set_up_again else row, cfg)
-            files = _with_old_reader(files, row, folder)
+            files = _with_older_shard(_with_old_reader(files, row, folder), row, folder)
             if not files:
                 return None
             names = [str(f["name"]) for f in files]
@@ -457,7 +473,7 @@ class AppState:
         if catalog.get("error"):   # the probe could not read Strata's list (catalog.py)
             catalog = {**catalog, "error": strata_error(catalog["error"], key="catalog")}
         if catalog.get("rows"):
-            catalog = {**catalog, "rows": [self._hy41_on_disk(self._with_dmtp5_on_disk(r)) for r in catalog["rows"]]}
+            catalog = {**catalog, "rows": [self._with_revision(self._hy41_on_disk(self._with_dmtp5_on_disk(r))) for r in catalog["rows"]]}
         trained = self._trained_cache.get()
         if trained and catalog.get("rows"):
             # The truth for a downloaded model is its file's header; the catalog's figure stays for the others.
@@ -490,6 +506,20 @@ class AppState:
             return row
         return {**row, "dmtp5_on_disk": on_disk}
 
+    def _older_shard(self, row: dict) -> Path | None:
+        """The shard 1 on disk of an Unsloth build of Qwen4 when its maker has published a newer one (catalog
+        `shard1_pins`, Strata 0.2.46), else None. Not asked: the row's `installed`. Strata says that only while the build
+        has run settings, and the start checks remove those when a new image brings another engine (host/startup.py)."""
+        pins = row.get("shard1_pins")
+        if not pins or not pins.get("newer") or self.strata_models_dir is None:
+            return None
+        path = self.strata_models_dir / str(row.get("folder") or "") / str(pins["file"])
+        return path if model_files.older_revision(path, pins["pins"]) else None
+
+    def _with_revision(self, row: dict) -> dict:
+        """`update` for such a build: Strata uses the older file and does not mark it. Other rows unchanged."""
+        return {**row, "update": True} if self._older_shard(row) else row
+
     def model_files(self) -> dict:
         """The Models page: Strata's downloads and the own GGUF folders with their sizes."""
         if self.strata_models_dir is None:
@@ -519,6 +549,7 @@ class AppState:
         out["error"] = maybe(strata_error, run["error"], "install")
         if run["label"] and not run["running"] and run["exit_code"] == 0:
             done = (f"Strata's update finished: {run['label']} is the v3 file now." if run.get("what") == "tier"
+                    else f"The update finished: {run['label']} is the newer file now." if run.get("what") == "revision"
                     else f"Strata's setup finished: the newer file for {run['label']} is downloaded.")
             supervisor_info(done, key=f"install-done-{run['started']}")
         return out
@@ -527,7 +558,9 @@ class AppState:
         """Mark the files an older Strata wrote that an installed build still uses although Strata has a newer one
         (catalog row `update`, its `old_files`; Inkling-2-Mini's 0.2.22 SQ-20 and picture reader). Such an entry gets
         `update` with the build to run Strata's setup for, and Strata's and our text about it."""
-        rows = [r for r in self._catalog_cache.get().get("rows") or [] if r.get("update") and r.get("installed")]
+        listed = self._catalog_cache.get().get("rows") or []
+        rows = [r for r in listed if r.get("update") and r.get("installed")]
+        older = {str(path): r for r in listed if (path := self._older_shard(r))}
         on_disk = {e["name"] for e in entries if e["kind"] != "partial"}   # a file still downloading is not used yet
 
         def same_role(name: str, file: str) -> bool:
@@ -536,6 +569,14 @@ class AppState:
         for entry in entries:
             folder, _, file = entry["name"].partition("/")
             if not file:
+                continue
+            newer = older.get(str(entry.get("path")))
+            if newer is not None and entry["kind"] == "file":
+                # an Unsloth GGUF of Qwen4: same name as the newer file, Strata says nothing about it, so only our words
+                text = model_files.REVISION_UPDATE_TEXT.format(gb=f"{newer['shard1_pins']['pins'][0][0] / 1e9:.1f}")
+                entry["update"] = {
+                    "family": newer["family"], "model": newer["model"], "vision": False, "revision": True, "strata": None,
+                    "supervisor": supervisor_info(text, key=f"update-{entry['name']}")}
                 continue
             tier = next((r for r in rows if isinstance(r.get("tier_update"), dict) and r["tier_update"].get("file") == file
                          and str(r.get("folder") or "").lower() == folder.lower()), None)
@@ -574,10 +615,42 @@ class AppState:
             supervisor_info(f"Running Strata's strata models update for {up['family']} {up['model']} to get the v3 file.")
             return {"updating": entry["name"]}
         folder = entry["name"].partition("/")[0]
+        if up.get("revision"):
+            vision = any(e["kind"] == "file" and e["name"].startswith(folder + "/") and is_picture_file(e["name"]) for e in found["strata"])
+            self._update_revision(entry, up, vision)
+            return {"updating": entry["name"]}
         vision = up["vision"] or any(e["name"].startswith(folder + "/") and "vision" in e["name"].lower() for e in found["strata"])
         self.launcher.install(entry["name"], up["family"], up["model"], vision)
         supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
         return {"updating": entry["name"]}
+
+    def _update_revision(self, entry: dict, up: dict, vision: bool) -> None:
+        """Get the newer file of an Unsloth GGUF of Qwen4. Setup keeps an older one it finds, so the file is set aside
+        under another name while setup downloads the new one; when setup has ended, the old one is deleted, or comes
+        back if the new one is not there whole and checked. Setup itself makes the build's trunk view again (it knows
+        its source by the SHA-256)."""
+        path = Path(entry["path"])
+        row = next(r for r in self._catalog_cache.get()["rows"] if r["family"] == up["family"] and r["model"] == up["model"])
+        trunk = path.parent / str((row.get("gguf_made") or {}).get("trunk") or "")
+        # beside the old files: the new one and, where the build has a trunk view, the new view (written whole first)
+        part = path.with_name(path.name + ".part")
+        need = row["shard1_pins"]["pins"][0][0] + (trunk.stat().st_size if trunk.is_file() else 0) + GIB
+        need -= model_files.part_bytes(part) if part.is_file() else 0
+        free = shutil.disk_usage(path.parent).free
+        if free < need:
+            raise mc.ConfigError(f"The update needs {need / 1e9:.1f} GB of free space beside the old file, {free / 1e9:.1f} GB are free.")
+
+        def settle() -> None:
+            try:
+                if model_files.settle_aside(path) == "restored":
+                    supervisor_info(f"The update did not finish: {entry['name']} is the old file again and keeps working.")
+            except OSError as exc:
+                supervisor_error(f"The old file of {entry['name']} could not be put back or deleted ({exc}). "
+                                 "The next start of the container tries again.")
+
+        self.launcher.install(entry["name"], up["family"], up["model"], vision, what="revision",
+                              before=lambda: model_files.set_aside(path), after=settle)
+        supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
 
     def delete_model_file(self, body: dict) -> dict:
         """Delete one entry of the Models page. Refused while a model is loaded, loading or unloading."""
@@ -795,9 +868,9 @@ class AppState:
         return {"exit_code": code, "plan": None,
                 "text": strata_error(stdout.strip()[-4000:] or f"strata launch --plan ended with exit code {code}.")}
 
-    def _launch_note(self, line: str, family: str) -> str | None:
+    def _launch_note(self, line: str, family: str, kv_grow: str) -> str | None:
         """Our words under a line of `strata launch`; logged once per load, although Strata writes the line twice."""
-        note = launch_notes.explain(line, family)
+        note = launch_notes.explain(line, family, kv_grow)
         return supervisor_info(note, "launch-note") if note else None
 
     def load(self, name: str) -> dict:
@@ -809,7 +882,8 @@ class AppState:
         set_up_again = self._runs_setup_again(cfg)
         maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
         self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, before=lambda: self._rotate_engine_log(name),
-                            explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else ""))
+                            explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else "",
+                                                                   cfg.kv_grow))
         if setup_flags is not None:
             supervisor_info(f"Strata's setup downloads and prepares {cfg.family} {cfg.model} first, then the model starts.")
         self._set_up_again = set_up_again

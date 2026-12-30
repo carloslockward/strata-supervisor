@@ -37,6 +37,16 @@ SUPERVISOR_UPDATE_TEXT = "Update will re-run the setup for it."
 STRATA_TIER_UPDATE_TEXT = ("Update available: v3 ({gb} GB). The v2 file you have keeps working until the new one is "
                            "downloaded and checked; it is deleted last.")
 SUPERVISOR_TIER_UPDATE_TEXT = "Update runs Strata's command strata models update for it."
+# Our own words for an Unsloth GGUF of Qwen4-35B-A3B whose maker has published a newer file (Strata 0.2.46, "Dynamic
+# v3.5"): Strata downloads the newer one for a new install, but says nothing about an older one on the disk.
+REVISION_UPDATE_TEXT = ("Update available: Unsloth has published a newer file of this model ({gb} GB). The one you have keeps "
+                        "working. If you update, the new file is downloaded and checked, then the old one is deleted. If anything "
+                        "goes wrong before that, the old one stays.")
+
+
+# The old file while its update runs (set_aside()): "<file>.before-update", its mark "<file>.before-update.done"
+ASIDE_SUFFIX = ".before-update"
+_SHA256_MARK = re.compile(r"\bsha256 ([0-9a-f]{64})\b")
 
 
 class FileError(ValueError):
@@ -139,6 +149,80 @@ def being_written(folder: Path, names: list[str], now: float | None = None) -> b
     return False
 
 
+def _mark_of(path: Path) -> Path:
+    return path.with_name(path.name + ".done")
+
+
+def _marked_sha256(path: Path) -> str | None:
+    """The SHA-256 Strata wrote into a file's finish mark after checking it; None without one."""
+    try:
+        found = _SHA256_MARK.search(_mark_of(path).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    return found.group(1) if found else None
+
+
+def older_revision(path: Path, pins: list) -> bool:
+    """Is this file an earlier published one than pins[0] ([bytes, SHA-256], the one Strata downloads now)? By Strata's
+    finish mark, for some builds have the same size in both; without a SHA-256 in the mark by the size. Only a file
+    Strata knows: anything else is not called old."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    sha = _marked_sha256(path)
+    if sha is not None:
+        return sha != pins[0][1] and any(sha == p[1] for p in pins[1:])
+    return size != pins[0][0] and any(size == p[0] for p in pins[1:])
+
+
+def set_aside(path: Path) -> None:
+    """Give a model file another name in its folder, so Strata's setup downloads the newer file of the same name."""
+    aside = path.with_name(path.name + ASIDE_SUFFIX)
+    os.replace(path, aside)
+    if _mark_of(path).exists():
+        os.replace(_mark_of(path), _mark_of(aside))
+
+
+def settle_aside(path: Path) -> str | None:
+    """End an update begun with set_aside(): "updated" when the new file is there and Strata has checked it (its mark
+    has the SHA-256), then the old one is deleted; else "restored", the old one is back under its name. None when there
+    was nothing to settle. May be called again after a stop at any point."""
+    aside = path.with_name(path.name + ASIDE_SUFFIX)
+    if not aside.exists():                                 # at most its mark is left, from a stop between two steps
+        if _mark_of(aside).exists():
+            if path.exists() and not _mark_of(path).exists():
+                os.replace(_mark_of(aside), _mark_of(path))
+            else:
+                _mark_of(aside).unlink()
+        return None
+    if path.exists() and _marked_sha256(path) is not None:
+        aside.unlink()
+        _mark_of(aside).unlink(missing_ok=True)
+        return "updated"
+    os.replace(aside, path)
+    if _mark_of(aside).exists():
+        os.replace(_mark_of(aside), _mark_of(path))
+    elif not _mark_of(path).exists():
+        # Strata takes a file without a mark for unfinished while a .part lies beside it (setup.py qwen4_gguf_have)
+        for suffix in (".part", ".part.chunks", ".part.src"):
+            path.with_name(path.name + suffix).unlink(missing_ok=True)
+    return "restored"
+
+
+def settle_all(models_dir: Path) -> list[tuple[Path, str]]:
+    """At the start: settle the updates a stop of the container cut off. Returns the files and what became of them."""
+    out = []
+    for folder in (p for p in _children(models_dir) if p.is_dir() and not p.is_symlink()):
+        names = {p.name.removesuffix(".done").removesuffix(ASIDE_SUFFIX) for p in _children(folder)
+                 if p.name.removesuffix(".done").endswith(ASIDE_SUFFIX)}
+        for name in sorted(names):
+            result = settle_aside(folder / name)
+            if result:
+                out.append((folder / name, result))
+    return out
+
+
 def _holds_strata_files(path: Path) -> bool:
     """A folder of a family with an engine program of its own: listed file by file. Found by its name (models/<family>)
     or by a .strata file in it; Inkling-2-Mini's GGUF builds with pictures off leave only .gguf files there."""
@@ -184,6 +268,8 @@ def _base_name(name: str) -> str:
         if name.endswith(suffix) and len(name) > len(suffix):
             name = name[: -len(suffix)]
             break
+    if name.endswith(ASIDE_SUFFIX):       # the old file while its update runs, also with its own .done mark
+        return name[: -len(ASIDE_SUFFIX)]
     piece = _PIECE.match(name)
     if piece:
         return piece.group(1)
@@ -217,6 +303,7 @@ def _partial_entry(folder: Path, name: str, helpers: list[Path]) -> dict:
     parts: every part and the .joining file), deleted together. Its size is what the files take on the disk: a .part file
     is written in pieces at their own offsets, so its length soon is nearly the whole file's, with holes. Its path is the file it becomes, which
     is not there yet: the part being fetched changes while it runs, and delete() finds the entry by its path."""
+    helpers = [p for p in helpers if ASIDE_SUFFIX not in p.name]   # the old file of a running update is not the download
     sizes = [_size(p) for p in helpers]
     return {"name": name, "path": str(folder / name), "kind": "partial",
             "size_bytes": sum(min(s, _disk_bytes(p, s)) for (s, _), p in zip(sizes, helpers)),
