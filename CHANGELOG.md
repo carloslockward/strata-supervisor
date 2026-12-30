@@ -3,6 +3,28 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.2.0] - 2026-12-30
+
+Built on Strata `0.2.46`.
+
+- [BUG] Fixed an issue where turning off growing context cache for Qwen4 on AMD cards did not take effect.
+- [BUG] Fixed an issue where the chat view jumped while answers streamed or pictures loaded.
+- [BUG] Fixed an issue where Inkling-2-Mini SQ-20 files were not recognized as belonging to their build.
+- [NEW] Added a Downloads page for model downloads and file updates.
+- [NEW] Model files can now be downloaded without loading the model.
+- [NEW] Downloads and updates can be queued, moved, paused, cancelled, retried, and removed.
+- [NEW] Cancelling a download can delete what was downloaded or keep it for the next try.
+- [NEW] The download queue warns when the data disk does not have enough free space.
+- [NEW] A download or update can wait until the loaded model is unloaded when it would touch the same files.
+- [NEW] The sidebar, top bar, dashboard, Models page, and config pages show download and update progress.
+- [NEW] The Models page can search by model, file, or config.
+- [NEW] The Models page marks builds whose download was left unfinished.
+- [NEW] Qwen4 Unsloth builds now show when a newer published file is available.
+- [NEW] Updating a Qwen4 Unsloth file keeps the old file working until the new one is checked, and restores it if the update is interrupted.
+- [NEW] The Model configs page now uses the same groups, search, folding, and drag-and-drop as the dashboard.
+- [NEW] The chat shows how full the context is with a ring beside New chat.
+- [NEW] Qwen4 launch errors on AMD cards now explain that growing context cache may be the cause.
+
 ## [v1.1.11] - 2026-12-29
 
 Built on Strata `0.2.45`.
