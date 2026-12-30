@@ -248,6 +248,23 @@ def build_files(kind, model):
         return [mod.gguf_files(model)["shard1"][0]]
     except Exception:
         return []
+def shard1_pins(kind, model):
+    # Qwen4-35B-A3B's Unsloth builds (Strata 0.2.46): every published shard 1 Strata accepts, [bytes, SHA-256], the one
+    # it downloads first (qwen4_family.gguf_shard1_pins). Same file name for all; Strata uses an older one as it is and
+    # does not call it old. "newer": the first one is a really newer file (Dynamic v3.5) than the others: not for a
+    # build that stays on an earlier revision of its own (UD-Q8_K_XL, whose other pin is the newer one).
+    if kind != "qwen4":
+        return None
+    mod = family_module(kind)
+    try:
+        if not mod.is_gguf_build(model) or not mod.GGUF_SHARD1_ALT.get(model):
+            return None
+        pins = mod.gguf_shard1_pins(model)
+        quant = mod.GGUF_QUANTS[model]
+        return {"file": pins[0][0], "pins": [[int(p[1]), str(p[2])] for p in pins],
+                "newer": not quant.get("revision") and not quant.get("repo")}
+    except Exception:
+        return None
 def tier_update(kind, model, size, nfit):
     # Qwen4-35B-A3B Compact and Balanced (Strata 0.2.30): an installed .strata v2 file has update_available when the
     # v3 file is out. v3 has the same local name (qwen4_family.MODEL_FILES, told apart by size), so it is not an old
@@ -460,6 +477,7 @@ for fam in cat.strata.model_table(hw):
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "tier_update": tier_update(kind, size.get("model"), size, nfit),
+            "shard1_pins": shard1_pins(kind, size.get("model")),
             "build_files": build_files(kind, size.get("model")),
             "shared_dirs": shared_dirs(kind),
             # whether `strata launch` takes this build: Strata's own name lookup (Catalog.resolve), asked only for a

@@ -165,6 +165,8 @@ class _Launch:
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
     what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
     progress: dict | None = None   # tier_update(): Strata's last figures (install_state())
+    after: Callable[[], None] | None = None   # install(): run when setup has ended; the run counts as running until then
+    settled: bool = False
     explain: Callable[[str], str | None] | None = None   # start(): our words under a line of Strata's (launch_notes.py)
 
 
@@ -369,13 +371,17 @@ class Launcher:
 
     def install_running(self) -> bool:
         install = self._install
-        return install is not None and install.process.poll() is None
+        return install is not None and (install.process.poll() is None or (install.after is not None and not install.settled))
 
-    def install(self, label: str, family: str, model: str, vision: bool) -> None:
+    def install(self, label: str, family: str, model: str, vision: bool, *, what: str = "setup",
+                before: Callable[[], None] | None = None, after: Callable[[], None] | None = None) -> None:
         """Run Strata's setup again for one installed model, in the background. That is how Strata gets a newer file
         of a model ("re-run setup for it", strata_cli/launch/screens.py): setup checks the files under their current
         names and downloads what is missing (inkling_family.files_of). Only while nothing is loaded, loading or
         unloading; a load waits for it in turn.
+
+        `before` runs once nothing else can start any more, `after` when setup has ended, however it ended (or could not
+        start): the newer file of the same name (api._update_revision()).
 
         Not `strata install`: in Strata's Docker image (0.2.24) it looks for setup.py in STRATA_INSTALL_DIR
         (/data/install), where there is none, and stops with "this folder has no installer (setup.py)". So setup.py
@@ -396,11 +402,15 @@ class Launcher:
             self._output = self._install_output
             self._output_label = f"update of {label}"
             try:
+                if before:
+                    before()
                 process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                            text=True, errors="replace", env=env, cwd=str(terminal), start_new_session=True)
             except OSError as exc:
+                if after:
+                    after()
                 raise LaunchError(f"Could not start Strata's setup: {exc}") from exc
-            install = _Launch(label, process, self._clock())
+            install = _Launch(label, process, self._clock(), what=what, after=after)
             self._install = install
         threading.Thread(target=self._follow, args=(install, self._install_output, "Strata's setup"), daemon=True).start()
 
@@ -485,7 +495,7 @@ class Launcher:
         install = self._install
         if install is None:
             return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": [], "what": None}
-        return {"label": install.name, "started": install.started, "running": install.process.poll() is None, "exit_code": install.exit_code,
+        return {"label": install.name, "started": install.started, "running": self.install_running(), "exit_code": install.exit_code,
                 "error": install.error, "lines": list(self._install_output)[-40:], "what": install.what,
                 "progress": install.progress if install.what == "tier" else setup_progress(list(self._install_output)[-20:])}
 
@@ -509,6 +519,11 @@ class Launcher:
         out.append(f"[{what} ended with exit code {launch.exit_code}]")
         if launch.exit_code and not self._busy:   # an unload cancels with SIGINT: no error then
             launch.error = failure_message(list(out), launch.exit_code, what)
+        if launch.after:
+            try:
+                launch.after()
+            finally:
+                launch.settled = True
 
     def tick(self) -> None:
         """Called about once a second: take the API port back when nothing serves on it any more.

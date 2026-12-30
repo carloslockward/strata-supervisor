@@ -144,6 +144,11 @@ def main() -> int:
         if os.environ.get("FAKE_INSTALL_RESULT") == "failed":
             say("\n  [X]  The download did not check out.")
             return 1
+        if os.environ.get("FAKE_INSTALL_FILE"):   # "<path>|<SHA-256>": the file setup downloads, with its finish mark
+            path, sha = os.environ["FAKE_INSTALL_FILE"].split("|")
+            with open(path, "w", encoding="utf-8") as new, open(path + ".done", "w", encoding="utf-8") as mark:
+                new.write("newer file")
+                mark.write(f"sha256 {sha}")
         say("Setup finished.")
         return 0
     if args[:2] == ["runtime", "status"]:

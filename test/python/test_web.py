@@ -452,6 +452,66 @@ class WebTest(unittest.TestCase):
         rows[0]["download_files"] = None                         # no sizes: the folder, not exact
         self.assertNotIn("exact", self.app._download_size("on"))
 
+    def revision_app(self, new_bytes: int = 10) -> Path:
+        """An installed Unsloth build of Qwen4 with the file published before the one Strata downloads now."""
+        root = Path(self._tmp.name)
+        self.app.strata_models_dir = root / "Strata-data" / "models"
+        folder = self.app.strata_models_dir / "qwen4-35b-a3b"
+        folder.mkdir(parents=True)
+        (folder / "m.gguf").write_bytes(b"old")
+        (folder / "m.gguf.done").write_text(f"sha256 {'a' * 64}")
+        rows = [{"family": "qwen4-35b-a3b", "model": "UD-IQ3_XXS", "folder": "qwen4-35b-a3b", "native": "qwen4", "installed": True,
+                 "update": False, "download_gb": 0.1, "files": [{"name": "m.gguf", "bytes": new_bytes}], "old_files": [],
+                 "shard1_pins": {"file": "m.gguf", "pins": [[new_bytes, "b" * 64], [3, "a" * 64]], "newer": True}}]
+        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
+        self.app.launcher._python, self.app.launcher._setup_py = Path(sys.executable), FAKE
+        return folder
+
+    def update_revision(self, folder: Path) -> dict:
+        self.assertEqual(self.call("POST", "/api/model-files/update", {"path": str(folder / "m.gguf")})[0], 200)
+        deadline = time.monotonic() + 10
+        while self.app.launcher.install_running() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return self.call("GET", "/api/model-files")[1]
+
+    def test_newer_file_of_the_same_name(self) -> None:
+        folder = self.revision_app()
+        self.assertTrue(self.app.models()["catalog"]["rows"][0]["update"])
+        entry = self.call("GET", "/api/model-files")[1]["strata"][0]
+        self.assertTrue(entry["update"]["revision"])
+        self.assertTrue(entry["update"]["supervisor"].startswith("Strata Supervisor info: Update available: Unsloth"))
+        self.app.launcher._env["FAKE_INSTALL_FILE"] = f"{folder / 'm.gguf'}|{'b' * 64}"
+        found = self.update_revision(folder)
+        self.assertEqual((found["update_run"]["exit_code"], found["update_run"]["what"]), (0, "revision"))
+        self.assertNotIn("update", found["strata"][0])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["m.gguf", "m.gguf.done"])
+        self.assertEqual((folder / "m.gguf").read_text(), "newer file")
+        self.assertFalse(self.app.models()["catalog"]["rows"][0]["update"])
+
+    def test_newer_file_that_fails_keeps_the_old_one(self) -> None:
+        folder = self.revision_app()
+        self.app.launcher._env["FAKE_INSTALL_RESULT"] = "failed"
+        found = self.update_revision(folder)
+        self.assertEqual(found["update_run"]["error"], "Strata error: The download did not check out.")
+        self.assertTrue(found["strata"][0]["update"]["revision"])       # still offered
+        self.assertEqual((folder / "m.gguf").read_bytes(), b"old")
+
+    def test_newer_file_without_room_is_refused(self) -> None:
+        folder = self.revision_app(new_bytes=10**18)
+        status, body = self.call("POST", "/api/model-files/update", {"path": str(folder / "m.gguf")})
+        self.assertEqual(status, 400)
+        self.assertIn("free space", body["error"])
+        self.assertEqual((folder / "m.gguf").read_bytes(), b"old")
+
+    def test_older_file_counts_as_whole(self) -> None:
+        # Strata 0.2.46 uses the older file as it is: with the new file's size the bar would stop short of 100 %
+        folder = self.revision_app()
+        self.assertEqual(self.call("POST", "/api/models/q", {"model": "UD-IQ3_XXS", "family": "qwen4-35b-a3b"})[0], 200)
+        size = self.app._download_size("q")
+        self.assertEqual((size["bytes"], size["total_bytes"]), (3, 3))
+        (folder / "m.gguf").unlink()
+        self.assertEqual(self.app._download_size("q")["total_bytes"], 10)
+
     def test_hy41_keeps_the_main_card_first(self) -> None:
         # Strata 0.2.45 starts two NVIDIA cards with the slower one first, whatever --gpu says
         self.hy41_app()

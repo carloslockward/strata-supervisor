@@ -46,6 +46,8 @@ export function modelFilesPage(focus = null) {
 
   const updateRunning = () => Boolean(data && data.update_run && data.update_run.running);
   const updatingNow = (entry) => updateRunning() && data.update_run.label === entry.name;
+  // a download that stands still; the running update of a file of the same name has its bar instead
+  const unfinished = (entry) => entry.kind === "partial" && !updatingNow(entry);
   /** Why the buttons are greyed, or "": a model is loaded, the folder is read-only, or Strata's setup is updating files. */
   function blockedText(readOnly = "") {
     const m = state.status && state.status.model;
@@ -76,6 +78,7 @@ export function modelFilesPage(focus = null) {
     const text = u.tier
       ? `${u.strata}\n\n${u.supervisor}\n\nUpdate ${u.family} ${u.model} to the v3 file now? Strata updates its Qwen4 engine first `
         + `when needed, downloads v3 next to ${entry.name}, checks it and puts it in place; the v2 file is deleted last.`
+      : u.revision ? `${u.supervisor}\n\nUpdate ${u.family} ${u.model} now?`
       : `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
         + `file; ${entry.name} stays until you delete it.`;
     if (!confirm(text)) return;
@@ -185,7 +188,7 @@ export function modelFilesPage(focus = null) {
           e.update ? updateProgress(e) : null),
         used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
         !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
-        e.kind === "partial" ? badge("download not finished", "warn") : null,
+        unfinished(e) ? badge("download not finished", "warn") : null,
         e.hard_linked ? badge("hard-linked", "warn") : null,
         e.kind === "link" ? badge("link", "warn") : null,
         badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
@@ -252,7 +255,7 @@ export function modelFilesPage(focus = null) {
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
         entries.some((e) => updatingNow(e)) ? badge(updateLabel(true), "ok")
           : entries.some((e) => e.update) ? badge(updateLabel(false), "ok") : null,
-        entries.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+        entries.some(unfinished) ? badge("download not finished", "warn") : null,
         badge(gib(sizeOf(entries) / GIB), "plain")),
       ...(isFolded ? [] : body)];
   }
@@ -293,7 +296,7 @@ export function modelFilesPage(focus = null) {
         el("div", { class: "sub mono" }, own.map((e) => splitName(e.name)[1]).join(", ")),
         upd ? updateInfo(upd) : null,
         upd ? updateProgress(upd) : null),
-      own.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+      own.some(unfinished) ? badge("download not finished", "warn") : null,
       offeredBadge(row),
       used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
       badge(gib(sizeOf(own) / GIB), "plain"),

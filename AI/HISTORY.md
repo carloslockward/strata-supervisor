@@ -118,6 +118,28 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.46 (2026-12-30)
+
+Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23`, a short text, a
+picture (red circle, "58") described right by all, unload.
+
+| Config | Load | tok/s (text, picture) | Notes |
+| --- | --- | --- | --- |
+| Qwen4 `UD-IQ3_XXS`, file of 2026-12-04 | not timed | 87, 81 | taken without a download; answer to `17*23` not kept |
+| Qwen4 `UD-IQ3_XXS`, newer file ("v3.5") | 216 s | 187, 192 | Strata took the 3090 alone here, both cards for the older file: not a comparison of the files |
+| Qwen4 `Compact` | 145 s | 74, 81 | |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 94 s | 121, 103 | drafter on (`draft=1`) |
+| Qwen3.6 `UD-Q4_K_XL` | 157 s | 116, 116 | both cards |
+| Inkling `SQ-10` | 139 s | 68, 67 | |
+| Inkling `UD-IQ1_S` | 158 s | 71, 71 | no longer offered, still loads; answer to `17*23` not kept |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | 131 s | 152, 156 | |
+
+**The update of the Qwen4 file:** container restarted about 25 s into the download: the old file and its mark were back. Second try: Strata measured
+ModelScope as faster than Hugging Face and started anew; download, check, trunk view and pack took 11 minutes, the old file was deleted last, the mark went away.
+The update arrow of Inkling (both files, 1.2 GB) works as before. Not run: DeepSeek, Hy4.1, Ling, NemoChonk `Compact`, the own GGUF folders, the AMD engines (0.1.98).
+
+**The check of `v0.2.45`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.45` on 2026-12-29, against `v0.2.44` (sources of the tag compared for the points below; eight more Hy4.1-Flash builds, two cards, thinking effort and a new picture reader for it, section 6; `--vision-tokens`, `--kv-resident`, `--kv-grow`; `apply_cards()` puts the main card first for engines without a layer split, so Qwen3.6 can use a second card; NemoChonk reads pictures on the card from 24 GB; the image sets `STRATA_NO_AUTO_UPDATE=1`, so engine hot fixes come with a new image only; catalog check: 106 models without a card, 109 → 117 with the Hy4.1 builds shown (`STRATA_HY4_GGUF_SHOW=1`), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.97; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.45").
+
 ## Section 15, loads with Strata 0.2.45 (2026-12-29)
 
 Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23` → `391`, a
