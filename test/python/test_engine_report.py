@@ -114,5 +114,27 @@ class ContainerUsageTest(unittest.TestCase):
             self.assertEqual(memory.container_usage(root), {"anon": 100, "shmem": 600, "file_cache": 400})
 
 
+class Strata0247Test(unittest.TestCase):
+    def test_nemochonk_pool_with_elastic_memory(self) -> None:
+        # seen on the server, Strata 0.2.46
+        line = ("[ncx] experts: POOL 9266 exact-size hot slots + 128 scratch x 1.92 MiB (14.61 GiB VRAM, elastic VMM), pinned RAM 22.54 GiB, "
+                "pageable RAM 0.00 GiB, seeded 9266 hot experts in 61.2s")
+        found = engine_report.parse([line])
+        self.assertEqual((found["vram_experts_gib"], found["ram_experts_gib"]), (14.61, 22.54))
+
+    def test_nemochonk_on_two_cards(self) -> None:
+        found = engine_report.parse(["[ncx] experts: PEER EP-2 (host-staged), GPU0 8.49 GiB (37.7% of bytes, heat share 0.261, target 0.25) + GPU1 14.04 GiB; "
+                                     "room was 17.23 / 14.07 GiB; load 81.7s"])
+        self.assertEqual((found["vram_experts_gib"], found["ram_experts_gib"]), (22.53, 0.0))
+        found = engine_report.parse(["[ncx] experts: PEER-POOL (host-staged), GPU1 14.04 GiB (4000 experts) + GPU0 POOL 9.10 GiB (2900 hot + 128 scratch) "
+                                     "+ pinned RAM 19.50 GiB + pageable RAM 0.00 GiB"])
+        self.assertEqual((found["vram_experts_gib"], found["ram_experts_gib"]), (23.14, 19.5))
+
+    def test_hy41_program_names(self) -> None:
+        for program in ("strata-hy4", "strata-hy4-gguf"):
+            found = engine_report.parse([f"[strata] 2026-12-30 18:00:00 engine started: /x/{program} --native m.gguf --expert-vram 12.5 --kv int8"])
+            self.assertEqual(found["native_vram_cap_gib"], 12.5)
+
+
 if __name__ == "__main__":
     unittest.main()

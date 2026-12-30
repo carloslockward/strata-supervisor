@@ -118,6 +118,31 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.47 (2026-12-30)
+
+Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, three sentences and `17*23` → `391`, a
+picture (red square) described right by all, unload. 32K, pictures on, if not said otherwise.
+
+| Config | Cards | Load | tok/s (text, picture) | Notes |
+| --- | --- | --- | --- | --- |
+| Own GGUF Orca `UD-IQ3_XXS`, RAM budget 20 | both | about 5 min | – | `--resident-budget-gib 20` arrives, "RAM budget 19.57 GiB … the rest are read from the files"; chat not timed |
+| Qwen3.6 `UD-Q4_K_XL`, `expert-vram=8` | 3090 | 77 s | 131, 155 | 6.88 GiB of experts on the card |
+| Qwen4 `Compact` | both (Strata's choice) | 98 s | 89, 78 | |
+| Qwen4 `Compact` | 3090 | 61 s | 98, 124 | "SSD tier … up to 32768 MiB, kept across restarts" |
+| Qwen4 `UD-IQ3_XXS` | 3090 (Strata's choice) | 81 s | 233, 273 | |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 3090 | 51 s | 107, 130 | |
+| Inkling `SQ-10`, `UD-IQ1_S` | both | 102 s, 111 s | 68, 68 and 71, 70 | |
+| DeepSeek `GSQ-RCO-IQ1_S` | both | 121 s | –, 1.3 | first answer cut off by the test after 180 s |
+| NemoChonk `GSQ-RCO-IQ2_XXS`, KV `q8_0`, `fp8`, `q4_0` | 3090 | 82 to 92 s | 159 to 179, 156 to 174 | `fp8` falls back to `q8_0` on this card |
+| NemoChonk, the same, KV by default | both, `peer-device=1` | 122 s, again 86 s | 184, 150 | all experts on the two cards, 3 GiB of RAM |
+| NemoChonk `Compact`, 128K | both | 132 s | 129, 120 | 16.7 GiB of experts on the 3090, 14.05 on the 5060 Ti, none in RAM |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | Strata's choice | 137 s | 129, 112 | "PEER-POOL": 14.1 GiB on the 5060 Ti, 8.0 on the 3090, 16.7 in RAM; without our `peer-device` this start failed. Strata counted the reserve from the wrong card (`--vram-gib 13.93` for the 3090) |
+| Hy4.1 `IQ2_CH` | both | 193 s | 35, 28 | with `--engine-path`; without it "unknown arg --hy4-peer-device" |
+
+The update arrow of Inkling (both files, 1.2 GB) works. Not run: Ling, the own GGUF Orca-Inkling, the GSQ-RCO builds of Hy4.1 with either Engram table (not on the disk), everything on AMD.
+
+**The check of `v0.2.46`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.46` on 2026-12-30, against `v0.2.45` (sources of the tag compared for the points below; newer files of Unsloth's Qwen4 builds, section 6; no new model, option or KV format, catalog check: 117 models, all match; update texts and the watched functions unchanged; the 424 files of the image's `terminal/` that the tag has too are identical, Control 0.1.98, the NVIDIA engines stay at 0.1.97; `strata install` still refused in the image; new run configs name the picture reader as a component (`vision_component_ref`), which we do not read; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.46").
+
 ## Section 15, loads with Strata 0.2.46 (2026-12-30)
 
 Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23`, a short text, a

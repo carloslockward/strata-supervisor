@@ -528,16 +528,64 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.app._download_size("q")["total_bytes"], 10)
 
     def test_hy41_keeps_the_main_card_first(self) -> None:
-        # Strata 0.2.45 starts two NVIDIA cards with the slower one first, whatever --gpu says
+        # Strata 0.2.47 keeps the order of --gpu; before, it needed CUDA_VISIBLE_DEVICES (removed)
         self.hy41_app()
         make = lambda **v: model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash", **v}, (Path("/models"),))  # noqa: E731
-        two = {"gpu_roles": "0=helper,1=main", "extra_set": ["seed=1"]}
         self.app.report.backend = "cuda"
-        self.assertEqual(self.app._hy41_launch(make(**two))[0].extra_set, ["seed=1", "CUDA_VISIBLE_DEVICES=1,0"])
-        self.assertEqual(self.app._hy41_launch(make(model_path="/models/hy", **two))[0].extra_set[-1], "CUDA_VISIBLE_DEVICES=1,0")
-        self.assertEqual(self.app._hy41_launch(make(gpu_roles="0=main,1=off"))[0].extra_set, [])
+        run = self.app._hy41_launch(make(gpu_roles="0=helper,1=main", extra_set=["seed=1"]))[0]
+        self.assertEqual(run.extra_set, ["seed=1"])
+        flags = model_config.to_flags(run)
+        self.assertEqual(flags[flags.index("--gpu") + 1], "1,0")
+
+    def test_hy41_engine_of_two(self) -> None:
+        self.hy41_app()
+        hy = model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash"}, (Path("/models"),))
+        self.assertEqual(self.app._hy41_engine(hy), [])          # a package with one program
+        row = self.app._catalog_cache.get()["rows"][0]
+        program = Path(self._tmp.name) / "strata-hy4-gguf"
+        row["hy41_engine"] = str(program)
+        self.assertEqual(self.app._hy41_engine(hy), [])          # not there (any more)
+        program.write_bytes(b"x")
+        self.assertEqual(self.app._hy41_engine(hy), ["--engine-path", str(program)])
+        old = model_config.from_dict({"model": "SQ-64", "family": "hy4-flash"}, (Path("/models"),))
+        self.assertEqual(self.app._hy41_engine(old), [])         # Hy4.0 needs the other one
+
+    def test_nemochonk_second_card_number(self) -> None:
+        rows = [{"family": "nemochonk", "model": "Compact", "native": "nemochonk", "peer_context": 65536}]
+        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
+        two = {"model": "Compact", "family": "nemochonk", "context": "32k", "gpu_roles": "0=main,1=helper"}
+        run = lambda **v: self.app._nemochonk_peer(model_config.from_dict({**two, **v}, (Path("/models"),))).extra_set  # noqa: E731
+        self.app.report.backend = "cuda"
+        self.assertEqual(run(), ["peer-device=1"])
+        self.assertEqual(run(gpu_roles=""), ["peer-device=1"])                  # Strata's choice sets roles by itself
+        self.assertEqual(run(gpu_roles="0=main,1=off"), [])
+        self.assertEqual(run(context="128k"), [])                               # Strata plans one card there
+        self.assertEqual(run(extra_set=["peer_device=0"]), ["peer_device=0"])   # the person's own word
         self.app.report.backend = "hip"
-        self.assertEqual(self.app._hy41_launch(make(**two))[0].extra_set, ["seed=1"])
+        self.assertEqual(run(), [])
+
+    def test_hy41_small_engram_table(self) -> None:
+        folder = self.hy41_app()
+        trunk, big, small = "Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf", "Hy4.1-flash-Engram-BF16.gguf", model_config.HY4_SMALL_ENGRAM
+        row = {"family": "hy4-flash", "model": "GSQ-RCO-IQ2_XXS", "hy41": True, "native": "hy4", "folder": "hy4-flash", "installed": False,
+               "files": [{"name": trunk, "bytes": 44}, {"name": big, "bytes": 127}],
+               "option_files": {"iq4_nl": {"name": small, "bytes": 36, "replaces": big}, "bf16": {"name": big, "bytes": 127, "replaces": big}}}
+        self.app._catalog_cache.get = lambda fresh=False: {"rows": [row], "contexts": [], "error": None}
+        make = lambda **v: model_config.from_dict({"model": "GSQ-RCO-IQ2_XXS", "family": "hy4-flash", **v}, (Path("/models"),))  # noqa: E731
+        for name in (trunk, big):
+            (folder / name).write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(make())[1])
+        self.assertIsNone(self.app._hy41_launch(make(hy4_engram="bf16"))[1])
+        cfg, setup = self.app._hy41_launch(make(hy4_engram="iq4_nl"))   # its own table is missing
+        self.assertEqual(setup[-2:], ["--engram-quant", "iq4_nl"])
+        self.assertEqual(sorted(f["name"] for f in self.app._hy41_files(cfg)[1]), sorted([trunk, small]))
+        (folder / small).write_bytes(b"x")
+        cfg, setup = self.app._hy41_launch(make(hy4_engram="iq4_nl"))
+        self.assertIsNone(setup)
+        self.assertEqual(model_config.to_flags(cfg)[-2:], ["--engram", str(folder / small)])   # both are there: said by name
+        for wrong in ({"model": "IQ2_CH"}, {"hy4_engram": "q8"}, {"model_path": "/models/hy"}):
+            with self.assertRaises(model_config.ConfigError):
+                make(**{"hy4_engram": "iq4_nl", **wrong})
 
     def test_hy41_plan_and_on_disk(self) -> None:
         folder = self.hy41_app()

@@ -237,6 +237,8 @@ label.tile { cursor: pointer; position: relative; }
 .banner.error { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 8%, transparent); }
 .banner.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .banner.note { border-color: var(--line); background: var(--field); }
+.banner.parts > * + * { margin-top: 1.4em; }
+.banner.parts > a { display: block; width: fit-content; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 7px 24px; margin: 0; }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }

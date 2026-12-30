@@ -75,6 +75,27 @@ class LauncherTest(LauncherTestBase):
         self.assertTrue(status.unloaded)
         self.assertIsNone(ctl.active)
 
+    def test_extra_goes_through_a_preset_file(self) -> None:
+        ctl = self.make(XDG_CONFIG_HOME=str(self.root / "config"), FAKE_LAUNCH_SECONDS="1")
+        file = self.root / "config" / "strata" / "launch-presets" / f"{launcher.EXTRA_PRESET}.json"
+        ctl.start("m1", ["--model", "Q2_0"], extra={"--resident-budget-gib": "20"})
+        self.assertEqual(json.loads(file.read_text()), {"extra": {"--resident-budget-gib": "20"}})
+        self.wait_launch_done(ctl)
+        args = self.calls()[0]["args"]
+        self.assertEqual(args[args.index("--preset") + 1], launcher.EXTRA_PRESET)
+        self.assertEqual(args[args.index("--save-preset") + 1], "m1")
+        self.assertFalse(file.exists())
+        self.assertEqual(ctl.plan("m1", [], {"--resident-budget-gib": "20"})[0], 0)
+        self.assertIn(launcher.PLAN_PRESET, self.calls()[-1]["args"])
+        self.assertEqual(list(file.parent.iterdir()), [])
+
+    def test_extra_that_cannot_be_written_refuses_the_load(self) -> None:
+        (self.root / "config").write_text("a file, not a folder")
+        ctl = self.make(XDG_CONFIG_HOME=str(self.root / "config"))
+        with self.assertRaisesRegex(launcher.LaunchError, "resident-budget-gib"):
+            ctl.start("m1", [], extra={"--resident-budget-gib": "20"})
+        self.assertIsNone(ctl.active)
+
     def test_no_key_given(self) -> None:
         ctl = self.make(api_key=None)
         ctl.start("m1", [])

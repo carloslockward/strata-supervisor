@@ -293,13 +293,15 @@ alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
 - **Size:** `IQ2_CH` is a download of about 128 GB, `Q4_K_M` about 170 GB. Strata also wants about 40 GB of free space to
   prepare the model. It names 64, 80 and 128 GB of RAM for these three builds; with less, more is read from the SSD, which is slow.
   The GSQ-RCO builds are 44, 54, 59 and 69 GB (48, 64, 64 and 80 GB of RAM). They share one Engram table of 127 GB, so the first
-  of them is a download of about 173 GB or more, each further one only its own file.
+  of them is a download of about 173 GB or more, each further one only its own file. Since Strata 0.2.47 you can choose a
+  smaller table instead (section 2, **Engram table**): `IQ4_NL` with 36 GB, 91 GB less, a little less exact. With both on
+  the disk each config uses the one it names.
 - **Loading** works like any other model. The first load downloads the files with Strata's setup and then starts the
   model. You can cancel it; the next load goes on where it stopped. **Check download** and **Plan** say how much is still
   missing, and show Strata's plan once the files are there.
 - **Cards:** the main card, and since Strata 0.2.45 a second one as **helper** when both are NVIDIA or both AMD; it holds
   more of the experts, which helps a lot when they do not fit into VRAM and RAM. Two at most. A new config starts on the main card
-  only. Two AMD cards are not tested; with two unlike ones Strata 0.2.45 may compute on the slower one.
+  only. Two AMD cards are not tested; up to Strata 0.2.46 two unlike ones could compute on the slower one.
 - **Thinking effort** (section 2): off or high, for the first three builds also low and max; high by default. A request to
   the API can still ask for another level.
 - **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8`. AMD RX 7000 has it
@@ -316,12 +318,12 @@ alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
   drafter guesses.
 - **Parked conversations:** since Strata 0.2.45 the engine keeps earlier conversations on the SSD, up to 32 GB in
   `/data/Strata-data/sessions/hy4-flash`. The Models page and the dashboard show their size and can delete them.
-  To switch that off, put `session-cache-dir=off` under **Advanced**.
+  To switch that off, put `session-cache-dir=off` under **Advanced**. (Qwen4-35B-A3B does the same since Strata 0.2.47, see there.)
 - **Dashboard:** while it runs, a line from Strata sums up where the experts are, the context cache and the drafter, and
   warns when another program takes VRAM.
 - **Your own files:** put both parts of one build into a folder under `/models`, the picture reader (`mmproj-…`) and the
   drafter (`…DFly2.1…`) beside them, and choose the folder under **GGUF file**. A GSQ-RCO build is one file and needs its
-  Engram table (`Hy4.1-flash-Engram-BF16.gguf` or `ngram.gguf`) in the same folder.
+  Engram table (`Hy4.1-flash-Engram-BF16.gguf`, `Hy4.1-flash-Engram-IQ4_NL.gguf` or `ngram.gguf`) in the same folder.
 - **Deleting:** the builds share their second part (63 GB, Xylolabs' builds one of 36 GB). It is stored once, and deleting one build keeps it for the others. The Engram table
   of the GSQ-RCO builds is a file of its own on the Models page: delete it only with the last of them.
 
@@ -406,6 +408,9 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   download fails or the container stops meanwhile, the old file comes back. The next try goes on where the download
   stopped, if Strata picks the same download source again (it takes the faster of two each time). It needs free space for the new file and for the file Strata makes from it, about twice the model file; with
   too little it waits paused on the Downloads page. `UD-Q8_K_XL` has no update yet: Strata still downloads the earlier file for it.
+- **Parked conversations of Qwen4-35B-A3B** (since Strata 0.2.47): on one card the engine keeps earlier conversations on the
+  SSD, also after a restart, up to 32 GB (at most a quarter of the free space) in `/data/Strata-data/conversation-spill`. The Models page and the
+  dashboard show their size and can delete them. To switch that off, put `conversation-spill-mib=0` under **Advanced**.
 - **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.34): Strata runs `Compact`, `Balanced` and `Ultra` on its
   main engine on every card (NVIDIA since Strata 0.2.32, AMD since 0.2.34), also with several requests at once. For
   that Strata converts the build once from the files on the disk into the folder `main/<build>` beside them (about
@@ -426,9 +431,9 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   ISTA-DASLab's GGUF builds, which Strata recommends: `GSQ-RCO-IQ3_S` (40.0 GB, the best of them), `-IQ3_XXS` (37.0 GB),
   `-IQ2_S` (34.1 GB), `-IQ2_XS` (31.1 GB) and `-IQ2_XXS` (28.1 GB, the smallest). The drafter and the picture reader are
   the same files for all builds. The picture reader
-  (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 24 GB, else on the
-  card (up to Strata 0.2.44 under 40 GB); **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
-  the experts get about 4 GB less VRAM; on the CPU it takes about 2 GB of RAM. A
+  (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the card, since Strata 0.2.47 on cards of
+  every size; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster, and it takes
+  VRAM only while it reads one; on the CPU it takes about 2 GB of RAM. A
   folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default). It answers
   one request at a time.
 - **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. Since Strata
@@ -441,15 +446,17 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
 - **Memory:** the engine fills the card with the most-used experts and keeps the rest in RAM; it reads from the SSD
   only when the card and RAM together are too small. When there is room it keeps a copy of every expert in RAM, so it takes
   much more than it needs at least (`GSQ-RCO-IQ2_XXS` on a 24 GB card: at least 7 GB, up to 26 GB); the fit text shows
-  both. There is no KV format and no memory tier to choose: Strata's
-  builds plan both themselves.
+  both. There is no memory tier to choose: Strata's builds plan it themselves.
+- **KV format** (since Strata 0.2.47): `bf16` is Strata's default; `q8_0` and `fp8` take about 60 % of its space, `q4_0` about 40 %.
+  `fp8` needs an RTX 50 card; on others the engine takes `q8_0` instead.
+  That leaves more VRAM for the experts at long contexts.
 - **GPU memory for other apps** (section 4, the first VRAM field): MiB kept free on each card the model uses. Empty
   lets the engine fill the card almost completely. If the card also drives a display or other programs use it, set
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
-- **Cards:** use one, the strongest; a new config starts on the main card only. Strata means to use a second NVIDIA card
-  when the whole model fits in the video memory of both, but in our tests with Strata 0.2.42 and 0.2.45 (RTX 3090 and
-  RTX 5060 Ti) it did not: the model ran on one card alone and kept the rest in RAM. Since 0.2.45 that is the main card, so make
-  the strongest card the main one.
+- **Cards:** the strongest card as main. A second NVIDIA card as **helper** holds part of the experts. When both together hold
+  all of them, the model needs much less RAM: `GSQ-RCO-IQ2_XXS` on an RTX 3090 and an RTX 5060 Ti about 3 GB instead of 26.
+  Because of a bug, Strata itself leaves the second card out (up to 0.2.47 at least); Strata Supervisor
+  corrects that at the load, also for configs you already have with both cards on. Two at most. With two AMD cards Strata uses the second one since 0.2.47; not tested.
 
 ### Meta Muse-Glimmer 1.5 30B
 
