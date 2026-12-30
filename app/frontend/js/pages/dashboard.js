@@ -4,8 +4,10 @@ import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
 import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
+import { configGroups } from "../config-groups.js";
 import { parkedLines } from "../parked.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, queueProgress, downloadState, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
+import { downloadButton } from "./downloads.js";
 import { setCrumb, showView } from "../shell.js";
 import { draftingWord, parseDraftingNote, probeLine } from "../drafter.js";
 
@@ -40,23 +42,25 @@ function liveTile(title, badges, text, bar) {
 export function dashboardPage() {
   setCrumb({ text: "Dashboard" });
   const liveBox = el("div");
+  const downloadBox = el("div", { class: "hidden" });
   const loadBox = el("div");
   const memBox = el("div");
   const tableBox = el("div", { class: "stack" });
-  showView(el("div", { class: "stack" }, liveBox, loadBox, memBox, tableBox));
+  showView(el("div", { class: "stack" }, liveBox, downloadBox, loadBox, memBox, tableBox));
   let files = null;
   let error = null;
   let live = null;       // GET /api/live: { name, metrics, error }
   let liveError = null;  // the request itself failed
   let loadedAt = 0;      // when the files were read last
   let loading = false;
+  const groups = configGroups(tableBox, renderConfigs);   // the list's groups, search field and folding
 
   async function load() {
     if (loading) return;
     loading = true;
+    groups.load();
     const wasRunning = updateRunning();
     try { files = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
-    await loadGroups();
     loading = false;
     loadedAt = Date.now();
     // Strata's setup changed which files are old: read the model list again (as the Models page does)
@@ -103,7 +107,7 @@ export function dashboardPage() {
   }
   const progressText = (p) => `${p.label}: ${(p.done / 1e9).toFixed(2)} of ${(p.total / 1e9).toFixed(2)} GB`;
 
-  // While no model is loaded, the "Loaded model" card shows a running update instead (user, 2026-12-15): which
+  // While no model is loaded, the "Loaded model config" card shows a running update instead (user, 2026-12-15): which
   // configs' model, Strata's figures as a bar (status update_run.progress, as on the Models page), a button to its entry.
   function updateCard(run) {
     const entry = files && (files.strata || []).find((e) => e.name === run.label);
@@ -120,6 +124,26 @@ export function dashboardPage() {
         el("div", { class: "small muted" }, p && p.total ? progressText(p) : "Strata's setup is updating…"),
         p && p.total ? meter((100 * p.done) / p.total, `update:${run.label}:${p.label}`) : null),
       el("button", { onclick: () => go(`#/models/${encodeURIComponent(run.label)}`) }, icon("open"), "Models"));
+  }
+
+  // The same for a config's first download (Downloads page).
+  function downloadCard(item) {
+    const row = (state.models ? state.models.catalog.rows : []).find((r) => r.family === item.family && r.model === item.model);
+    const block = queueProgress(item, "dashboard");
+    return el("div", { class: "line" },
+      el("div", { class: "grow col-6" },
+        el("div", {}, el("b", {}, `Downloading ${row ? rowTitle(row) : item.label}`)),
+        el("div", { class: "small" }, "for ", el("a", { href: `#/configs/${item.label}`, class: "mono" }, item.label)), block),
+      el("button", { onclick: () => go("#/downloads") }, icon("open"), "Downloads"));
+  }
+
+  /** What Strata downloads now, as a card, or null. It takes the "Loaded model config" card's place while none is loaded, and
+   * has its own below it while one is (user, 2026-12-30). */
+  function runningCard() {
+    const dl = state.status && state.status.downloads.running;
+    const run = state.status && state.status.update_run;
+    if (dl && dl.kind === "download") return card({ title: "Download model" }, downloadCard(dl));
+    return run && run.running ? card({ title: "Update model" }, updateCard(run)) : null;   // no badge (user, 2026-12-15)
   }
 
   async function poll() {
@@ -143,7 +167,7 @@ export function dashboardPage() {
   // update's bar, pictures, state, load button. Badges stay in the row in every view (user, 2026-12-15: not once on
   // the model and once on the config). In "My groups" the row can be dragged into a group and has a "Move to" menu.
   // A click on the row opens the config.
-  function configRow(c, grouped, place) {
+  function configRow(c, place, moveMenu) {
     const cfg = c.config;
     const own = files && files.own ? files.own : [];
     let modelText, where, kind, onDiskNow = null, extra = null, upd = [null, null], parked = null;
@@ -168,9 +192,18 @@ export function dashboardPage() {
       parked = row && row.hy41 && files && files.parked ? parkedLines(files.parked, load) : null;
       upd = updateBadge(updateEntryOf(cfg), c.name);   // the bar's key per config: two rows with one key jump
     }
+    const dl = state.status && state.status.downloads.running;
+    if (cfg && dl && dl.kind === "download" && dl.key === c.name) {
+      const n = dl.count, f = n && n.total_bytes ? { label: "All files", done: Math.min(n.bytes, n.total_bytes), total: n.total_bytes } : dl.progress;
+      const text = f && f.total ? progressText(f) : "Strata's setup is working…";
+      upd[0] = el("div", { class: "row-progress" }, el("div", { class: "progress", title: text }, text),
+        f && f.total ? meter((100 * f.done) / f.total, `download-row:${c.name}:${dl.id}`) : null);
+    }
     const st = modelState(c.name);
-    // keyed by its place too: its drag and drop listeners (dragSource, dropTarget) belong to that group
-    const node = el("div", { class: "row" + (parked ? " with-parked" : ""), onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
+    // some of its files are there, others are missing or half (a cancelled download): said while nothing downloads them
+    const unfinished = Boolean(c.download && (onDiskNow || c.download.begun)) && st === "stopped" && downloadState(c.name) === null;
+    // keyed by its place too: its drag and drop listeners (js/config-groups.js) belong to that group
+    return el("div", { class: "row" + (parked ? " with-parked" : ""), onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
       el("span", { class: "dot " + st }),
       el("div", { class: "grow" },
         el("div", { class: "title mono" }, c.name),
@@ -178,245 +211,27 @@ export function dashboardPage() {
       upd[0],
       extra,
       upd[1],
-      onDiskNow === false ? badge("not downloaded yet", "warn") : null,
+      unfinished ? badge("download not finished", "warn") : onDiskNow === false ? badge("not downloaded yet", "warn") : null,
       kind ? badge(kind, "plain") : null,
       picturesBadge(cfg),
       stateBadge(st),
-      grouped ? moveMenu(c.name) : null,
+      moveMenu,
       // far right: load, greyed while another model is loaded; stop (or cancel) only on the loaded one (user, 2026-12-05)
+      downloadButton(c.name, false),
       loadButton(c.name, false),
       parked);   // below all of it, over the whole width
-    if (grouped) dragSource(node, c.name);
-    return node;
-  }
-
-  // ---- views: "My groups" (the person's own groups, the default once one exists) and "By model" (user, 2026-12-15)
-
-  let groups = null;        // GET /api/dashboard-groups: [{ name, configs }] in their order
-  let groupsError = null;
-  let groupKeys = [];       // the groups shown last, for "Collapse all"
-  let dragging = null;      // the config being dragged
-
-  async function loadGroups() {
-    try {
-      const r = await api("/api/dashboard-groups");
-      groups = r.groups; groupsError = r.error;
-    } catch (e) { groupsError = e.message; }
-  }
-
-  async function saveGroups(next) {
-    try { groups = (await api("/api/dashboard-groups", { groups: next })).groups; groupsError = null; } catch (e) { alert(e.message); }
-    renderConfigs();
-  }
-
-  const VIEW_KEY = "dashboard-view";
-  // "My groups" always at first, also before there is a group (user, 2026-12-15); "By model" once chosen in this browser
-  function view() {
-    if (!groups) return "model";   // the groups are not read yet
-    try { return localStorage.getItem(VIEW_KEY) === "model" ? "model" : "groups"; } catch (e) { return "groups"; }
-  }
-  function setView(v) {
-    try { localStorage.setItem(VIEW_KEY, v); } catch (e) { /* private mode */ }
-    renderConfigs();
-  }
-
-  function newGroup() {
-    const name = (prompt("Name of the new group:") || "").trim();
-    if (!name) return;
-    if (groups && groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) { alert(`There is already a group called "${name}".`); return; }
-    try { localStorage.setItem(VIEW_KEY, "groups"); } catch (e) { /* private mode */ }
-    saveGroups([...(groups || []), { name, configs: [] }]);
-  }
-
-  function renameGroup(old) {
-    const name = (prompt(`New name for the group "${old}":`, old) || "").trim();
-    if (!name || name === old) return;
-    if (groups.some((g) => g.name !== old && g.name.toLowerCase() === name.toLowerCase())) { alert(`There is already a group called "${name}".`); return; }
-    const folded = foldedGroups();
-    if (folded.delete(`group:${old}`)) { folded.add(`group:${name}`); storeFolded(folded); }
-    saveGroups(groups.map((g) => (g.name === old ? { ...g, name } : g)));
-  }
-
-  function deleteGroup(name) {
-    const g = groups.find((x) => x.name === name);
-    const n = g ? g.configs.length : 0;
-    if (!confirm(`Delete the group "${name}"?` + (n ? `\n\nIts ${n} config${n === 1 ? "" : "s"} move${n === 1 ? "s" : ""} to "Ungrouped"; no config is deleted.` : ""))) return;
-    saveGroups(groups.filter((x) => x.name !== name));
-  }
-
-  // Move a config into a group ("" = Ungrouped), at the end of it. Groups stay, also when they become empty.
-  function moveTo(config, target) {
-    const next = groups.map((g) => ({ ...g, configs: g.configs.filter((c) => c !== config) }));
-    const into = next.find((g) => g.name === target);
-    if (into) into.configs.push(config);
-    saveGroups(next);
-  }
-
-  // The fallback to drag and drop (phones, keyboards): a small menu in the row.
-  function moveMenu(config) {
-    const current = (groups || []).find((g) => g.configs.includes(config));
-    const select = el("select", { class: "move-to", title: "Move to another group", onclick: (e) => e.stopPropagation(),
-      onchange: (e) => moveTo(config, e.target.value) },
-    el("option", { value: "\u0000", disabled: true, selected: true }, "Move to…"),
-    ...(groups || []).filter((g) => g !== current).map((g) => el("option", { value: g.name }, g.name)),
-    current ? el("option", { value: "" }, "Ungrouped") : null);
-    return select;
-  }
-
-  function dragSource(node, config) {
-    node.draggable = true;
-    node.addEventListener("dragstart", (e) => {
-      dragging = config;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", config);
-      node.classList.add("dragging");
-    });
-    node.addEventListener("dragend", () => { dragging = null; node.classList.remove("dragging"); clearDropMarks(); });
-  }
-
-  // Every element of a group (heading, rows, the empty line) takes a drop; the whole group is marked while over it.
-  function dropTarget(node, target) {
-    node.dataset.group = target;
-    node.addEventListener("dragover", (e) => {
-      if (!dragging) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      if (!node.classList.contains("drop-here")) {
-        clearDropMarks();
-        tableBox.querySelectorAll("[data-group]").forEach((n) => { if (n.dataset.group === target) n.classList.add("drop-here"); });
-      }
-    });
-    node.addEventListener("drop", (e) => {
-      e.preventDefault();
-      const config = dragging;
-      dragging = null;
-      clearDropMarks();
-      const from = groups.find((g) => g.configs.includes(config));
-      if (config && (from ? from.name : "") !== target) moveTo(config, target);
-    });
-    return node;
-  }
-  const clearDropMarks = () => tableBox.querySelectorAll(".drop-here").forEach((n) => n.classList.remove("drop-here"));
-
-  function headNode(key, isFolded, title, sub, ...actions) {
-    return el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its configs" : "Hide its configs",
-      "data-key": `head:${key}` },
-      el("span", { class: "caret" }, icon("caret")),
-      el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
-      ...actions);
-  }
-
-  // "My groups": each group in its order with its configs (an empty one says how to fill it), then "Ungrouped".
-  function ownGroupRows(configs) {
-    const byName = new Map(configs.map((c) => [c.name, c]));
-    const placed = new Set(groups.flatMap((g) => g.configs));
-    const folded = foldedGroups();
-    const out = [];
-    const section = (key, target, title, list, actions, emptyText) => {
-      const isFolded = folded.has(key);
-      groupKeys.push(key);
-      out.push(dropTarget(headNode(key, isFolded, title, `(${list.length})`, ...actions), target));
-      if (isFolded) return;
-      if (!list.length) out.push(dropTarget(el("div", { class: "empty group-empty", "data-key": `empty:${key}` }, emptyText), target));
-      for (const c of list) out.push(dropTarget(configRow(c, true, key), target));
-    };
-    const act = (name, title, fn) => el("button", { class: "icon", type: "button", title, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(name));
-    for (const g of groups) {
-      section(`group:${g.name}`, g.name, g.name, g.configs.map((n) => byName.get(n)).filter(Boolean),
-        [act("edit", "Rename the group", () => renameGroup(g.name)), act("trash", "Delete the group (its configs stay)", () => deleteGroup(g.name))],
-        "No configs in this group. Drag one here or use “Move to…” in its row.");
-    }
-    section(UNGROUPED, "", "Ungrouped", configs.filter((c) => !placed.has(c.name)), [],
-      "Every config is in a group. Drag one here to take it out of its group.");
-    return out;
-  }
-
-  // "By model": a plain heading per model (its title and `family version`, or the own GGUF folder and its path), its
-  // configs below. Groups in the order of their first config (the list is sorted by name); unreadable configs last.
-  function modelGroupRows(configs) {
-    const map = new Map();
-    for (const c of configs) {
-      const cfg = c.config;
-      const key = !cfg ? "\u0000invalid" : cfg.model_path ? `own:${cfg.model_path}` : `strata:${cfg.family}/${cfg.model}`;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(c);
-    }
-    const order = [...map.entries()].sort(([a], [b]) => (a.startsWith("\u0000") ? 1 : 0) - (b.startsWith("\u0000") ? 1 : 0));
-    const folded = foldedGroups();
-    return order.flatMap(([key, list]) => {
-      groupKeys.push(key);
-      const cfg = list[0].config;
-      let title = "Configs that cannot be read", sub = null;
-      if (cfg && cfg.model_path) {
-        const entry = files && files.own ? files.own.find((e) => e.path === cfg.model_path) : null;
-        title = entry ? entry.name : cfg.model_path; sub = cfg.model_path;
-      } else if (cfg) {
-        const row = catalogRow(cfg);
-        title = row ? rowTitle(row) : [cfg.family, cfg.model].filter(Boolean).join(" ");
-        sub = row ? `${row.family} ${row.model}` : null;
-      }
-      return [headNode(key, folded.has(key), title, sub), ...(folded.has(key) ? [] : list.map((c) => configRow(c, false, key)))];
-    });
-  }
-
-  // Folded groups, kept per browser (user, 2026-12-15; like the sidebar's config list): all unfolded at first.
-  // "Ungrouped" is folded at first (user, 2026-12-15); once opened it stays open in this browser
-  // (`dashboard-ungrouped-open`), so it is kept apart from the list of folded groups.
-  const UNGROUPED = "group:";
-  function foldedGroups() {
-    let folded;
-    try { folded = new Set(JSON.parse(localStorage.getItem("dashboard-folded") || "[]")); } catch (e) { folded = new Set(); }
-    folded.delete(UNGROUPED);
-    let open = false;
-    try { open = localStorage.getItem("dashboard-ungrouped-open") === "1"; } catch (e) { /* private mode */ }
-    if (!open) folded.add(UNGROUPED);
-    return folded;
-  }
-  function storeFolded(folded) {
-    try {
-      localStorage.setItem("dashboard-ungrouped-open", folded.has(UNGROUPED) ? "" : "1");
-      localStorage.setItem("dashboard-folded", JSON.stringify([...folded].filter((k) => k !== UNGROUPED)));
-    } catch (e) { /* private mode */ }
-  }
-  function saveFolded(folded) { storeFolded(folded); renderConfigs(); }
-  function toggleGroup(key) {
-    const folded = foldedGroups();
-    if (folded.has(key)) folded.delete(key); else folded.add(key);
-    saveFolded(folded);
   }
 
   function renderConfigs() {
-    const configs = state.models ? state.models.configs : [];
     const catalog = state.models ? state.models.catalog : { rows: [] };
-    const v = view();
-    groupKeys = [];
-    const rows = !configs.length ? [] : v === "groups" ? ownGroupRows(configs) : modelGroupRows(configs);
-    // "+ New group" at the very end, on the level of the group headings (user, 2026-12-15: far from the groups, so a
-    // slip does not open it), in "My groups" only
-    if (rows.length && v === "groups") {
-      rows.push(el("div", { class: "group-head add-group", role: "button", tabindex: "0", title: "Make a group of your own", "data-key": "add-group",
-        onclick: newGroup, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); newGroup(); } } },
-      el("span", { class: "plus" }, "+"), el("span", {}, "New group")));
-    }
+    const list = groups.build(configRow);
     const notes = [catalog.error ? banner("error", catalog.error) : null, error ? banner("error", error) : null,
-      groupsError ? banner("error", groupsError) : null].filter(Boolean);
-    const empty = !state.models ? "Loading…" : "No model configs yet. Use “New config”.";
-    const link = (text, fn, on) => el("button", { class: "link" + (on ? " on" : ""), type: "button", onclick: fn }, text);
-    const dot = () => el("span", { class: "muted" }, " · ");
-    // the view switch, always (user, 2026-12-15)
-    const groupTools = groups
-      ? [link("My groups", () => setView("groups"), v === "groups"), dot(), link("By model", () => setView("model"), v === "model")] : [];
-    // fold or unfold every group of the view at once (user, 2026-12-15)
-    const foldTools = rows.length ? [link("Collapse all", () => saveFolded(new Set([...foldedGroups(), ...groupKeys]))),
-      link("Expand all", () => saveFolded(new Set([...foldedGroups()].filter((k) => !groupKeys.includes(k)))))] : [];
-    // "·" between the links of one kind, "|" between the group links and the fold links (user, 2026-12-15)
-    const join = (list) => list.flatMap((n, i) => (i ? [dot(), n] : [n]));
-    const tools = [...groupTools, ...(groupTools.length && foldTools.length ? [el("span", { class: "muted bar-sep" }, "|")] : []), ...join(foldTools)];
+      list.error ? banner("error", list.error) : null].filter(Boolean);
     patch(tableBox,
       ...notes,
-      el("section", { class: "card" },
-        cardHead({ title: "Model configs", extra: [el("span", { class: "count" }, `(${configs.length})`)], hint: tools }),
-        el("div", { class: "rows" }, ...(rows.length ? rows : [el("div", { class: "empty" }, empty)]))));
+      el("section", { class: "card", "data-key": "configs" },   // keyed: a note coming above it must not empty the search field
+        cardHead({ title: "Model configs", extra: [list.search, list.count], hint: list.tools }),
+        el("div", { class: "rows" }, ...list.rows)));
   }
 
   // The live card: what the loaded model does right now, from Strata's /metrics (strata/metrics.py). At most one model
@@ -426,16 +241,17 @@ export function dashboardPage() {
     const st = name ? modelState(name) : "stopped";
     const extra = name ? [el("a", { href: `#/configs/${name}`, class: "mono" }, name), stateBadge(st)] : [badge("none loaded")];
     const m = live && live.name === name ? live.metrics : null;
-    const head = { title: "Loaded model", extra, hint: m && m.engine.engine ? m.engine.engine : null };
+    const head = { title: "Loaded model config", extra, hint: m && m.engine.engine ? m.engine.engine : null };
     const err = liveError || (live && live.error);
     // ON_DEMAND: what the API does with the loaded model, under its name (strata/scheduler.py state())
     const od = onDemandText(state.status && state.status.on_demand, Date.now() / 1000);
     const odLine = od ? [el("div", { class: "muted" }, od)] : [];
     const show = (...body) => patch(liveBox, card(head, ...odLine, ...body));
+    const running = runningCard(), beside = Boolean(name) && st !== "stopped" && running !== null;
+    downloadBox.classList.toggle("hidden", !beside);
+    patch(downloadBox, beside ? running : null);
     if (!name || st === "stopped") {
-      const run = state.status && state.status.update_run;
-      // a running update takes the card: title "Update model", no badge (user, 2026-12-15)
-      if (run && run.running) patch(liveBox, card({ title: "Update model" }, updateCard(run)));
+      if (running) patch(liveBox, running);
       else show(el("div", { class: "muted" }, "No model is loaded."));
       return;
     }
@@ -653,8 +469,10 @@ export function dashboardPage() {
         el("div", { class: "mem-grid" }, ...items))));
   }
 
-  // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
-  const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}` : "");
+  // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes,
+  // and when an entry of the download queue has started or ended.
+  const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}|`
+    + `${(state.status.downloads.running || {}).id}` : "");
   let seen = modelKey();
   function update() {
     const now = modelKey();

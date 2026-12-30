@@ -170,6 +170,70 @@ class ModelFilesTest(unittest.TestCase):
             model_files.delete(str(self.own / "mine"), self.data, self.own)
 
 
+OLD, NEW = "a" * 64, "b" * 64
+
+
+class RevisionTest(unittest.TestCase):
+    """Strata 0.2.46: Unsloth published newer files of Qwen4 under the same names; the old one is kept until the new is there."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.folder = self.data / "models" / "qwen4-35b-a3b"
+        self.folder.mkdir(parents=True)
+        self.file = self.folder / "m.gguf"
+        self.mark = self.folder / "m.gguf.done"
+        self.file.write_bytes(b"old")
+        self.mark.write_text(f"sha256 {OLD}")
+
+    def names(self) -> list[str]:
+        return sorted(p.name for p in self.folder.iterdir())
+
+    def test_older_revision(self) -> None:
+        self.assertTrue(model_files.older_revision(self.file, [[3, NEW], [3, OLD]]))    # same size: the mark tells
+        self.assertFalse(model_files.older_revision(self.file, [[3, OLD], [4, NEW]]))
+        self.assertFalse(model_files.older_revision(self.file, [[3, NEW], [4, "c" * 64]]))   # not a file Strata knows
+        self.mark.write_text("2026-12-05 04:52")                                            # no SHA-256: the size tells
+        self.assertTrue(model_files.older_revision(self.file, [[9, NEW], [3, OLD]]))
+        self.assertFalse(model_files.older_revision(self.file, [[3, NEW], [3, OLD]]))
+        self.assertFalse(model_files.older_revision(self.folder / "missing.gguf", [[3, NEW], [3, OLD]]))
+
+    def test_new_file_replaces_the_old_one(self) -> None:
+        model_files.set_aside(self.file)
+        self.assertEqual(self.names(), ["m.gguf.before-update", "m.gguf.before-update.done"])
+        self.file.write_bytes(b"newer")
+        self.mark.write_text(f"sha256 {NEW}")
+        self.assertEqual(model_files.settle_aside(self.file), "updated")
+        self.assertEqual((self.names(), self.file.read_bytes()), (["m.gguf", "m.gguf.done"], b"newer"))
+        self.assertIsNone(model_files.settle_aside(self.file))
+
+    def test_old_file_comes_back(self) -> None:
+        for unchecked in (False, True):                     # cut off while downloading, and before the check
+            model_files.set_aside(self.file)
+            (self.file if unchecked else self.folder / "m.gguf.part").write_bytes(b"ne")
+            self.assertEqual(model_files.settle_aside(self.file), "restored")
+            self.assertEqual((self.file.read_bytes(), self.mark.read_text()), (b"old", f"sha256 {OLD}"))
+        self.assertEqual(self.names(), ["m.gguf", "m.gguf.done", "m.gguf.part"])   # the next try goes on from the .part
+
+    def test_stop_between_two_steps(self) -> None:
+        self.file.rename(self.folder / "m.gguf.before-update")                      # the mark was not moved yet
+        self.assertEqual(model_files.settle_all(self.data / "models"), [(self.file, "restored")])
+        self.assertEqual((self.names(), self.mark.read_text()), (["m.gguf", "m.gguf.done"], f"sha256 {OLD}"))
+        self.mark.rename(self.folder / "m.gguf.before-update.done")                 # the mark was not moved back yet
+        self.assertEqual(model_files.settle_all(self.data / "models"), [])
+        self.assertEqual(self.names(), ["m.gguf", "m.gguf.done"])
+
+    def test_listed_as_one_download_and_the_old_file_is_safe(self) -> None:
+        model_files.set_aside(self.file)
+        (self.folder / "m.gguf.part").write_bytes(b"ne")
+        entries = [e for e in model_files.listing(self.data, self.data / "own")["strata"]]
+        self.assertEqual([(e["name"], e["kind"], e["size_bytes"]) for e in entries], [("qwen4-35b-a3b/m.gguf", "partial", 2)])
+        model_files.delete(str(self.file), self.data, self.data / "own")
+        self.assertEqual(model_files.settle_aside(self.file), "restored")
+        self.assertEqual(self.file.read_bytes(), b"old")
+
+
 class TierUpdateMarkTest(unittest.TestCase):
     """Strata 0.2.30: a Qwen4 Compact still on the v2 file gets the update arrow on its own file (same name as v3)."""
 
@@ -179,7 +243,7 @@ class TierUpdateMarkTest(unittest.TestCase):
         rows = [{"family": "qwen4-35b-a3b", "model": "Compact", "folder": "qwen4-35b-a3b", "installed": True, "update": True,
                  "tier_update": {"file": "Qwen4-35B-A3B-Compact.strata", "new_bytes": 15_262_613_504,
                                  "hint": "v3 may run slower on this PC."}, "old_files": [], "files": []}]
-        stub = SimpleNamespace(_catalog_cache=SimpleNamespace(get=lambda: {"rows": rows}))
+        stub = SimpleNamespace(_catalog_cache=SimpleNamespace(get=lambda: {"rows": rows}), _older_shard=lambda row: None)
         entries = [{"name": "qwen4-35b-a3b/Qwen4-35B-A3B-Compact.strata", "kind": "file"},
                    {"name": "qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q4.gguf", "kind": "file"}]
         AppState._mark_updates(stub, entries)

@@ -41,7 +41,47 @@ export function canLoad() {
   const status = state.status;
   if (!status) return false;
   const m = status.model;
-  return status.checks.can_load && !m.busy && !m.launch_running && (!m.active || m.state === "stopped") && !state.pendingLoad;
+  return status.checks.can_load && !m.busy && !m.launch_running && (!m.active || m.state === "stopped") && !state.pendingLoad
+    && !status.downloads.running;
+}
+
+/** Whether something of this config's model is missing on the disk and Strata can download it (web/api.py _to_download()). */
+export function canDownload(name) {
+  const entry = configEntry(name);
+  if (!entry || !entry.download || !state.status || !state.status.checks.can_load) return false;
+  return modelState(name) === "stopped";
+}
+
+/** For the question before a download or an update: what it means for the loaded model, or "" (user, 2026-12-30). `waits`:
+ * it starts only after that model's unload, so it slows nothing down. */
+export function loadedNote(waits = false) {
+  const name = state.status && state.status.model.active;
+  if (!name || modelState(name) === "stopped") return "";
+  return "\n\n" + (waits ? `${name} is loaded and uses files of the same model family: this starts after you have unloaded it.`
+    : `${name} is loaded and keeps running. It may answer more slowly while this downloads, above all if it reads from the same disk.`);
+}
+
+/** What a paused entry of the queue says: "paused", or that the disk has no room for it. */
+export const heldText = (item) => (item.no_room ? "no space" : "paused");
+
+/** Where a config's download stands in the queue ("downloading", "queued 2"), or null. */
+export function downloadState(name) {
+  const d = state.status && state.status.downloads;
+  if (!d) return null;
+  if (d.running && d.running.kind === "download" && d.running.key === name) {
+    const c = d.running.count;
+    return ["cancelling", "pausing"].includes(d.running.state) ? d.running.state : c && c.total_bytes ? `downloading ${Math.floor(Math.min(100, (100 * c.bytes) / c.total_bytes))} %` : "downloading";
+  }
+  const i = d.waiting.findIndex((x) => x.kind === "download" && x.key === name);
+  return i < 0 ? null : d.waiting[i].held ? heldText(d.waiting[i]) : `queued ${i + 1}`;
+}
+
+// The queue's running entry has ended since the last poll: what is on the disk has changed.
+let lastRunning = null;
+export function downloadEnded() {
+  const run = state.status.downloads.running, before = lastRunning;
+  lastRunning = run ? run.id : null;
+  return before !== null && before !== lastRunning;
 }
 
 // The last progress line of the running launch. Strata says "Downloading the model files" for a new
@@ -99,6 +139,7 @@ export function ownDownload() {
 // Whether the active launch downloads right now: Strata's own progress line says so, or the folder grows. While our own
 // bar shows, too: Strata writes its piece list every 5 s, so the folder does not grow at every poll and the badge
 // would jump between "loading" and "loading (downloading)".
+export const strataDownloads = () => Boolean(state.status && state.status.model.launch_running && downloading());
 function downloading() {
   const p = progressOf(state.activeLaunch);
   return folderGrowing || ownDownload() !== null || Boolean(p && STRATA_DOWNLOADS.test(p.text));
@@ -134,7 +175,8 @@ export function loadButton(name, withText) {
   }
   const cfg = (configEntry(name) || {}).config;
   const pending = state.pendingLoad === name;
-  return el("button", { class: withText ? "primary big" : "icon ok", title: pending ? "Loading…" : "Load", disabled: !canLoad() || !cfg,
+  return el("button", { class: withText ? "primary big" : "icon ok", title: pending ? "Loading…"
+    : state.status && state.status.downloads.running ? "A download is running. Wait for it, or cancel it on the Downloads page." : "Load", disabled: !canLoad() || !cfg,
     onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? (pending ? "Loading…" : "Load") : null);
 }
 
@@ -144,13 +186,28 @@ export function loadButton(name, withText) {
  * `waiting`: the text while Strata has not written a progress line yet (the dashboard's loading card). */
 export function progressBlock(prog, own, waiting = null) {
   const free = freeSpace();
-  const pair = (text, bar) => el("div", { class: "progress-pair" }, el("div", { class: "small muted" }, text), bar);
   return el("div", { class: "progress-block" },
     prog ? pair(taggedLine(prog.text), prog.pct !== null ? meter(prog.pct, "progress:strata") : null)
       : waiting ? el("div", { class: "small muted" }, waiting) : null,
     own ? pair(own.text, meter(own.pct, "progress:own")) : null,
     // the free space is general information, not about one bar: set further apart (user, 2026-12-15)
     free ? el("div", { class: "small muted progress-free" }, free) : null);
+}
+
+const pair = (text, bar) => el("div", { class: "progress-pair" }, el("div", { class: "small muted" }, text), bar);
+
+/** The same block for the running entry of the download queue (status.downloads): Strata's line, our count of the build's
+ * files where it says more (a build of one file: Strata's own bar says it already), the free space. `place` names the bars. */
+export function queueProgress(item, place) {
+  const gb = (b) => (b / 1e9).toFixed(2);
+  const p = item.progress, c = item.count, free = state.status.downloads.free_bytes;
+  const same = p && c && Math.abs(p.total - c.total_bytes) < c.total_bytes / 100;
+  return el("div", { class: "progress-block" },
+    p && p.total ? pair(`Strata info: ${p.label}: ${gb(p.done)} of ${gb(p.total)} GB`, meter((100 * p.done) / p.total, `${place}:${item.id}:${p.label}`))
+      : el("div", { class: "small muted" }, "Strata's setup is working…"),
+    c && c.total_bytes && !same ? pair(`Strata Supervisor info: all files of this build: ${gb(Math.min(c.bytes, c.total_bytes))} of ${gb(c.total_bytes)} GB`,
+      meter((100 * c.bytes) / c.total_bytes, `${place}:${item.id}:all`)) : null,
+    typeof free === "number" ? el("div", { class: "small muted progress-free" }, `Strata Supervisor info: ${(free / 1e9).toFixed(1)} GB free on the data disk`) : null);
 }
 
 // The badge of a Models page entry with the button (web/api.py _mark_updates): a newer file.

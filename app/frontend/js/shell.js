@@ -2,7 +2,7 @@
 import { state } from "./state.js";
 import { api, refreshModels } from "./api.js";
 import { $, el, icon, go, banner, patch } from "./dom.js";
-import { modelState, stateText, unloadActive } from "./model-state.js";
+import { modelState, stateText, strataDownloads, unloadActive } from "./model-state.js";
 
 // A small icon button at the right end of a sidebar link. It does its own thing instead of following the link.
 export function navAction(name, title, action) {
@@ -29,7 +29,7 @@ export async function deleteConfig(name) {
 
 export function renderShell() {
   const first = location.hash.slice(2).split("/")[0];
-  const route = ["configs", "models", "new", "logs", "hardware"].includes(first) ? first : "dashboard";
+  const route = ["configs", "models", "downloads", "new", "logs", "hardware"].includes(first) ? first : "dashboard";
   document.querySelectorAll(".nav[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   patch($("model-nav"), ...(state.models ? state.models.configs : []).map((c) =>
     el("a", { class: "nav" + (onConfigPage(c.name) ? " active" : ""), href: `#/configs/${c.name}`, title: c.name, "data-key": c.name },
@@ -37,20 +37,32 @@ export function renderShell() {
       navAction("edit", "Settings", () => go(`#/configs/${c.name}/settings`)),
       navAction("trash", "Delete", () => deleteConfig(c.name)))));
   if (!state.status) return;
+  renderDownloadMark();
   renderTopBar();
   renderBanners();
+}
+
+// The sidebar's download icon: its arrow is yellow while Strata downloads (the queue, or a normal load) or something
+// waits in the queue; at the right end the number of entries (user, 2026-12-30).
+function renderDownloadMark() {
+  const d = state.status.downloads;
+  const count = d.waiting.length + (d.running ? 1 : 0);
+  $("nav-downloads").classList.toggle("busy", count > 0 || strataDownloads());
+  $("nav-downloads").title = [d.running ? `Downloading ${d.running.label}` : "", d.waiting.length ? `${d.waiting.length} waiting` : "",
+    d.paused ? "paused" : ""].filter(Boolean).join(", ");
+  $("downloads-count").textContent = count || "";
 }
 
 function renderTopBar() {
   const status = state.status;
   const m = status.model;
   const st = m.active ? modelState(m.active) : "stopped";
-  // Strata's setup for a newer file runs only while no model is loaded, so it takes the model's place here.
-  const run = status.update_run || {};
-  const updating = !m.active && run.running;
+  // A download or an update may run beside a loaded model; here it shows only while none is loaded.
+  const run = status.downloads.running;
+  const updating = !m.active && run;
   $("top-dot").className = "dot " + (updating ? "loading" : st);
   $("top-state").className = "badge " + (updating ? "loading" : st);
-  $("top-state").textContent = updating ? `updating ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
+  $("top-state").textContent = updating ? `${run.kind === "update" ? "updating" : "downloading"} ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
   // Cancel or unload from every page, not only from the model's own page (DESIGN.md, section 3, point 10).
   const label = st === "unloading" || state.pendingUnload ? "Unloading…" : st === "loading" ? "Cancel loading" : "Unload";
   patch($("top-action"), ...(m.active && st !== "stopped" ? [el("button", { class: "danger", title: label,
@@ -60,7 +72,6 @@ function renderTopBar() {
 function renderBanners() {
   const status = state.status;
   const m = status.model;
-  const run = status.update_run || {};
   const list = [];
   const add = (kind, text) => list.push(banner(kind, text));
   status.checks.errors.forEach((t) => add("error", t));
@@ -69,9 +80,12 @@ function renderBanners() {
   // Every error text comes tagged from the server: "Strata error:" for Strata's own messages, "Strata Supervisor
   // error:" for the supervisor's (core/messages.py), and is in the log as well.
   if (m.active && m.launch_error) add("error", `${m.launch_error} (${m.active})`);
+  if (m.active && m.launch_error && m.launch_note) add("note", m.launch_note);
   if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
-  if (run.error && !run.running) add("error", `${run.error} (update of ${run.label})`);
+  // a failed download or update, until it is tried again or taken off the Downloads page's list, which shows it itself
+  const failed = status.downloads.finished.find((i) => i.state === "failed");
+  if (failed && !location.hash.startsWith("#/downloads")) add("error", `${failed.error} (${failed.kind} of ${failed.label})`);
   const result = status.unload.result;
   if (result && result.error) add("error", result.error);
   if (result && result.state !== "stopped") {

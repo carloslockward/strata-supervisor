@@ -15,6 +15,7 @@ Knobs (environment):
   FAKE_STOP_SECONDS     how long `launch --stop` takes (default 0)
   FAKE_STOP_FAILS       1: `launch --stop` leaves the state as it is, and still exits 0
   FAKE_BACKEND          backend `components engine` reports (default cuda)
+  FAKE_INSTALL_SECONDS  how long the setup takes (default 0)
   FAKE_CHILD_PID_FILE   path: the launch starts a child (like setup.py for the download) that ignores
                         nothing and writes its PID here; the launch does not end it on SIGINT
   FAKE_SERVE            1: a model that reaches ready gets an HTTP server on its port, a detached process of its own
@@ -173,9 +174,15 @@ def main() -> int:
         return launch(args)
     if "--no-start" in args:   # started as Strata's setup.py (Launcher.install): FAKE_INSTALL_RESULT ok | failed
         say("Downloading Inkling-2-Mini-Vision-v2.strata ...")
+        time.sleep(float(os.environ.get("FAKE_INSTALL_SECONDS", "0")))
         if os.environ.get("FAKE_INSTALL_RESULT") == "failed":
             say("\n  [X]  The download did not check out.")
             return 1
+        if os.environ.get("FAKE_INSTALL_FILE"):   # "<path>|<SHA-256>": the file setup downloads, with its finish mark
+            path, sha = os.environ["FAKE_INSTALL_FILE"].split("|")
+            with open(path, "w", encoding="utf-8") as new, open(path + ".done", "w", encoding="utf-8") as mark:
+                new.write("newer file")
+                mark.write(f"sha256 {sha}")
         say("Setup finished.")
         return 0
     if args[:2] == ["runtime", "status"]:

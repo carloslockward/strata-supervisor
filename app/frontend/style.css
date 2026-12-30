@@ -52,6 +52,8 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .nav:hover { background: var(--soft); }
 .nav.active { background: var(--soft); font-weight: 600; }
 .nav svg { width: 16px; height: 16px; flex: none; }
+.nav-count { margin-left: auto; font-size: 11px; font-weight: 650; color: var(--warn); }
+.nav.busy svg .arrow { stroke: var(--warn); }   /* something downloads or waits (js/shell.js, renderDownloadMark) */
 .nav-act { display: inline-flex; padding: 3px; border-radius: 5px; color: var(--muted); cursor: pointer; }
 .nav-act:hover { color: var(--text); background: var(--line); }
 .nav[data-route] > .nav-act { margin-left: auto; }
@@ -133,8 +135,15 @@ details.card[open] > summary .caret { transform: rotate(90deg); }
 .rows > .group-head.drop-here { box-shadow: inset 0 0 0 2px var(--accent); }
 .rows > .group-empty { padding: 12px 18px; font-size: 12.5px; }
 .rows > .group-head button.icon { padding: 3px; }
+/* Downloads page: the queue, moved by drag and drop or the arrows (js/pages/downloads.js) */
+.rows > .queue-row[draggable="true"] { cursor: grab; }
+.queue-row .grip { display: inline-flex; }
+.rows > .row.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+.rows > .queue-end { padding: 0; min-height: 14px; border-top: 0; } .rows > .queue-end:hover { background: none; }
+.queue-progress { margin-top: 10px; }
 select.move-to { font-size: 12px; padding: 3px 6px; max-width: 130px; }
 .card-head .link.on { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.card-head .list-tools { flex-basis: 100%; text-align: right; }   /* a line of its own under the page's buttons */
 .card-head .bar-sep { margin: 0 10px; }
 /* "+ New group" at the end of the list, drawn like a group heading but grey (user, 2026-12-15) */
 .rows > .group-head.add-group { color: var(--muted); }
@@ -145,6 +154,7 @@ select.move-to { font-size: 12px; padding: 3px 6px; max-width: 130px; }
 .affected { margin: 2px 0 0; padding-left: 20px; }
 .affected li { margin: 1px 0; }
 .rows > .group-head { cursor: pointer; }
+.rows > .group-head.static { cursor: default; }
 .rows > .group-head .caret { color: var(--muted); display: inline-flex; align-self: center; transition: transform .15s; }
 .rows > .group-head.open .caret { transform: rotate(90deg); }
 .rows > .group-head .mono { font-weight: 400; font-size: 12px; }
@@ -260,6 +270,7 @@ label.f > b { font-weight: 600; font-size: 13px; }
 label.f > i { font-style: normal; color: var(--muted); font-size: 12px; }
 input, select, textarea { width: 100%; min-width: 0; font: inherit; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--text); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.card-head input.search { width: 220px; padding: 5px 10px; font-size: 13px; }
 input:read-only:not([type=number]) { opacity: .7; }
 input.mono, textarea.mono { font-family: var(--mono); font-size: 13px; }
 .invalid, input.invalid:focus, select.invalid:focus, textarea.invalid:focus { border-color: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent); }
@@ -275,6 +286,12 @@ textarea { min-height: 70px; }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
 .error-text { color: var(--bad); }
 @media (max-width: 760px) { .logs.two { grid-template-columns: 1fr; } }
+
+/* a question with several answers (js/dom.js, ask) */
+dialog.ask { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }
+dialog.ask::backdrop { background: rgba(0, 0, 0, .45); }
+dialog.ask h2 { margin: 0 0 10px; font-size: 16px; } dialog.ask p { margin: 0 0 10px; }
+.ask-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* changelog dialog (js/changelog.js, showChangelog) */
 dialog.changelog { width: min(720px, calc(100vw - 32px)); max-height: min(80vh, 900px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); display: flex; flex-direction: column; }
@@ -315,6 +332,12 @@ button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
 
 /* test chat (config page, Chat tab) */
 .chat { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 10px; }
+/* how full the context is, beside "New chat": a ring filled to --pct (js/pages/chat.js, renderRing) */
+.ctx-ring { --ring: var(--ok); width: 22px; height: 22px; flex: none; border-radius: 50%; cursor: help;
+  background: conic-gradient(var(--ring) calc(var(--pct, 0) * 1%), var(--line) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); }
+.ctx-ring.warn { --ring: #eab308; }   /* --warn is a brown orange in the light theme */
+ .ctx-ring.bad { --ring: var(--bad); }
 .msg { padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; display: grid; gap: 6px; max-width: 85%; }
 .msg.user { align-self: flex-end; background: var(--accent-bg); }
 .msg.bot { align-self: flex-start; background: var(--field); border: 1px solid var(--line); }
