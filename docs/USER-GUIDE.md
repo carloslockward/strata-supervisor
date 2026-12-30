@@ -371,8 +371,8 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
   joins, nothing comes over the network, and it needs room for both for a while.
   **Pictures:** with **on** Strata reads them on the card when the card reports 24 GB of VRAM or more, else on the CPU;
-  **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card about 1.6 GB of VRAM are kept
-  free for the reader; on the CPU it takes about 1 GB of RAM, and big pictures are scaled down to about 1 megapixel.
+  **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card the reader takes
+  VRAM only while it reads a picture (up to Strata 0.2.46 about 1.6 GB were kept free for it); on the CPU it takes about 1 GB of RAM, and big pictures are scaled down to about 1 megapixel.
   Strata keeps two things for a downloaded model: the last place you chose, also when you go back to **on**, and the
   scaling, also after a change from the CPU to the card.
 - **Qwen4-35B-A3B** (pictures on or off): Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),

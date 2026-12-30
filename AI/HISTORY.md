@@ -139,7 +139,28 @@ picture (red square) described right by all, unload. 32K, pictures on, if not sa
 | NemoChonk `Compact`, `vram_reserve_mib = 2048` | Strata's choice | 137 s | 129, 112 | "PEER-POOL": 14.1 GiB on the 5060 Ti, 8.0 on the 3090, 16.7 in RAM; without our `peer-device` this start failed. Strata counted the reserve from the wrong card (`--vram-gib 13.93` for the 3090) |
 | Hy4.1 `IQ2_CH` | both | 193 s | 35, 28 | with `--engine-path`; without it "unknown arg --hy4-peer-device" |
 
-The update arrow of Inkling (both files, 1.2 GB) works. Not run: Ling, the own GGUF Orca-Inkling, the GSQ-RCO builds of Hy4.1 with either Engram table (not on the disk), everything on AMD.
+The update arrow of Inkling (both files, 1.2 GB) works. Not run: Ling, the own GGUF Orca-Inkling, the GSQ-RCO builds of Hy4.1 with either Engram table (not on the disk).
+
+**AMD, same day:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (Flash-Next's engine stays at 0.1.98, all others 0.1.99), container 45 GB
+(`--memory-swap -1`), files on a USB SSD, all through the web UI: load, three sentences, `17*23` → `391`, a picture (red square, "4827") described right, three
+sentences, unload. 32K, one card. Only engines whose code changed.
+
+| Config | Load | tok/s (text, `17*23`, picture, text) | Notes |
+| --- | --- | --- | --- |
+| Qwen4 `Compact`, Strata's choice | 66 s, 12 s | 131, 176, 155, 131 and 133, 164, 157, 139 | loads again; all 10240 experts on the card (`AI/IMPLEMENTATION.md`, "Plain words under Strata's launch output") |
+| Qwen4 `Compact`, pictures off | 72 s | 112, 105, –, 112 | "hipMemCreate failed" 17 times, then 2546 of 10240 experts on the card, 17 GiB unused |
+| the same with `vram-elastic=` | 22 s | 135, 174, –, 106 | 10240 of 10240 |
+| Qwen4 `Compact`, "Growing context cache" off | 100 s | 140, 162, 181, 136 | Strata still puts `--kv-grow` back; `STRATA_HIP_VMM=0` turns it off |
+| Qwen4 `UD-IQ3_XXS` | 101 s | 177, 224, 216, 173 | |
+| NemoChonk `Compact` | 128 s | 86, 85, 86, 87 | `vram_reserve_mib = 2048`, reader on the card: 2368 MiB of experts lent for the picture, back after 0.1 s |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 53 s | 76, 77, 70, 67 | |
+| Inkling `SQ-10` | – | 108, 136, 101, 110 | |
+| Inkling `UD-IQ1_S` | 65 s | 76, 76, 73, 71 | |
+| Own GGUF Orca-Inkling | 53 s | 67, 69, –, 66 | pictures off |
+| Hy4.1 `IQ2_CH`, fresh container | about 240 s | –, 6.9, –, – | all experts in RAM or on the card; only `17*23` asked |
+
+With the workaround built in (`api._amd_elastic()`), `Compact` with pictures off started with 10240 of 10240 experts on the card (engine log; no chat in that run).
+Not run on AMD: DeepSeek and Ling (their engines changed too, but take hours here), two cards.
 
 **The check of `v0.2.46`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.46` on 2026-12-30, against `v0.2.45` (sources of the tag compared for the points below; newer files of Unsloth's Qwen4 builds, section 6; no new model, option or KV format, catalog check: 117 models, all match; update texts and the watched functions unchanged; the 424 files of the image's `terminal/` that the tag has too are identical, Control 0.1.98, the NVIDIA engines stay at 0.1.97; `strata install` still refused in the image; new run configs name the picture reader as a component (`vision_component_ref`), which we do not read; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.46").
 

@@ -564,6 +564,19 @@ class WebTest(unittest.TestCase):
         self.app.report.backend = "hip"
         self.assertEqual(run(), [])
 
+    def test_qwen4_on_amd_without_pictures(self) -> None:
+        base = {"model": "Compact", "family": "qwen4-35b-a3b", "vision": "off"}
+        run = lambda **v: self.app._amd_elastic(model_config.from_dict({**base, **v}, (Path("/models"),))).extra_set  # noqa: E731
+        self.app.report.backend = "hip"
+        self.assertEqual(run(), ["vram-elastic="])
+        self.assertEqual(run(vision="on"), [])                                  # Strata adds it itself
+        self.assertEqual(run(kv_grow="off"), [])                                # no --kv-grow, no fault
+        self.assertEqual(run(model="UD-IQ3_XXS"), [])                           # starts without --kv-grow
+        self.assertEqual(run(model="UD-IQ3_XXS", kv_grow="on"), ["vram-elastic="])
+        self.assertEqual(run(extra_set=["vram_elastic="]), ["vram_elastic="])   # the person's own word
+        self.app.report.backend = "cuda"
+        self.assertEqual(run(), [])
+
     def test_hy41_small_engram_table(self) -> None:
         folder = self.hy41_app()
         trunk, big, small = "Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf", "Hy4.1-flash-Engram-BF16.gguf", model_config.HY4_SMALL_ENGRAM

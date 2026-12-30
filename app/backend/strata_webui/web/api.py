@@ -314,6 +314,19 @@ class AppState:
             return cfg
         return replace(cfg, extra_set=[*cfg.extra_set, "peer-device=1"])
 
+    def _amd_elastic(self, cfg: mc.ModelConfig) -> mc.ModelConfig:
+        """Qwen4-35B-A3B's Compact, Balanced and Ultra on AMD with pictures off. Works around a fault of the AMD engine (0.1.98 and
+        0.1.99, seen; Strata issue #12437): with --kv-grow the card refuses memory for the experts although it is free, and since
+        0.2.47 the engine then starts with a quarter of them and says so only in its log. With pictures on Strata's server adds
+        --vram-elastic, which takes the memory another way; the same flag helps here."""
+        if cfg.family != mc.QWEN4 or self.report.backend != "hip" or cfg.vision != "off" or cfg.kv_grow == "off":
+            return cfg
+        if cfg.kv_grow != "on" and cfg.model.lower() not in mc.QWEN4_STRATA_BUILDS:   # Strata starts the GGUF builds without --kv-grow
+            return cfg
+        if any(e.partition("=")[0].replace("_", "-") == "vram-elastic" for e in cfg.extra_set):
+            return cfg
+        return replace(cfg, extra_set=[*cfg.extra_set, "vram-elastic="])
+
     def _speed_health(self, name: str) -> str | None:
         """Strata's one-line summary for a running Hy4.1-Flash (`strata launch --status`, 0.2.43): where the experts are,
         the context cache, the drafter, and a warning when another program takes VRAM. Asked once a minute."""
@@ -1233,7 +1246,7 @@ class AppState:
         if not self.report.can_load:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
-        run_cfg, setup_flags = self._hy41_launch(self._nemochonk_peer(cfg))
+        run_cfg, setup_flags = self._hy41_launch(self._amd_elastic(self._nemochonk_peer(cfg)))
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
         maybe(supervisor_info, None, "launch-note")   # a new load logs its note again

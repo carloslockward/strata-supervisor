@@ -561,6 +561,7 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 # Engine flags that `strata launch --set` drops since Strata 0.2.47 although the engine takes them (a Strata bug, run with Strata's
 # own functions in the image): --set checks the names against the engine's --help, and these are missing there.
+QWEN4_STRATA_BUILDS = frozenset({"compact", "balanced", "ultra"})   # its .strata builds; the others are GGUF
 OWN_PATH_FAMILIES = frozenset({"qwen36", "ornith"})   # their engine is started by the program whose --help Strata reads
 
 

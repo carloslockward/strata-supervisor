@@ -291,7 +291,7 @@ export const ENGINES = {
     // (vision_default_backend). A launch with on keeps the last place, and the size limit setup wrote for the CPU.
     readerChoice: true,
     pictureHint: () => "on downloads the picture reader file with the model (0.9 GB) and lets Strata place it: on a card that "
-      + "reports 24 GB or more on the card, else on the CPU · on the card: about 1.6 GB of VRAM kept free for it · on the CPU: "
+      + "reports 24 GB or more on the card, else on the CPU · on the card: it takes VRAM only while it reads a picture · on the CPU: "
       + "about 1 GB of RAM, big pictures are scaled down to about 1 megapixel · Strata keeps the last place for a downloaded model",
   },
   qwen4: {

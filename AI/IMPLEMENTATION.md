@@ -484,7 +484,8 @@ has the published ones, so older images cannot install it. Read in the tag v0.2.
 `ling32_vision_choice`), so Ling is in `READER_CHOICE_FAMILIES`. Read in the sources of 0.2.38, not run:
 - `on`: the engine's `vision_default_backend()`, the card from 24 GiB (`24 << 30` bytes) of the total the card reports,
   else the CPU. A 24 GB card that reports a little less gets the CPU.
-- On the card: 1.6 GiB held back from the experts, loaded at the first picture, freed after 120 s idle. On the CPU: about
+- On the card: since 0.2.47 nothing is held back; for a picture some experts give way and come back after it (up to 0.2.46 1.6 GiB
+  were held back, loaded at the first picture, freed after 120 s idle). On the CPU: about
   1 GiB RAM and `--vision-max-pixels 1000000`.
 - Strata keeps both in the run config: a launch with `on` leaves `--vision-device` as it was, and one with `gpu` leaves
   the pixel limit setup wrote for the CPU (only `off` removes them). Passed on as it is; the user guide says so.
@@ -564,7 +565,12 @@ The same for a line of `strata launch` (Logs page): `launch_notes.explain()` giv
 (Strata 0.2.46, engine 0.1.98, RX 7900 XTX, `Compact`; Strata issue #12437): with `--kv-grow`, Strata's own choice for `Compact`, `Balanced` and `Ultra` on
 gfx1100 to gfx1102, the engine gets no memory for the experts although the card has room. Our line advises "Growing context cache" = "off", not shown when it is off
 already. That choice sends `--set kv-grow=off` and `--set STRATA_HIP_VMM=0`: Strata's server puts `--kv-grow` back on AMD (`serve/qwen4_kind.py` `extra_args()`),
-the engine then says "--kv-grow is off (HIP VMM unavailable on this platform)" and loads (run on 2026-12-30). Three entries
+the engine then says "--kv-grow is off (HIP VMM unavailable on this platform)" and loads (run on 2026-12-30, 0.2.46 and 0.2.47).
+**Strata 0.2.47 (engine 0.1.99), run on 2026-12-30:** with pictures on `Compact` loads with Strata's choice, because Strata's server then adds
+`--vram-elastic` and the engine takes the experts' memory in plain blocks (`expert_cache.cpp` `should_use_banked_slabs()`). With pictures off
+the fault is still there, only quiet: the engine tried 17 smaller sizes and started with 2546 of 10240 experts on the card and 17 GiB free.
+So `api._amd_elastic()` adds `--set vram-elastic=` there (AMD, pictures off, `Compact`/`Balanced`/`Ultra` or "Growing context cache" = "on"):
+10240 of 10240. `Balanced` and `Ultra` not run. Three entries
 for Hy4.1-Flash: Hy4.0's warnings (parallel requests, context over 128K) and, since 0.2.45, "--effort is for Qwen4-35B-A3B only". DeepSeek's wrong "Pictures could not be switched on"
 is gone since 0.2.45 (run on 2026-12-29), and so is our line for it.
 
