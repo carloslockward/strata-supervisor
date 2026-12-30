@@ -50,7 +50,8 @@ class Hy41Test(unittest.TestCase):
         self.assertEqual(self.flags(effort="off", kv_resident="32k")[-4:], ["--kv-resident", "32k", "--effort", "off"])
         q4 = lambda **v: mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", vision="on", **v))  # noqa: E731
         # Qwen4: by --set, `strata launch` drops the two named flags there (Strata 0.2.45)
-        self.assertEqual(q4(kv_resident="16k", kv_grow="off")[-4:], ["--set", "kv-resident=16384", "--set", "kv-grow=off"])
+        self.assertEqual(q4(kv_resident="16k", kv_grow="off")[-6:],
+                         ["--set", "kv-resident=16384", "--set", "kv-grow=off", "--set", "STRATA_HIP_VMM=0"])
         self.assertEqual(q4(kv_resident="off", kv_grow="on")[-4:], ["--set", "kv-resident=0", "--set", "kv-grow="])
         nemo = lambda **v: mc.to_flags(cfg(model="Ultra", family="nemochonk", **v))  # noqa: E731
         self.assertIn("--no-kv-grow", nemo(kv_grow="off"))

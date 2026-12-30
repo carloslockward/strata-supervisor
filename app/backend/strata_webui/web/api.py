@@ -214,8 +214,9 @@ class AppState:
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")
+            state["launch_note"] = self.launcher.launch_note(active)
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_note=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         if state["download"] is not None:
             # read along with the download bar, not on its own (user, 2026-12-13): no polling of the disk otherwise
@@ -506,10 +507,11 @@ class AppState:
         return {**row, "dmtp5_on_disk": on_disk}
 
     def _older_shard(self, row: dict) -> Path | None:
-        """The shard 1 of an installed Unsloth build of Qwen4 when its maker has published a newer one (catalog
-        `shard1_pins`, Strata 0.2.46), else None."""
+        """The shard 1 on disk of an Unsloth build of Qwen4 when its maker has published a newer one (catalog
+        `shard1_pins`, Strata 0.2.46), else None. Not asked: the row's `installed`. Strata says that only while the build
+        has run settings, and the start checks remove those when a new image brings another engine (host/startup.py)."""
         pins = row.get("shard1_pins")
-        if not pins or not pins.get("newer") or not row.get("installed") or self.strata_models_dir is None:
+        if not pins or not pins.get("newer") or self.strata_models_dir is None:
             return None
         path = self.strata_models_dir / str(row.get("folder") or "") / str(pins["file"])
         return path if model_files.older_revision(path, pins["pins"]) else None
@@ -866,9 +868,9 @@ class AppState:
         return {"exit_code": code, "plan": None,
                 "text": strata_error(stdout.strip()[-4000:] or f"strata launch --plan ended with exit code {code}.")}
 
-    def _launch_note(self, line: str, family: str) -> str | None:
+    def _launch_note(self, line: str, family: str, kv_grow: str) -> str | None:
         """Our words under a line of `strata launch`; logged once per load, although Strata writes the line twice."""
-        note = launch_notes.explain(line, family)
+        note = launch_notes.explain(line, family, kv_grow)
         return supervisor_info(note, "launch-note") if note else None
 
     def load(self, name: str) -> dict:
@@ -880,7 +882,8 @@ class AppState:
         set_up_again = self._runs_setup_again(cfg)
         maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
         self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, before=lambda: self._rotate_engine_log(name),
-                            explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else ""))
+                            explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else "",
+                                                                   cfg.kv_grow))
         if setup_flags is not None:
             supervisor_info(f"Strata's setup downloads and prepares {cfg.family} {cfg.model} first, then the model starts.")
         self._set_up_again = set_up_again

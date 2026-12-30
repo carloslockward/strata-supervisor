@@ -488,6 +488,19 @@ class WebTest(unittest.TestCase):
         self.assertEqual((folder / "m.gguf").read_text(), "newer file")
         self.assertFalse(self.app.models()["catalog"]["rows"][0]["update"])
 
+    def test_newer_file_is_offered_without_run_settings(self) -> None:
+        # a new image with another engine: the start checks removed the run settings, so Strata says "not installed"
+        folder = self.revision_app()
+        row = self.app._catalog_cache.get()["rows"][0]
+        row["installed"] = False
+        self.assertTrue(self.app.models()["catalog"]["rows"][0]["update"])
+        self.assertTrue(self.call("GET", "/api/model-files")[1]["strata"][0]["update"]["revision"])
+        self.app.launcher._env["FAKE_INSTALL_FILE"] = f"{folder / 'm.gguf'}|{'b' * 64}"
+        self.assertNotIn("update", self.update_revision(folder)["strata"][0])
+        self.assertEqual((folder / "m.gguf").read_text(), "newer file")
+        (folder / "m.gguf").unlink()                                    # no file: nothing to update
+        self.assertFalse(self.app.models()["catalog"]["rows"][0]["update"])
+
     def test_newer_file_that_fails_keeps_the_old_one(self) -> None:
         folder = self.revision_app()
         self.app.launcher._env["FAKE_INSTALL_RESULT"] = "failed"

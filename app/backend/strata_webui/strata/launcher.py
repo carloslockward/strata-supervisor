@@ -238,6 +238,11 @@ class Launcher:
             return None
         return launch.error
 
+    def launch_note(self, name: str) -> str | None:
+        """Our words under launch_error() (launch_notes.py), or None."""
+        error = self.launch_error(name)
+        return self._launch.explain(error) if error and self._launch.explain else None
+
     def rename_output(self, name: str, new_name: str) -> None:
         """The last launch's output goes with a renamed config."""
         if name != self._active and name in self._outputs:
