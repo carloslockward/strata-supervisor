@@ -18,7 +18,11 @@ export const ICONS = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg>',
   // a round arrow that turns, green, while Strata's setup downloads a newer file (style.css, .spin)
   busy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>',
-  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path class="arrow" d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 5v14M16 5v14"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>',
@@ -55,6 +59,22 @@ export function textNode(text) {
   return node;
 }
 
+/** A question with more than two answers, in a dialog. `answers`: [value, label, class]; resolves to the value, or null
+ * when it is closed (Esc, a click beside it). The first answer has the focus. */
+export function ask(title, texts, answers) {
+  return new Promise((resolve) => {
+    let picked = null;
+    const dialog = el("dialog", { class: "ask" });
+    dialog.append(el("h2", {}, title), ...texts.map((t) => el("p", {}, t)),
+      el("div", { class: "ask-foot" }, ...answers.map(([value, label, cls]) =>
+        el("button", { type: "button", class: cls || "", onclick: () => { picked = value; dialog.close(); } }, label))));
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(picked); });
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 const PLAIN_TEXT_TAGS = ["option", "textarea", "pre", "title"];   // no elements inside, or text to copy (Logs page)
 
 export function el(tag, attrs = {}, ...children) {
@@ -80,7 +100,7 @@ export function el(tag, attrs = {}, ...children) {
 // configs, files, cards), else by their place. Left alone on purpose: what the person changed (the value of a field,
 // an open <details>) and the classes set while dragging or for a short mark (TRANSIENT).
 
-const TRANSIENT = ["dragging", "drop-here", "focused"];
+const TRANSIENT = ["dragging", "drop-here", "drop-before", "focused"];
 const keyOf = (n) => (n.nodeType === 1 && n.hasAttribute("data-key") ? n.getAttribute("data-key") : null);
 const sameKind = (a, b) => a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.tagName === b.tagName && a.namespaceURI === b.namespaceURI));
 

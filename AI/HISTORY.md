@@ -212,6 +212,20 @@ container's limit of 45 GiB; the allocation stood at the limit and the load was 
 (`--ram-budget-gib`) it planned 35.15 GiB ("RAM plan 37.65 of 38.00 GiB") and ran, see the table; at least 17 GB of the PC's RAM stayed free. The "ERR image" lines came
 with Ling too.
 
+## Section 7, the download queue (2026-12-30, Strata 0.2.46, 7900 XTX, container limit 45 GB)
+
+Through the web UI, with Inkling-2-Mini `SQ-10` loaded: Inkling `GSQ-RCO-IQ3_S` (11.4 GB) and Muse-Glimmer `GSQ-RCO-IQ2_XS` (11.0 GB) queued; the picture
+readers and drafters were on the disk already.
+
+- About 42 MB/s. The loaded model answered during the download (157 tokens in 1.2 s); the container used 11.1 GiB.
+- The running one paused at 1.1 GB: setup ended, the next started. "Pause queue" and "Continue queue": both kept their pieces, went on and
+  passed Strata's SHA-256 check; setup prepared both (exit code 0).
+- Both then loaded without a download ("already installed with these choices"), Inkling in 61 s with Strata's drafting probe, and answered.
+- Both deleted on the Models page; Glimmer started again and cancelled with "Delete it": 0.3 GB freed, no other file changed. A build of a family
+  with one folder leaves its small pack (18 and 9.5 MB) and Strata's run files, as with the Models page's delete before.
+
+Not run: the server (30 GB container), an update beside a loaded model, a model that reads its experts from the SSD meanwhile.
+
 ## Section 15, earlier "Last check" entries
 
  Before that `v0.2.43` on 2026-12-26, against `v0.2.42` (sources of the tag compared for the points below; Hy4-Flash's builds replaced by Hy4.1-Flash GGUF builds, supported, section 6; retired builds that are installed load again (`own_size_names()` counts `legacy_models`); the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; catalog check: 109 → 106 models without a card (the three `SQ-*` builds gone), on NVIDIA 108 with the three Hy4.1 builds (`UkisAI-GSQ-RCO-Q2_K_XL` is hidden there by Strata, no kernels), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.95; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: Inkling `SQ-10` and the retired `UD-IQ1_S`, Qwen4 `UD-IQ3_XXS`, Muse-Glimmer `GSQ-RCO-IQ3_S` (one card) and NemoChonk `GSQ-RCO-IQ2_XXS`, each with chat, picture and unload; the update arrow works; no Hy4.1 build was downloaded or run).

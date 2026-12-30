@@ -420,6 +420,48 @@ def hy41_setup_flags(cfg: ModelConfig) -> list[str]:
     return flags
 
 
+def context_tokens(text: str) -> int:
+    """"32k" -> 32768, "1m" -> 1048576, "4096" -> 4096."""
+    unit = {"k": 1024, "m": 1024 ** 2}.get(text[-1:].lower())
+    return int(text[:-1]) * unit if unit else int(text)
+
+
+def setup_flags(cfg: ModelConfig) -> list[str]:
+    """What Strata's setup needs to download the build of this config without starting it: the choices that decide which
+    files are fetched and what is prepared, as `strata launch` hands them on (runner.py setup_args(), vision_word(),
+    Strata 0.2.46). Everything about the start itself comes with the load. Not told, as in Strata: Qwen4's DFlash2
+    drafter, which only a load fetches."""
+    if is_hy41(cfg):
+        return hy41_setup_flags(cfg)
+    flash = cfg.family not in NATIVE_FAMILIES and cfg.family not in OWN_KV_FORMATS   # the editions on Flash-Next's engine
+    device_told = cfg.family not in NATIVE_FAMILIES or cfg.family in (LING, NEMOCHONK, GLIMMER, QWEN4)
+    vision = "no" if cfg.vision == "off" else cfg.vision if cfg.vision in ("gpu", "cpu") and device_told else "yes"
+    flags = ["--family", cfg.family, "--model", cfg.model, "--context", str(context_tokens(cfg.context)), "--vision", vision]
+    if cfg.vision_tokens and cfg.vision != "off":
+        flags += ["--vision-tokens", str(cfg.vision_tokens)]
+    own_kv = own_kv_formats(cfg)
+    if own_kv is None or cfg.kv in own_kv:
+        flags += ["--kv", cfg.kv]
+    if cfg.family in MTP_FLAG_FAMILIES or cfg.family not in NATIVE_FAMILIES:
+        if cfg.mtp in ("on", "off"):
+            flags += ["--mtp", cfg.mtp]
+    elif cfg.family == "inkling-2-mini" and cfg.mtp == "off":
+        flags += ["--drafter", "off"]
+    if flash and cfg.drafting == "dflash2" and cfg.mtp != "off":
+        flags += ["--drafter", "dflash2"]
+    if cfg.family in ("qwen", CODER):
+        flags += ["--experimental-speed-projection", "off"]
+    if cfg.family in ("inkling-2-mini", GLIMMER) and cfg.parallel > 1:
+        flags += ["--parallel", str(cfg.parallel)]
+    if cfg.family == QWEN4:
+        flags += [part for name in ("ple", "loop") if getattr(cfg, name) for part in (f"--{name}", getattr(cfg, name))]
+    if cfg.family == GLIMMER and cfg.effort:
+        flags += ["--effort", cfg.effort]
+    if cfg.gpu_roles:
+        flags += ["--gpu-roles", cfg.gpu_roles]
+    return flags
+
+
 def cards_in_use(roles: str) -> int:
     """How many cards the roles switch on (main and helpers); 0 when Strata chooses the cards."""
     return sum(1 for part in roles.split(",") if part and not part.endswith("=off"))

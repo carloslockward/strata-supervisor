@@ -509,11 +509,13 @@ class WebTest(unittest.TestCase):
         self.assertTrue(found["strata"][0]["update"]["revision"])       # still offered
         self.assertEqual((folder / "m.gguf").read_bytes(), b"old")
 
-    def test_newer_file_without_room_is_refused(self) -> None:
+    def test_newer_file_without_room_waits_paused(self) -> None:
         folder = self.revision_app(new_bytes=10**18)
         status, body = self.call("POST", "/api/model-files/update", {"path": str(folder / "m.gguf")})
-        self.assertEqual(status, 400)
-        self.assertIn("free space", body["error"])
+        self.assertEqual(status, 200)
+        self.assertIn("not enough space", body["no_room"])
+        waiting = self.app.downloads.snapshot()["waiting"][0]
+        self.assertTrue(waiting["held"] and waiting["no_room"])
         self.assertEqual((folder / "m.gguf").read_bytes(), b"old")
 
     def test_older_file_counts_as_whole(self) -> None:

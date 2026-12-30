@@ -9,6 +9,7 @@ import { EST, memoryEstimate, conversationCapGib } from "../estimate.js";
 import { modelState, stateBadge, picturesBadge, progressOf, progressBlock, ownDownload, loadButton } from "../model-state.js";
 import { renderPlan } from "../plan-view.js";
 import { setCrumb, showView } from "../shell.js";
+import { downloadButton } from "./downloads.js";
 import { chatTab } from "./chat.js";
 import { configLogsTab } from "./logs.js";
 import { settingsForm } from "../settings/form.js";
@@ -34,7 +35,7 @@ export function configPage(name, tab) {
   function updateHeader() {
     const st = modelState(name);
     head = patchElement(head, cardHead({ title: titleOf(entry.config, name), big: true, extra: [
-      el("span", { class: "mono muted" }, name), picturesBadge(entry.config), stateBadge(st), el("div", { class: "grow" }), loadButton(name, true)] }));
+      el("span", { class: "mono muted" }, name), picturesBadge(entry.config), stateBadge(st), el("div", { class: "grow" }), downloadButton(name, true), loadButton(name, true)] }));
     const prog = st === "loading" ? progressOf(state.activeLaunch) : null;
     const own = st === "loading" ? ownDownload() : null;
     headProgress.classList.toggle("hidden", !prog && !own);

@@ -26,8 +26,11 @@ from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.placeholder import Placeholder
 from . import changelog, dashboard_groups
+from .downloads import DownloadQueue, Item
 
 GIB = 1024 ** 3
+DOWNLOAD_RESERVE = 5 * 10**9     # kept free beside a queued download: Strata's working room, and never a full disk
+HY41_PREPARE = 40 * 10**9        # what Strata's setup wants on top to prepare Hy4.1-Flash (as in plan())
 
 STATUS_CACHE_S = 2.0
 LIVE_CACHE_S = 1.0
@@ -192,6 +195,8 @@ class AppState:
         self._catalog_after_install: float | None = None
         self._running_mark: dict | None = None   # the update mark of the entry whose update runs (model_files())
         self._catalog_after_launch: float | None = None
+        self.downloads = DownloadQueue(self.launcher, self._start_item, self._item_blocked, self._item_ended, supervisor_error, self._no_room,
+                                       self._discard_download)
         self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
         # Strata's list is read again only on events, no timer (user, 2026-12-13; IMPLEMENTATION.md section 7):
         # container start, after a launch, an update or a delete, and when the page opens the Models page, the config
@@ -334,7 +339,11 @@ class AppState:
             cfg = self.store.load(name)
         except mc.ConfigError:
             return None
-        if cfg.model_path:
+        return self._size_of(cfg, self._set_up_again)
+
+    def _size_of(self, cfg: mc.ModelConfig, set_up_again: bool) -> dict | None:
+        """The bytes on disk and in all of the files this config needs (_download_size())."""
+        if cfg.model_path or self.strata_models_dir is None:
             return None
         rows = [r for r in (self._catalog_cache.get().get("rows") or [])
                 if str(r.get("model", "")).lower() == cfg.model.lower() and (not cfg.family or r.get("family") == cfg.family)]
@@ -351,7 +360,7 @@ class AppState:
             # build's files, the picture reader's only when pictures are on.
             files = [f for f in row["files"] if isinstance(f, dict) and isinstance(f.get("bytes"), int)
                      and (cfg.vision != "off" or not is_picture_file(f.get("name", "")))]
-            files = _with_options(files, {**row, "installed": False} if self._set_up_again else row, cfg)
+            files = _with_options(files, {**row, "installed": False} if set_up_again else row, cfg)
             files = _with_older_shard(_with_old_reader(files, row, folder), row, folder)
             if not files:
                 return None
@@ -428,6 +437,7 @@ class AppState:
             "model": model,
             "unload": {"result": self.unload_result, "error": self.unload_error},
             "update_run": self._update_run(),
+            "downloads": self._downloads_state(),
             "placeholder": {"held": self.placeholder.held, "error": maybe(supervisor_error, self._placeholder_error(model), "placeholder"),
                             "port": r.port},
             "gpus": gpus, "gpu_error": gpu_error,
@@ -466,7 +476,7 @@ class AppState:
         for name in self.store.names():
             try:
                 cfg = self.store.load(name)
-                configs.append({"name": name, "config": cfg.to_dict(), "error": None})
+                configs.append({"name": name, "config": cfg.to_dict(), "error": None, "download": self._with_room(cfg, self._to_download(cfg))})
             except mc.ConfigError as exc:
                 configs.append({"name": name, "config": None, "error": supervisor_error(exc, key=f"config-{name}")})
         catalog = self._catalog_cache.get(fresh=fresh)
@@ -531,19 +541,42 @@ class AppState:
             self._catalog_after_install = run["started"]
             self._catalog_cache.get(fresh=True)
         self._mark_updates(found["strata"])
+        self._mark_unfinished(found["strata"])
         if run["running"] and self._running_mark is not None:
             # Strata drops the mark as soon as the newer file is on disk, while its setup still fetches the drafter or
             # checks the files: the entry keeps it (and its bar) until the run ends
             for entry in found["strata"]:
                 if entry["name"] == run["label"] and not entry.get("update"):
                     entry["update"] = self._running_mark
+        for entry in found["strata"]:
+            if up := entry.get("update"):   # said in the question before the update: it starts only after an unload
+                item = Item("update", entry["path"], up["family"], up["model"], entry["name"])
+                entry["update"] = {**up, "waits": self._item_blocked(item) is not None}
         found["update_run"] = run
         return found
+
+    def _mark_unfinished(self, entries: list[dict]) -> None:
+        """`unfinished` on a build's folder (Flash-Next, Qwen3.6, Ornith: one entry for the whole folder) while its download
+        is: a half file in it, or, for a build Strata does not call installed, one of its files missing (a download
+        cancelled between two files). The families listed file by file have their own entries for half files."""
+        rows = {str(r.get("folder") or "").lower(): r for r in self._catalog_cache.get().get("rows") or [] if not r.get("native")}
+        for entry in entries:
+            if entry["kind"] != "folder" or "/" in entry["name"]:
+                continue
+            folder, row = Path(entry["path"]), rows.get(entry["name"].lower()) or {}
+            wanted = [] if row.get("installed") else [Path(f["name"]) for f in row.get("download_files") or []]
+            halves = list(folder.glob("*.part*"))
+            for part in (p for p in halves if p.suffix == ".part"):   # its length is soon the whole file's, with holes
+                entry["size_bytes"] -= max(part.stat().st_size - model_files.part_bytes(part), 0)
+            entry["unfinished"] = (bool(halves)
+                                   or any(not (folder / p.name).is_file() for p in wanted if p.parent.name.lower() == entry["name"].lower()))
 
     def _update_run(self) -> dict:
         """The last run of Strata's setup for a newer file: which entry, whether it runs, and how it ended. Its
         output is not shown on the page (user, 2026-12-02); Strata's [X] line is the error, logged once."""
         run = self.launcher.install_state()
+        if run["what"] == "download":   # a config's first download: the Downloads page has it (_downloads_state())
+            return {"label": None, "started": None, "running": False, "exit_code": None, "what": None, "progress": None, "error": None}
         out = {k: run[k] for k in ("label", "started", "running", "exit_code", "what")}   # what: setup or tier
         out["progress"] = run.get("progress") if run["running"] else None
         out["error"] = maybe(strata_error, run["error"], "install")
@@ -601,44 +634,329 @@ class AppState:
                     "supervisor": supervisor_info(model_files.SUPERVISOR_UPDATE_TEXT, key=f"update-run-{entry['name']}")}
                 break
 
-    def update_model_file(self, body: dict) -> dict:
-        """Run Strata's setup again for the build that uses this old file, so Strata downloads the newer one."""
-        path = body.get("path")
+    # ---- the download queue (web/downloads.py)
+
+    def _row_of(self, cfg: mc.ModelConfig) -> dict | None:
+        """Strata's catalog row of this config's build."""
+        rows = [r for r in self._catalog_cache.get().get("rows") or [] if str(r.get("model", "")).lower() == cfg.model.lower()]
+        return next((r for r in rows if r.get("family") == cfg.family), None) or (rows[0] if len(rows) == 1 and not cfg.family else None)
+
+    def _to_download(self, cfg: mc.ModelConfig) -> dict | None:
+        """What is missing on the disk for this config: {"bytes": still to download, or None when not known, "begun": is one
+        of its files there half}. None when
+        nothing is, for own GGUF files, and for a build Strata does not offer (any more). By the files, whole or not, not by
+        their sizes: an older file of the same name that Strata still uses is there."""
+        if cfg.model_path or self.strata_models_dir is None:
+            return None
+        row = self._row_of(cfg)
+        if row is None or not row.get("folder") or row.get("offered") is False:
+            return None
+        paths = self._needed_paths(cfg, row)
+        whole = all(map(self._is_whole, paths)) if paths else bool(row.get("installed"))
+        if whole:
+            return None
+        size = self._size_of(cfg, self._runs_setup_again(cfg))
+        # a half file, also of one fetched in parts (model_files.files_bytes())
+        begun = any(q.name.startswith(p.name + ".part") for p in paths if p.parent.is_dir() for q in p.parent.glob("*.part*"))
+        return {"bytes": max(size["total_bytes"] - size["bytes"], 0) if size else None, "begun": begun}
+
+    @staticmethod
+    def _is_whole(path: Path) -> bool:
+        return path.is_file() and not path.with_name(path.name + ".part").exists()
+
+    def _needed_paths(self, cfg: mc.ModelConfig, row: dict) -> list[Path]:
+        """The files this config needs of Strata's download; empty when Strata's list does not name them."""
+        folder = self.strata_models_dir / str(row["folder"])
+        if row.get("hy41"):
+            paths = [folder / str(f["name"]) for f in self._hy41_files(cfg)[1]]
+        elif row.get("native") and isinstance(row.get("files"), list):
+            files = [f for f in row["files"] if isinstance(f, dict) and f.get("name") and (cfg.vision != "off" or not is_picture_file(f["name"]))]
+            paths = [folder / str(f["name"]) for f in _with_options(files, row, cfg)]
+            old = [n for n in row.get("old_files") or [] if (folder / n).is_file()]
+            # a file under the name an older Strata gave it does its job (inkling_family.model_file_in): the update arrow, not a download
+            paths = [p for p in paths if p.is_file() or not any(is_picture_file(n) == is_picture_file(p.name) for n in old)
+                     or p.name.lower().startswith("dflash2.")]
+        elif isinstance(row.get("download_files"), list):
+            paths = [self.strata_models_dir / f["name"] for f in row["download_files"] if cfg.vision != "off" or not f["vision"]]
+        else:
+            paths = []
+        return paths
+
+    def _build_files(self, row: dict) -> list[Path]:
+        """Every file Strata lists for a build."""
+        if isinstance(row.get("download_files"), list) and not row.get("native"):
+            return [self.strata_models_dir / f["name"] for f in row["download_files"]]
+        return [self.strata_models_dir / str(row.get("folder") or "") / str(f["name"]) for f in row.get("files") or []
+                if isinstance(f, dict) and f.get("name")]
+
+    def _own_files(self, row: dict) -> list[Path]:
+        """The files only this build has: neither shared in its family nor with another one (picture reader, drafter)."""
+        others = {p for r in self._catalog_cache.get().get("rows") or [] if (r["family"], r["model"]) != (row["family"], row["model"])
+                  for p in self._build_files(r)}
+        return [p for p in self._build_files(row) if p not in others]
+
+    def _discard_download(self, item: Item) -> None:
+        """Delete what a cancelled download has fetched (the person's choice; user, 2026-12-30): its half files, and the whole
+        ones no other build uses. A build that was complete before, where only an extra file was missing, keeps everything
+        whole, and so does one that has become complete meanwhile. For an update only the half new file goes."""
+        try:
+            item.freed = self._discard_update(item) if item.kind == "update" else self._discard_build(item)
+        except (mc.ConfigError, model_files.FileError, OSError) as exc:
+            item.error = supervisor_error(f"What was downloaded for {item.label} could not be deleted: {exc} The Models page can delete it.")
+            return
+        finally:
+            for cache in (self._own_cache, self._trained_cache, self._catalog_cache):
+                cache.invalidate()
+        supervisor_info(f"Deleted what was downloaded for {item.label}: {item.freed / 1e9:.1f} GB freed.")
+
+    def _delete_entries(self, wanted: Callable[[dict], bool]) -> int:
+        data = self.strata_models_dir.parent
+        entries = [e for e in model_files.listing(data, self.models_root)["strata"] if wanted(e)]
+        return sum(model_files.delete(e["path"], data, self.models_root)["freed_bytes"] for e in entries)
+
+    def _discard_build(self, item: Item) -> int:
+        cfg = replace(self.store.load(item.key), family=item.family, model=item.model)
+        row = self._row_of(cfg)
+        if row is None or not row.get("folder") or self.strata_models_dir is None:
+            return 0
+        paths, own = self._needed_paths(cfg, row), self._own_files(row)
+        halves = lambda e: e["kind"] == "partial" and Path(e["path"]) in paths  # noqa: E731
+        # its setup has not run through, so whole files alone do not make it complete while it was the running entry
+        meanwhile = not item.discard and self._to_download(cfg) is None
+        if item.data.get("complete") or meanwhile or not own:
+            return self._delete_entries(halves)
+        folder = self.strata_models_dir / str(row["folder"])
+        if not row.get("native") and all(p.parent == folder for p in own):   # a folder of its own, its pack goes with it
+            mine = lambda e: Path(e["path"]) == folder  # noqa: E731
+        else:
+            made = {folder / str(n) for n in ((row.get("gguf_made") or {}).get("trunk"), row.get("main_made")) if n}
+            mine = lambda e: Path(e["path"]) in made or Path(e["path"]) in own  # noqa: E731
+        used = set()   # by another build: one a config wants, or one with a file of its own on the disk
+        wanted = {(r["family"], r["model"]) for name in self.store.names() if (r := self._row_of_name(name))}
+        for other in self._catalog_cache.get().get("rows") or []:
+            if (other["family"], other["model"]) != (row["family"], row["model"]) and (
+                    (other["family"], other["model"]) in wanted or any(p.is_file() for p in self._own_files(other))):
+                used.update(self._build_files(other))
+        return self._delete_entries(lambda e: halves(e) or mine(e) or (Path(e["path"]) in paths and Path(e["path"]) not in used))
+
+    def _row_of_name(self, name: str) -> dict | None:
+        try:
+            return self._row_of(self.store.load(name))
+        except mc.ConfigError:
+            return None
+
+    def _discard_update(self, item: Item) -> int:
+        old = Path(item.key)
+        row = next((r for r in self._catalog_cache.get().get("rows") or [] if (r["family"], r["model"]) == (item.family, item.model)), None) or {}
+        freed, stage = 0, old.parent / ".v3-update"   # Qwen4's v3 file is fetched there (Strata qwen4_update.stage_dir())
+        for part in stage.glob(old.name + "*") if row.get("tier_update") and stage.is_dir() else ():
+            if part.is_file():
+                freed += part.stat().st_blocks * 512
+                part.unlink()
+        new = {old, *self._build_files(row)}
+        return freed + self._delete_entries(lambda e: e["kind"] == "partial" and Path(e["path"]) in new)
+
+    def _downloads_state(self) -> dict:
+        """The queue for the page, with the running entry's figures and, while there is something to do, the free space."""
+        out = self.downloads.snapshot()
+        running = out["running"]
+        if running:
+            running["progress"] = self.launcher.install_state().get("progress")
+            running["count"] = None
+            if running["kind"] == "download":
+                try:
+                    cfg = self.store.load(running["key"])
+                    running["count"] = self._size_of(cfg, self._runs_setup_again(cfg))
+                except mc.ConfigError:
+                    pass
+        # read along with a queue that has something in it, not on its own (as for a load's download bar)
+        out["free_bytes"] = self._free_bytes() if running or out["waiting"] else None
+        return out
+
+    def add_download(self, body: dict) -> dict:
+        """Queue the download of a saved config's build. The model is not started."""
+        if not self.report.can_load:
+            raise LaunchError("The start checks failed, so downloading is blocked. See the problems at the top.")
+        name = body.get("config")
+        if not isinstance(name, str) or name not in self.store.names():
+            raise mc.ConfigError("Say which config's model to download.")
+        cfg = self.store.load(name)
+        missing = self._to_download(cfg)
+        if missing is None:
+            raise mc.ConfigError(f"There is nothing to download for {name}.")
+        row = self._row_of(cfg)
+        # complete already, and only an extra file is missing (pictures switched on, a drafter): cancelling must not delete the model
+        own = self._own_files(row)
+        complete = bool(own) and all(map(self._is_whole, own))
+        item = self.downloads.add(Item("download", name, row["family"], row["model"], name, bytes=missing["bytes"], begun=missing["begun"],
+                                       data={"complete": complete}))
+        return {"queued": item.id}
+
+    def change_downloads(self, action: str, body: dict) -> dict:
+        """The Downloads page's buttons: move, remove, hold (one entry), cancel, retry, pause (the queue), clear."""
+        if action == "pause":
+            self.downloads.pause(body.get("paused") is True)
+            return {}
+        if action == "clear":
+            self.downloads.clear()
+            return {}
+        def number(key: str) -> int:
+            value = body.get(key)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise mc.ConfigError("Say which entry of the queue.")
+            return value
+        item_id = number("id")
+        if action == "move":
+            self.downloads.move(item_id, None if body.get("before") is None else number("before"))
+        elif action == "remove":
+            self.downloads.remove(item_id, body.get("discard") is True)
+        elif action == "hold":
+            self.downloads.hold(item_id, body.get("held") is True)
+        elif action == "cancel":
+            self.downloads.cancel(item_id, body.get("discard") is True)
+        elif action == "retry":
+            old = next((i for i in list(self.downloads.finished) if i.id == item_id), None)
+            if old is None:
+                raise mc.ConfigError("This entry is not in the list any more.")
+            return self.add_download({"config": old.key}) if old.kind == "download" else self.update_model_file({"path": old.key})
+        return {}
+
+    def _family_group(self, family: str) -> str:
+        """The families whose builds share files: Flash-Next's editions one group, every other family its own."""
+        return family if family in mc.NATIVE_FAMILIES or family in mc.OWN_KV_FORMATS else "flash-next"
+
+    def _item_blocked(self, item: Item) -> str | None:
+        """Why this entry cannot run beside the loaded model, or None. An update replaces files, and builds of a family
+        share some (user, 2026-12-30): it waits while a model of that family is loaded. A download waits for its own build."""
+        active = self.launcher.active
+        if active is None:
+            return None
+        if self._status_cache.get().get("state") == "stopped" and self._status_cache.get(fresh=True).get("state") == "stopped":
+            return None
+        try:
+            cfg = self.store.load(active)
+        except mc.ConfigError:
+            return f"waiting: unload {active} first"
+        row = self._row_of(cfg)
+        family, model = (row["family"], row["model"]) if row else (cfg.family, cfg.model)
+        same = self._family_group(family) == self._family_group(item.family)
+        if item.kind == "download":
+            same = same and model.lower() == item.model.lower()
+        return f"waiting: unload {active} first" if same else None
+
+    def _room_text(self, need: int) -> str | None:
+        free = self._free_bytes()
+        if free is None or free >= need + DOWNLOAD_RESERVE:
+            return None
+        return (f"not enough space: needs {need / 1e9:.1f} GB and {DOWNLOAD_RESERVE / 1e9:.0f} GB to spare, "
+                f"{free / 1e9:.1f} GB are free")
+
+    def _with_room(self, cfg: mc.ModelConfig, missing: dict | None) -> dict | None:
+        """_to_download() with `no_room`: what the disk lacks for it, for the question before the download."""
+        if missing is None:
+            return None
+        need = None if missing["bytes"] is None else missing["bytes"] + (HY41_PREPARE if mc.is_hy41(cfg) else 0)
+        return {**missing, "no_room": None if need is None else self._room_text(need)}
+
+    def _no_room(self, item: Item) -> str | None:
+        """What the disk lacks for this entry, or None; also None where the size is not known. Strata's setup looks for
+        itself too, with what it needs to prepare the model (setup.py disk_room_problem())."""
+        if item.kind == "download":
+            try:
+                cfg = self.store.load(item.key)
+            except mc.ConfigError:
+                return None   # its start says what is wrong
+            missing = self._with_room(cfg, self._to_download(cfg))
+            return missing["no_room"] if missing else None
+        row = next((r for r in self._catalog_cache.get().get("rows") or [] if r["family"] == item.family and r["model"] == item.model), None) or {}
+        path = Path(item.key)
+        if isinstance(row.get("tier_update"), dict) and row["tier_update"].get("file") == path.name:
+            return self._room_text(int(row["tier_update"].get("new_bytes") or 0))
+        if row.get("shard1_pins") and row["shard1_pins"]["file"] == path.name:
+            # beside the old files: the new one and, where the build has a trunk view, the new view (written whole first)
+            trunk = path.parent / str((row.get("gguf_made") or {}).get("trunk") or "")
+            part = path.with_name(path.name + ".part")
+            return self._room_text(row["shard1_pins"]["pins"][0][0] + (trunk.stat().st_size if trunk.is_file() else 0)
+                                   - (model_files.part_bytes(part) if part.is_file() else 0))
+        return None   # an old file of Inkling-2-Mini or Hy4.1-Flash: small, and Strata's setup looks
+
+    def _refuse_blocked(self, item: Item) -> None:
+        """Asked again under the launcher's lock, right before files are touched: a load may have come in between."""
+        reason = self._item_blocked(item)
+        if reason:
+            raise LaunchError(reason)
+
+    def _start_item(self, item: Item) -> None:
+        if item.kind == "update":
+            self._start_update(item)
+            return
+        cfg = replace(self.store.load(item.key), family=item.family, model=item.model)
+        row = self._row_of(cfg)
+        if row and row.get("installed") and (own := self._own_files(row)) and all(map(self._is_whole, own)):
+            item.data["complete"] = True   # a load has completed it while this entry waited (_discard_build())
+        self.launcher.install(item.label, item.family, item.model, cfg.vision != "off", what="download",
+                              before=lambda: self._refuse_blocked(item), flags=mc.setup_flags(cfg))
+        supervisor_info(f"Strata's setup downloads and prepares {item.family} {item.model} for {item.label}. The model is not started.")
+
+    def _item_ended(self, item: Item, run: dict) -> None:
+        if item.kind == "download":
+            for cache in (self._own_cache, self._trained_cache, self._catalog_cache):   # what is on disk has changed
+                cache.invalidate()
+            if item.state == "done":
+                supervisor_info(f"The download of {item.family} {item.model} for {item.label} has finished.")
+        if item.state == "queued":   # paused, or continued again before its setup had ended
+            if item.kind == "download" and item.key in self.store.names():
+                item.bytes = (self._to_download(self.store.load(item.key)) or {}).get("bytes")   # what is left now
+            if item.held:
+                supervisor_info(f"The {item.kind} of {item.label} is paused. It goes on where it stopped.")
+        elif item.state == "failed":
+            item.error = strata_error(run["error"], key="install" if item.kind == "update" else None)
+        elif item.state == "cancelled":
+            supervisor_info(f"The {item.kind} of {item.label} was cancelled." + ("" if item.discard else " The next try goes on where it stopped."))
+
+    def _updatable(self, path: object) -> tuple[dict, dict]:
+        """The Models page's list and its entry at this path, which has a newer file."""
         found = self.model_files()
         entry = next((e for e in found.get("strata", []) if e["path"] == path), None)
         if entry is None or not entry.get("update"):
             raise mc.ConfigError("This entry has no newer file (any more). Reload the page.")
-        up = entry["update"]
-        self._running_mark = up
-        if up.get("tier"):
-            self.launcher.tier_update(entry["name"], up["family"], up["model"])
-            supervisor_info(f"Running Strata's strata models update for {up['family']} {up['model']} to get the v3 file.")
-            return {"updating": entry["name"]}
-        folder = entry["name"].partition("/")[0]
-        if up.get("revision"):
-            vision = any(e["kind"] == "file" and e["name"].startswith(folder + "/") and is_picture_file(e["name"]) for e in found["strata"])
-            self._update_revision(entry, up, vision)
-            return {"updating": entry["name"]}
-        vision = up["vision"] or any(e["name"].startswith(folder + "/") and "vision" in e["name"].lower() for e in found["strata"])
-        self.launcher.install(entry["name"], up["family"], up["model"], vision)
-        supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
-        return {"updating": entry["name"]}
+        return found, entry
 
-    def _update_revision(self, entry: dict, up: dict, vision: bool) -> None:
+    def update_model_file(self, body: dict) -> dict:
+        """Queue the update of the build that uses this old file (_start_update())."""
+        _, entry = self._updatable(body.get("path"))
+        up = entry["update"]
+        item = self.downloads.add(Item("update", entry["path"], up["family"], up["model"], entry["name"]))
+        return {"updating": entry["name"], "no_room": self._no_room(item) if item.short else None}
+
+    def _start_update(self, item: Item) -> None:
+        """Run Strata's setup again for the build that uses this old file, so Strata downloads the newer one."""
+        found, entry = self._updatable(item.key)
+        up = entry["update"]
+        guard = lambda: self._refuse_blocked(item)  # noqa: E731
+        folder = entry["name"].partition("/")[0]
+        if up.get("tier"):
+            self.launcher.tier_update(entry["name"], up["family"], up["model"], before=guard)
+            supervisor_info(f"Running Strata's strata models update for {up['family']} {up['model']} to get the v3 file.")
+        elif up.get("revision"):
+            vision = any(e["kind"] == "file" and e["name"].startswith(folder + "/") and is_picture_file(e["name"]) for e in found["strata"])
+            self._update_revision(entry, up, vision, guard)
+        else:
+            vision = up["vision"] or any(e["name"].startswith(folder + "/") and "vision" in e["name"].lower() for e in found["strata"])
+            self.launcher.install(entry["name"], up["family"], up["model"], vision, before=guard)
+            supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
+        self._running_mark = up
+
+    def _update_revision(self, entry: dict, up: dict, vision: bool, guard: Callable[[], None]) -> None:
         """Get the newer file of an Unsloth GGUF of Qwen4. Setup keeps an older one it finds, so the file is set aside
         under another name while setup downloads the new one; when setup has ended, the old one is deleted, or comes
         back if the new one is not there whole and checked. Setup itself makes the build's trunk view again (it knows
         its source by the SHA-256)."""
         path = Path(entry["path"])
-        row = next(r for r in self._catalog_cache.get()["rows"] if r["family"] == up["family"] and r["model"] == up["model"])
-        trunk = path.parent / str((row.get("gguf_made") or {}).get("trunk") or "")
-        # beside the old files: the new one and, where the build has a trunk view, the new view (written whole first)
-        part = path.with_name(path.name + ".part")
-        need = row["shard1_pins"]["pins"][0][0] + (trunk.stat().st_size if trunk.is_file() else 0) + GIB
-        need -= model_files.part_bytes(part) if part.is_file() else 0
-        free = shutil.disk_usage(path.parent).free
-        if free < need:
-            raise mc.ConfigError(f"The update needs {need / 1e9:.1f} GB of free space beside the old file, {free / 1e9:.1f} GB are free.")
+
+        def begin() -> None:
+            guard()
+            model_files.set_aside(path)
 
         def settle() -> None:
             try:
@@ -649,7 +967,7 @@ class AppState:
                                  "The next start of the container tries again.")
 
         self.launcher.install(entry["name"], up["family"], up["model"], vision, what="revision",
-                              before=lambda: model_files.set_aside(path), after=settle)
+                              before=begin, after=settle)
         supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
 
     def delete_model_file(self, body: dict) -> dict:
@@ -659,7 +977,7 @@ class AppState:
         if self.launcher.active or self.launcher.busy or self.launcher.launch_running():
             raise LaunchError("A model is loaded or loading. Unload it first, so no file in use is deleted.")
         if self.launcher.install_running():
-            raise LaunchError("Strata's setup is updating model files. Wait until it has finished.")
+            raise LaunchError("Strata is downloading model files. Wait until it has finished, or cancel it on the Downloads page.")
         path = body.get("path")
         if not isinstance(path, str) or not path:
             raise mc.ConfigError("Say which entry to delete.")
@@ -774,6 +1092,7 @@ class AppState:
             self.save(name, body["config"])
         self.store.rename(name, new_name)
         self.launcher.rename_output(name, new_name)
+        self.downloads.rename_config(name, new_name)
         if self.config_dir:
             dashboard_groups.rename_config(self.config_dir, name, new_name, self.owner)
         self._rename_strata_files(name, new_name)
@@ -827,6 +1146,7 @@ class AppState:
             raise mc.ConfigError(f"{name} is the loaded model. Unload it first.")
         self.store.delete(name)
         self.launcher.forget_output(name)
+        self.downloads.forget_config(name)
         if self.config_dir:
             dashboard_groups.forget_config(self.config_dir, name, self.owner)   # its group stays, also when empty
         self._remove_strata_files(name, self._strata_logs(name) + self._strata_files(name))

@@ -30,8 +30,8 @@ options and building are in the [README](../README.md).
   groups are kept in `/config/supervisor-settings/dashboard-model-groups.toml`, the same for every browser.
   When Strata has a newer file for a config's model, its row says "update available"; a click opens the Models
   page at that file, where the green arrow starts the update. While it runs, the card at the top shows "Update model" with the model,
-  the configs it affects and its progress (an update runs only while no model is loaded); the rows of those configs
-  show the progress too.
+  the configs it affects and its progress; a download shows there the same way ("Download model"). The rows of those configs
+  show the progress too. A green download arrow in a row downloads that config's model without loading it (section 4).
   A click on a config opens it.
 
 ## 2. Install on Unraid
@@ -131,6 +131,30 @@ The normal way: Strata downloads the files itself.
 7. When the state is **ready**, the model answers on the API port.
 
 **Interrupting a download is fine.** Press **Cancel** while it loads. The next load continues where it stopped.
+
+### Download without loading: the Downloads page
+
+You can also fetch a model now and load it later, while another model is loaded and keeps answering:
+
+- The **download arrow** of a config (Dashboard, Model configs, the config's own page) is there while something of its
+  model is missing. It puts the model into the download queue.
+- The **Downloads** page in the sidebar shows what downloads now, the queue behind it, and how the last ones ended. Its icon
+  has a yellow arrow and a number while something downloads or waits. One model downloads at a time: Strata already uses many
+  connections for one.
+- **Order:** drag a waiting entry, or use its arrows.
+- **Pause** on the running entry stops it and starts the next one. The paused one goes to place 1 and waits until you
+  press its green arrow; it goes on where it stopped. **Pause queue** and **Continue queue** do the same for everything.
+- **Cancel** asks whether what is downloaded so far stays, so that the next try goes on there, or is deleted. Files other
+  models use are never deleted, nor a model that was complete before.
+- **Not enough space:** the page asks before it queues such a model. It does not start, it waits paused with "no space".
+  Free some space, then press its green arrow. 5 GB are always kept free.
+- Updates of model files (the green arrow on the Models page) go through the same queue. An update waits while a model of the
+  same family is loaded ("waiting: unload … first") and holds up nothing behind it.
+- While something downloads, no other model can be loaded. Pause it, load, then continue it: both go on together.
+- The queue is empty after a restart of the container; what was downloaded so far stays on the disk.
+- For Qwen4-35B-A3B with the DFlash2 drafter, that drafter is still fetched at the first load.
+
+A download reads and writes a lot. A model that reads its experts from the same SSD may answer more slowly meanwhile.
 
 Downloaded files go to `/data/Strata-data/models/` (models), `/data/Strata-data/mtp/` (draft layers) and
 `/data/Strata-data/packs/` (prepared data).
@@ -377,8 +401,8 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   "update available", and on the Models page the file has the green download arrow. The update downloads the whole model
   file (17.3 GB for `UD-IQ3_XXS`), checks it, deletes the old file last and prepares the new one for the engine. If the
   download fails or the container stops meanwhile, the old file comes back. The next try goes on where the download
-  stopped, if Strata picks the same download source again (it takes the faster of two each time). It needs free space for the new file and for the file Strata makes from it, about twice the model file; the
-  page says so when there is too little. `UD-Q8_K_XL` has no update yet: Strata still downloads the earlier file for it.
+  stopped, if Strata picks the same download source again (it takes the faster of two each time). It needs free space for the new file and for the file Strata makes from it, about twice the model file; with
+  too little it waits paused on the Downloads page. `UD-Q8_K_XL` has no update yet: Strata still downloads the earlier file for it.
 - **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.34): Strata runs `Compact`, `Balanced` and `Ultra` on its
   main engine on every card (NVIDIA since Strata 0.2.32, AMD since 0.2.34), also with several requests at once. For
   that Strata converts the build once from the files on the disk into the folder `main/<build>` beside them (about
@@ -477,7 +501,7 @@ what fits in neither is read from the SSD while the model answers. Strata asks f
 
 ## 7. Loading, unloading, switching
 
-- **Load** (▶): starts the model. Only possible while no other model is loaded.
+- **Load** (▶): starts the model. Only possible while no other model is loaded and nothing downloads (section 4).
 - **Unload** (■): stops the model and frees VRAM and RAM, usually within seconds. While loading, the same
   button is **Cancel**.
 - **Switching** from A to B: unload A, wait until it shows idle, then load B. The container is not restarted.
@@ -583,13 +607,14 @@ notes = ""
   The page asks first. The model files stay in `/data`.
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
-  prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
+  prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded or something downloads.
+  A model in the download queue shows its bar or its place there, also before its first file is on the disk.
 - Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B, Muse-Glimmer 1.5 30B and DeepSeek-V4.1-Flash-1214 keep all
   their builds in one folder. There the page shows a heading per family, one row per build below it and then the files the builds share
   (picture reader, drafter, NemoChonk's `tokenizer` folder, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
   downloads follow under "Other models". The trash can on a build deletes only that build's files; shared files are
   deleted one by one. A download that has not
-  finished shows as one entry, "download not finished"; deleting it removes all its pieces, and the next load
+  finished says "download not finished"; deleting it removes all its pieces, and the next load
   starts that file again from the beginning.
 
 ## 12. Stopping the container

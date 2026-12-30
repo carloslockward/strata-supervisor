@@ -5,7 +5,8 @@ import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, 
 import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { parkedLines } from "../parked.js";
-import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, offeredBadge, loadButton, updateLabel } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, queueProgress, downloadState, offeredBadge, loadButton, updateLabel } from "../model-state.js";
+import { downloadButton } from "./downloads.js";
 import { setCrumb, showView } from "../shell.js";
 import { draftingWord, parseDraftingNote, probeLine } from "../drafter.js";
 
@@ -40,10 +41,11 @@ function liveTile(title, badges, text, bar) {
 export function dashboardPage() {
   setCrumb({ text: "Dashboard" });
   const liveBox = el("div");
+  const downloadBox = el("div", { class: "hidden" });
   const loadBox = el("div");
   const memBox = el("div");
   const tableBox = el("div", { class: "stack" });
-  showView(el("div", { class: "stack" }, liveBox, loadBox, memBox, tableBox));
+  showView(el("div", { class: "stack" }, liveBox, downloadBox, loadBox, memBox, tableBox));
   let files = null;
   let error = null;
   let live = null;       // GET /api/live: { name, metrics, error }
@@ -122,6 +124,26 @@ export function dashboardPage() {
       el("button", { onclick: () => go(`#/models/${encodeURIComponent(run.label)}`) }, icon("open"), "Models"));
   }
 
+  // The same for a config's first download (Downloads page).
+  function downloadCard(item) {
+    const row = (state.models ? state.models.catalog.rows : []).find((r) => r.family === item.family && r.model === item.model);
+    const block = queueProgress(item, "dashboard");
+    return el("div", { class: "line" },
+      el("div", { class: "grow col-6" },
+        el("div", {}, el("b", {}, `Downloading ${row ? rowTitle(row) : item.label}`)),
+        el("div", { class: "small" }, "for ", el("a", { href: `#/configs/${item.label}`, class: "mono" }, item.label)), block),
+      el("button", { onclick: () => go("#/downloads") }, icon("open"), "Downloads"));
+  }
+
+  /** What Strata downloads now, as a card, or null. It takes the "Loaded model" card's place while none is loaded, and
+   * has its own below it while one is (user, 2026-12-30). */
+  function runningCard() {
+    const dl = state.status && state.status.downloads.running;
+    const run = state.status && state.status.update_run;
+    if (dl && dl.kind === "download") return card({ title: "Download model" }, downloadCard(dl));
+    return run && run.running ? card({ title: "Update model" }, updateCard(run)) : null;   // no badge (user, 2026-12-15)
+  }
+
   async function poll() {
     try { live = await api("/api/live"); liveError = null; } catch (e) { liveError = e.message; }
     renderLive();
@@ -168,7 +190,16 @@ export function dashboardPage() {
       parked = row && row.hy41 && files && files.parked ? parkedLines(files.parked, load) : null;
       upd = updateBadge(updateEntryOf(cfg), c.name);   // the bar's key per config: two rows with one key jump
     }
+    const dl = state.status && state.status.downloads.running;
+    if (cfg && dl && dl.kind === "download" && dl.key === c.name) {
+      const n = dl.count, f = n && n.total_bytes ? { label: "All files", done: Math.min(n.bytes, n.total_bytes), total: n.total_bytes } : dl.progress;
+      const text = f && f.total ? progressText(f) : "Strata's setup is working…";
+      upd[0] = el("div", { class: "row-progress" }, el("div", { class: "progress", title: text }, text),
+        f && f.total ? meter((100 * f.done) / f.total, `download-row:${c.name}:${dl.id}`) : null);
+    }
     const st = modelState(c.name);
+    // some of its files are there, others are missing or half (a cancelled download): said while nothing downloads them
+    const unfinished = Boolean(c.download && (onDiskNow || c.download.begun)) && st === "stopped" && downloadState(c.name) === null;
     // keyed by its place too: its drag and drop listeners (dragSource, dropTarget) belong to that group
     const node = el("div", { class: "row" + (parked ? " with-parked" : ""), onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}`, "data-key": `row:${place}:${c.name}` },
       el("span", { class: "dot " + st }),
@@ -178,12 +209,13 @@ export function dashboardPage() {
       upd[0],
       extra,
       upd[1],
-      onDiskNow === false ? badge("not downloaded yet", "warn") : null,
+      unfinished ? badge("download not finished", "warn") : onDiskNow === false ? badge("not downloaded yet", "warn") : null,
       kind ? badge(kind, "plain") : null,
       picturesBadge(cfg),
       stateBadge(st),
       grouped ? moveMenu(c.name) : null,
       // far right: load, greyed while another model is loaded; stop (or cancel) only on the loaded one (user, 2026-12-05)
+      downloadButton(c.name, false),
       loadButton(c.name, false),
       parked);   // below all of it, over the whole width
     if (grouped) dragSource(node, c.name);
@@ -429,10 +461,11 @@ export function dashboardPage() {
     const head = { title: "Loaded model", extra, hint: m && m.engine.engine ? m.engine.engine : null };
     const err = liveError || (live && live.error);
     const show = (...body) => patch(liveBox, card(head, ...body));
+    const running = runningCard(), beside = Boolean(name) && st !== "stopped" && running !== null;
+    downloadBox.classList.toggle("hidden", !beside);
+    patch(downloadBox, beside ? running : null);
     if (!name || st === "stopped") {
-      const run = state.status && state.status.update_run;
-      // a running update takes the card: title "Update model", no badge (user, 2026-12-15)
-      if (run && run.running) patch(liveBox, card({ title: "Update model" }, updateCard(run)));
+      if (running) patch(liveBox, running);
       else show(el("div", { class: "muted" }, "No model is loaded."));
       return;
     }
@@ -650,8 +683,10 @@ export function dashboardPage() {
         el("div", { class: "mem-grid" }, ...items))));
   }
 
-  // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
-  const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}` : "");
+  // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes,
+  // and when an entry of the download queue has started or ended.
+  const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}|`
+    + `${(state.status.downloads.running || {}).id}` : "");
   let seen = modelKey();
   function update() {
     const now = modelKey();

@@ -1,11 +1,11 @@
 // The Models page: the files on disk, Strata's downloads and the own GGUF folders, with update and delete.
-import { state } from "../state.js";
+import { state, refresh } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, icon, badge, cardHead, meter, patch } from "../dom.js";
 import { GIB, gib } from "../units.js";
-import { catalogRow, groupOf, isPictureFile, nativeKind, rowTitle } from "../catalog.js";
+import { catalogRow, groupOf, isPictureFile, namesBuild, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
-import { offeredBadge, updateLabel } from "../model-state.js";
+import { heldText, loadedNote, offeredBadge, strataDownloads, updateLabel } from "../model-state.js";
 import { parkedRow } from "../parked.js";
 
 const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
@@ -24,6 +24,8 @@ const sizeOf = (entries) => entries.reduce((n, e) => n + e.size_bytes, 0);
 // `#/models/<entry name>` (the dashboard's "update available"): scroll to that entry and mark it for a few seconds.
 const FOCUS_MS = 4000;
 
+const runningId = () => { const d = state.status && state.status.downloads; return d && d.running ? d.running.id : null; };
+
 export function modelFilesPage(focus = null) {
   setCrumb({ text: "Models" });
   const box = el("div", { class: "stack" });
@@ -31,29 +33,80 @@ export function modelFilesPage(focus = null) {
   let data = null;
   let error = null;
   let wasRunning = false;
-  const self = { update: render };
+  let queueRun = runningId();
+  let reading = false;
+  // Read the files again at every poll (2 s) while Strata downloads something, so the sizes grow, and once more when it ended
+  let downloaded = false;
+  const self = { update() {
+    const now = runningId(), busy = now !== null || strataDownloads();
+    if (!reading && (busy || downloaded || now !== queueRun)) { queueRun = now; load(); } else render();
+    downloaded = busy;
+  } };
   let marked = false;   // scrolled to the linked entry; it stays marked across the 2 s refresh for FOCUS_MS
 
   async function load() {
+    reading = true;
     try { data = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
+    reading = false;
     render();
-    // While Strata's setup downloads a newer file, read the page again every 2 s; when it ends, the model list too.
+    // when Strata's setup for a newer file has ended, the model list too
     const running = updateRunning();
-    if (running) setTimeout(() => { if (state.view === self) load(); }, 2000);
-    else if (wasRunning) await refreshModels();
+    if (!running && wasRunning) await refreshModels();
     wasRunning = running;
   }
 
   const updateRunning = () => Boolean(data && data.update_run && data.update_run.running);
   const updatingNow = (entry) => updateRunning() && data.update_run.label === entry.name;
   // a download that stands still; the running update of a file of the same name has its bar instead
-  const unfinished = (entry) => entry.kind === "partial" && !updatingNow(entry);
+  const unfinished = (entry) => (entry.kind === "partial" || entry.unfinished) && !updatingNow(entry);
+
+  /** Does the download queue's running entry write this one now? Its build's folder, or its file in a family's folder. */
+  function loadingNow(entry) {
+    const run = state.status && state.status.downloads.running;
+    if (!run || run.kind !== "download") return false;
+    const row = (state.models ? state.models.catalog.rows : []).find((r) => r.family === run.family && r.model === run.model);
+    const [folder, file] = splitName(entry.name);
+    if (!row || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
+    return !nativeKind(row) || [...(row.files || []), ...Object.values(row.option_files || {})].some((x) => x && x.name === file);
+  }
+  // a file the queue writes right now has no mark of its own: its model's row has the bar (user, 2026-12-30)
+  const unfinishedBadge = (entries) => (entries.some((e) => unfinished(e) && !loadingNow(e)) ? badge("download not finished", "warn") : null);
+
+  // The download queue at the models themselves, not at their files (user, 2026-12-30): a bar for the one that
+  // downloads, "queued 2" for one that waits, also while none of its files is on the disk yet.
+  const downloads = () => { const d = state.status && state.status.downloads;
+    return d ? [d.running, ...d.waiting].filter((i) => i && i.kind === "download") : []; };
+  const isOf = (item, row) => item.family === row.family && item.model === row.model;
+  const itemOf = (row) => (row && downloads().find((i) => isOf(i, row))) || null;
+  const isRunning = (item) => item.state !== "queued";
+  function queueBadge(item) {
+    if (!item) return null;
+    const place = state.status.downloads.waiting.indexOf(item) + 1;
+    return el("a", { href: "#/downloads", title: "Open the Downloads page" }, isRunning(item) ? badge("downloading", "acc") : badge(item.held ? heldText(item) : `queued ${place}`, "warn"));
+  }
+  function queueBar(item) {
+    if (!item || !isRunning(item)) return null;
+    const c = item.count && item.count.total_bytes ? { label: "All files", done: Math.min(item.count.bytes, item.count.total_bytes), total: item.count.total_bytes } : item.progress;
+    if (!c || !c.total) return el("div", { class: "update-progress small muted" }, "Strata's setup is working…");
+    return el("div", { class: "update-progress" },
+      el("div", { class: "small muted" }, `${c.label}: ${(c.done / 1e9).toFixed(2)} of ${(c.total / 1e9).toFixed(2)} GB`),
+      meter((100 * c.done) / c.total, `models:${item.id}:${c.label}`));
+  }
+  /** The catalog row of a build that has a folder of its own (Flash-Next, Qwen3.6, Ornith), by its entry's name. */
+  const folderRow = (entry) => (state.models ? state.models.catalog.rows : []).find((r) => !nativeKind(r)
+    && String(r.folder || "").toLowerCase() === entry.name.toLowerCase()) || null;
+  /** The same for a queued one whose folder is not there yet. */
+  const comingRow = (item, row) => el("div", { class: "row static", "data-key": `coming:${row.folder}` },
+    el("div", { class: "grow" }, el("div", { class: "title mono" }, row.folder), el("div", { class: "sub" }, rowTitle(row)), queueBar(item)), queueBadge(item));
   /** Why the buttons are greyed, or "": a model is loaded, the folder is read-only, or Strata's setup is updating files. */
   function blockedText(readOnly = "") {
     const m = state.status && state.status.model;
     const busy = m && (m.active || m.busy || m.launch_running);
-    return busy ? "Unload the model first." : readOnly || (updateRunning() ? "Strata's setup is updating model files." : "");
+    return busy ? "Unload the model first." : readOnly || (updateRunning() || (state.status && state.status.downloads.running) ? "Strata is downloading model files." : "");
   }
+
+  /** This file's update in the download queue: its place, or 0 when it is not waiting there. */
+  const queuePlace = (entry) => (state.status ? state.status.downloads.waiting : []).findIndex((i) => i.kind === "update" && i.key === entry.path) + 1;
 
   /** The bar of the running update under its entry: Strata's figures ("x of y GB"), as for a download. */
   function updateProgress(entry) {
@@ -64,13 +117,15 @@ export function modelFilesPage(focus = null) {
       meter((100 * p.done) / p.total, `update:${entry.name}:${p.label}`));
   }
 
-  /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs). */
-  function updateButton(entry, blocked) {
+  /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs, its place while it
+   * waits in the download queue). A loaded model does not matter: the queue waits where it has to. */
+  function updateButton(entry) {
     if (updatingNow(entry)) {
       return el("button", { class: "icon ok updating", title: UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
     }
-    return el("button", { class: "icon ok", title: blocked || "Update: download the newer file",
-      disabled: Boolean(blocked), onclick: () => update(entry) }, icon("download"));
+    const place = queuePlace(entry);
+    if (place) return el("a", { href: "#/downloads", title: "Open the Downloads page" }, badge(state.status.downloads.waiting[place - 1].held ? heldText(state.status.downloads.waiting[place - 1]) : `queued ${place}`, "warn"));
+    return el("button", { class: "icon ok", title: "Update: download the newer file", onclick: () => update(entry) }, icon("download"));
   }
 
   async function update(entry) {
@@ -81,8 +136,13 @@ export function modelFilesPage(focus = null) {
       : u.revision ? `${u.supervisor}\n\nUpdate ${u.family} ${u.model} now?`
       : `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
         + `file; ${entry.name} stays until you delete it.`;
-    if (!confirm(text)) return;
-    try { await api("/api/model-files/update", { path: entry.path }); await load(); } catch (e) { alert(e.message); }
+    if (!confirm(text + loadedNote(u.waits))) return;
+    try {
+      const r = await api("/api/model-files/update", { path: entry.path });
+      await refresh();
+      await load();
+      if (r.no_room) alert(`Strata Supervisor info: ${r.no_room}.\n\nThe update waits in the download queue, paused. Free some space, then continue it there.`);
+    } catch (e) { alert(e.message); }
   }
 
   async function remove(entry, list) {
@@ -179,20 +239,21 @@ export function modelFilesPage(focus = null) {
     return entries.map((e) => {
       const used = configs().filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
       const blocked = blockedText(readOnly ? `${data.own_dir} is mounted read-only.` : "");
+      const item = list === "strata" ? itemOf(folderRow(e)) : null;
       return el("div", { class: "row static", "data-entry": e.name, "data-key": `${list}:${e.name}` },
         el("div", { class: "grow" },
           el("div", { class: "title mono" }, e.name),
           el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
           // A file an older Strata wrote that a build still uses: Strata's own words, then what the button does.
           e.update ? updateInfo(e) : null,
-          e.update ? updateProgress(e) : null),
+          e.update ? updateProgress(e) : null, queueBar(item)),
         used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
         !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
-        unfinished(e) ? badge("download not finished", "warn") : null,
+        queueBadge(item) || unfinishedBadge([e]),
         e.hard_linked ? badge("hard-linked", "warn") : null,
         e.kind === "link" ? badge("link", "warn") : null,
         badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
-        e.update ? updateButton(e, blocked) : null,
+        e.update ? updateButton(e) : null,
         el("button", { class: "icon danger", title: blocked || "Delete", disabled: Boolean(blocked), onclick: () => remove(e, list) }, icon("trash")));
     });
   }
@@ -209,7 +270,9 @@ export function modelFilesPage(focus = null) {
     const done = new Set();
     const folded = foldedGroups();
     let parkedShown = false;
+    const queued = nativeRows.filter(itemOf);   // a family's first download: its folder is not there yet
     const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => splitName(e.name)[0]))];
+    for (const r of queued) if (!folders.some((f) => f.toLowerCase() === String(r.folder).toLowerCase())) folders.push(String(r.folder));
     for (const folder of folders) {
       const inFolder = entries.filter((e) => splitName(e.name)[0] === folder);
       const builds = nativeRows.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
@@ -218,7 +281,7 @@ export function modelFilesPage(focus = null) {
       const body = [];
       for (const row of builds) {
         const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
-          .filter((n) => (n.includes(row.model) || (row.build_files || []).includes(n)) && listedBy.get(n) === 1);
+          .filter((n) => (namesBuild(n, row) || (row.build_files || []).includes(n)) && listedBy.get(n) === 1);
         // Qwen4-35B-A3B's GGUF builds: setup makes the build's trunk view beside the download (trunk40.gguf for
         // UD-Q4_K_XL, trunk40-<build>.gguf for the others), so it goes with the build; the expert profile and the
         // draft layer folder are used by several builds and stay shared.
@@ -226,7 +289,7 @@ export function modelFilesPage(focus = null) {
         // its .strata builds: the folder setup converts them into for Strata's main engine (main/<build>, 0.2.32/0.2.33)
         if (row.native === "qwen4" && row.main_made) names.push(row.main_made);
         const own = inFolder.filter((e) => !done.has(e) && names.includes(splitName(e.name)[1]));
-        if (!own.length) continue;
+        if (!own.length && !itemOf(row)) continue;
         own.forEach((e) => done.add(e));
         body.push(buildRow(row, own));
       }
@@ -234,20 +297,25 @@ export function modelFilesPage(focus = null) {
       shared.forEach((e) => done.add(e));
       if (shared.length) body.push(...rows(shared, "strata", ""));
       if (folder.toLowerCase() === "hy4-flash" && data.parked) { body.push(parkedRow(data.parked, load, blockedText())); parkedShown = true; }
-      out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded));
+      out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded, builds.map(itemOf)));
     }
     if (data.parked && !parkedShown) out.push(parkedRow(data.parked, load, blockedText()));   // the model is deleted, its conversations are still there
     const rest = entries.filter((e) => !done.has(e));
-    if (!out.length) return rows(rest, "strata", "Strata has not downloaded a model yet.");
-    if (rest.length) out.push(...group("\u0000other", "Other models", null, rest, rows(rest, "strata", ""), folded));
+    const others = (state.models ? state.models.catalog.rows : []).filter((r) => !nativeKind(r) && itemOf(r));
+    const coming = others.filter((r) => !rest.some((e) => folderRow(e) === r)).map((r) => comingRow(itemOf(r), r));
+    if (!out.length) return rest.length || !coming.length ? [...rows(rest, "strata", "Strata has not downloaded a model yet."), ...coming] : coming;
+    if (rest.length || coming.length) {
+      out.push(...group("\u0000other", "Other models", null, rest, [...(rest.length ? rows(rest, "strata", "") : []), ...coming], folded, others.map(itemOf)));
+    }
     return out;
   }
 
   // A group: its heading (caret, title, folder, total size) and, unless folded, its rows. The entry a dashboard link
   // points to keeps its group open.
-  function group(key, title, sub, entries, body, folded) {
+  function group(key, title, sub, entries, body, folded, items = []) {
     const isFolded = folded.has(key) && !(focus && entries.some((e) => e.name === focus));
     shownGroups.push(key);
+    const ofQueued = (state.models ? state.models.catalog.rows : []).filter((r) => nativeKind(r) && itemOf(r)).flatMap(ownFileNames);
     return [
       el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files",
         "data-key": `head:${key}` },
@@ -255,7 +323,8 @@ export function modelFilesPage(focus = null) {
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
         entries.some((e) => updatingNow(e)) ? badge(updateLabel(true), "ok")
           : entries.some((e) => e.update) ? badge(updateLabel(false), "ok") : null,
-        entries.some(unfinished) ? badge("download not finished", "warn") : null,
+        queueBadge(items.find((i) => i && isRunning(i)) || items.find(Boolean)),
+        unfinishedBadge(entries.filter((e) => !itemOf(folderRow(e)) && !ofQueued.includes(splitName(e.name)[1]))),
         badge(gib(sizeOf(entries) / GIB), "plain")),
       ...(isFolded ? [] : body)];
   }
@@ -289,20 +358,22 @@ export function modelFilesPage(focus = null) {
   function buildRow(row, own) {
     const used = configs().filter((c) => c.config && !c.config.model_path && catalogRow(c.config) === row).map((c) => c.name);
     const upd = own.find((e) => e.update);
+    const item = itemOf(row);
     const blocked = blockedText();
     return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n"), "data-key": `build:${row.family}/${row.model}` },
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
         el("div", { class: "sub mono" }, own.map((e) => splitName(e.name)[1]).join(", ")),
+        queueBar(item),
         upd ? updateInfo(upd) : null,
         upd ? updateProgress(upd) : null),
-      own.some(unfinished) ? badge("download not finished", "warn") : null,
+      queueBadge(item) || unfinishedBadge(own),
       offeredBadge(row),
       used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
-      badge(gib(sizeOf(own) / GIB), "plain"),
-      upd ? updateButton(upd, blocked) : null,
-      el("button", { class: "icon danger", title: blocked || "Delete this build's files", disabled: Boolean(blocked),
-        onclick: () => removeBuild(row, own, used) }, icon("trash")));
+      own.length ? badge(gib(sizeOf(own) / GIB), "plain") : null,
+      upd ? updateButton(upd) : null,
+      own.length ? el("button", { class: "icon danger", title: blocked || "Delete this build's files", disabled: Boolean(blocked),
+        onclick: () => removeBuild(row, own, used) }, icon("trash")) : null);
   }
 
   function render() {
