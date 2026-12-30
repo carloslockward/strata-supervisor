@@ -5,7 +5,7 @@ import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, 
 import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { configGroups } from "../config-groups.js";
-import { parkedLines } from "../parked.js";
+import { parkedLines, parkedOf } from "../parked.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, progressBlock, queueProgress, downloadState, offeredBadge, loadButton, updateLabel, onDemandText } from "../model-state.js";
 import { downloadButton } from "./downloads.js";
 import { setCrumb, showView } from "../shell.js";
@@ -189,7 +189,8 @@ export function dashboardPage() {
       onDiskNow = files && row ? onDisk(row) : null;
       extra = offeredBadge(row);
       // the engine keeps them for the model, so every config of it shows them
-      parked = row && row.hy41 && files && files.parked ? parkedLines(files.parked, load) : null;
+      const kept = row && (row.hy41 || row.family !== "hy4-flash") ? parkedOf(files, row.family) : null;
+      parked = kept ? parkedLines(kept, load) : null;
       upd = updateBadge(updateEntryOf(cfg), c.name);   // the bar's key per config: two rows with one key jump
     }
     const dl = state.status && state.status.downloads.running;

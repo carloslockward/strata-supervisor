@@ -374,14 +374,26 @@ def _family_entries(folder: Path) -> list[dict]:
 
 # Hy4.1-Flash (Strata 0.2.45, hy4_flash.session_cache_dir()): the engine parks earlier conversations here, up to 32 GiB, to go
 # on with them faster. Not a model, but it takes space on the same disk; the engine starts without it (session_disk.hpp).
-PARKED_DIR = "sessions/hy4-flash"
+# Qwen4-35B-A3B (Strata 0.2.47, serve/qwen4_kind.py conversation_spill_args(), engine conversation_spill.hpp): on one card its engine keeps
+# them too, across restarts, in fp-<model> folders of a folder it shares with Flash-Next's engine; that one's are named
+# <pid>-<nonce> and go at its next start, so only fp-* counts here.
+PARKED_DIRS = {"hy4-flash": "sessions/hy4-flash", "qwen4-35b-a3b": "conversation-spill"}
 
 
-def parked(strata_data: Path) -> dict | None:
-    """The parked conversations as an entry the pages can delete; None when there are none."""
-    folder = strata_data / PARKED_DIR
-    files = [p for p in _children(folder) if p.is_file()] if folder.is_dir() and not folder.is_symlink() else []
-    return {**_entry(folder, "parked"), "name": PARKED_DIR, "files": len(files)} if files else None
+def parked(strata_data: Path) -> list[dict]:
+    """The parked conversations of each family that has some, as entries the pages can delete."""
+    out = []
+    for family, name in PARKED_DIRS.items():
+        folder = strata_data / name
+        if not folder.is_dir() or folder.is_symlink():
+            continue
+        found = _children(folder)
+        if family == "qwen4-35b-a3b":
+            found = [f for p in found if p.is_dir() and p.name.startswith("fp-") for f in _children(p) if not f.name.startswith(".")]
+        files = [p for p in found if p.is_file()]
+        if files:
+            out.append({**_entry(folder, "parked"), "name": name, "family": family, "files": len(files)})
+    return out
 
 
 def listing(strata_data: Path, own_root: Path) -> dict:
@@ -407,8 +419,7 @@ def listing(strata_data: Path, own_root: Path) -> dict:
 def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
     """Delete one listed entry. A Strata model takes its pack and its .done mark with it. Returns the bytes removed."""
     current = listing(strata_data, own_root)
-    extra = [current["parked"]] if current["parked"] else []
-    entry = next((e for e in current["strata"] + current["own"] + extra if e["path"] == path_text), None)
+    entry = next((e for e in current["strata"] + current["own"] + current["parked"] if e["path"] == path_text), None)
     if entry is None:
         raise FileError("This entry is not in the lists (any more). Reload the page.")
     path, moved = Path(entry["path"]), False           # moved: another build keeps the file, so nothing is freed

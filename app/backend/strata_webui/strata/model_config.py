@@ -1,8 +1,8 @@
 """Per-model settings in /config/models/<name>.toml and their `strata launch` flags.
 
 These files are authoritative (IMPLEMENTATION.md, section 5, point 6): the launch always gets
-`--save-preset <name>` and never `--preset`, so a setting deleted here does not live on in
-Strata's own preset. The files are flat, read with tomllib and written by the small writer below,
+`--save-preset <name>` and never `--preset <name>`, so a setting deleted here does not live on in
+Strata's own preset. (preset_extra() goes through a preset file of its own, written new for every launch.) The files are flat, read with tomllib and written by the small writer below,
 so they stay easy to edit by hand on the host.
 """
 
@@ -31,8 +31,8 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), for the community GGUF engine only,
-# which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); the builds Strata offers (.strata, since 0.2.42 also
-# ISTA-DASLab's GSQ-RCO GGUF) run on ncx, which plans its cache itself, so the form offers none. Muse-Glimmer 1.5 30B
+# which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); since Strata 0.2.47 for the builds it offers too, which run on ncx, and
+# there also fp8 (runner.py apply_nemochonk_choices(); before, it dropped --kv). Muse-Glimmer 1.5 30B
 # (Strata 0.2.38): glimmer_family.KV_FORMATS; its default "auto" follows the card and is always passed (to_flags).
 # DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): none, its engine has no --kv.
 OWN_KV_FORMATS = {
@@ -42,7 +42,7 @@ OWN_KV_FORMATS = {
     "hy4-flash": ("int8", "fp16"),
     "qwen4-35b-a3b": ("int8", "fp16", "k8v4", "q4_0", "fp8"),
     "ling-3.2-air": (),
-    "nemochonk": ("bf16", "q8_0", "q4_0"),
+    "nemochonk": ("bf16", "q8_0", "q4_0", "fp8"),
     "glimmer": ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"),
     "deepseek41": (),
 }
@@ -127,8 +127,11 @@ FAMILY_OPTIONS = {
     GLIMMER: ("effort",),
     # Hy4.1-Flash (0.2.43): --resident-experts / --no-resident-experts, --expert-vram, --draft-tokens; 0.2.45: --effort
     # (hy4_flash.reasoning_level: off and high for every build, low and max for AngelSlim's only), --kv-resident
-    HY4: ("effort", "kv_resident", "hy4_resident_experts", "hy4_expert_vram_gib", "hy4_draft_tokens"),
+    # 0.2.47: --engram-quant, the Engram table of the GSQ-RCO builds
+    HY4: ("effort", "kv_resident", "hy4_resident_experts", "hy4_expert_vram_gib", "hy4_draft_tokens", "hy4_engram"),
 }
+HY4_ENGRAM_MODES = ("", "bf16", "iq4_nl")   # setup.py --engram-quant; Strata's default is bf16
+HY4_SMALL_ENGRAM = "Hy4.1-flash-Engram-IQ4_NL.gguf"   # hy4_gguf.GSQ_RCO_ENGRAM_IQ4_FILE
 FAMILY_TITLES = {HY4: "Hy4.1-Flash", LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B",
                  GLIMMER: "Muse-Glimmer 1.5 30B"}
 # `strata launch --drafting` (strata_cli/launch/settings.py DRAFTING_MODES), offered per family. "" = Strata's choice.
@@ -195,6 +198,7 @@ class ModelConfig:
     hy4_resident_experts: str = ""
     hy4_expert_vram_gib: int = 0
     hy4_draft_tokens: int = 0
+    hy4_engram: str = ""   # its GSQ-RCO builds only
     # The models with a separate picture reader (takes_vision_tokens); 0: Strata's choice
     vision_tokens: int = 0
 
@@ -225,7 +229,7 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
                  "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop", "hy4_resident_experts",
-                 "kv_resident", "kv_grow"):
+                 "kv_resident", "kv_grow", "hy4_engram"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
@@ -319,6 +323,9 @@ def _family_options(cfg: ModelConfig) -> None:
         raise ConfigError("hy4_expert_vram_gib must be 0 (Strata's choice) or 1 to 4096 GiB.")
     if not 0 <= cfg.hy4_draft_tokens <= 7:
         raise ConfigError("hy4_draft_tokens must be 0 (Strata's choice) or 1 to 7.")
+    _one_of("hy4_engram", cfg.hy4_engram, HY4_ENGRAM_MODES)
+    if cfg.hy4_engram and (cfg.model_path or not is_gsq_rco(cfg)):
+        raise ConfigError("hy4_engram is only for the GSQ-RCO builds of Hy4.1-Flash that Strata downloads; leave it empty for this model.")
     if cfg.family == HY4 and not is_hy41(cfg) and (cfg.drafting or any(getattr(cfg, n) for n in FAMILY_OPTIONS[HY4])):
         raise ConfigError(f"The drafter, effort, cache and expert options are for Hy4.1-Flash only; leave them empty for {cfg.model}.")
     if not 0 <= cfg.cpu_coexec <= 64:
@@ -381,6 +388,11 @@ def is_hy41(cfg: ModelConfig) -> bool:
     return cfg.family == HY4 and cfg.model.upper() not in HY4_STRATA_BUILDS
 
 
+def is_gsq_rco(cfg: ModelConfig) -> bool:
+    """ISTA-DASLab's builds of Hy4.1-Flash (0.2.45): one file, with an Engram table all of them share."""
+    return cfg.family == HY4 and cfg.model.upper().startswith("GSQ-RCO-")
+
+
 def kv_resident_tokens(value: str) -> int:
     """"32k" -> 32768, "off" -> 0 (all of the context cache on the card)."""
     return 0 if value == "off" else int(value[:-1]) * 1024
@@ -417,6 +429,8 @@ def hy41_setup_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--mtp", "off"]   # setup then leaves the DFly2.1 file out
     if main_card(cfg.gpu_roles):
         flags += ["--gpu", main_card(cfg.gpu_roles)]
+    if cfg.hy4_engram:
+        flags += ["--engram-quant", cfg.hy4_engram]
     return flags
 
 
@@ -440,7 +454,7 @@ def setup_flags(cfg: ModelConfig) -> list[str]:
     if cfg.vision_tokens and cfg.vision != "off":
         flags += ["--vision-tokens", str(cfg.vision_tokens)]
     own_kv = own_kv_formats(cfg)
-    if own_kv is None or cfg.kv in own_kv:
+    if (own_kv is None or cfg.kv in own_kv) and not (cfg.family == NEMOCHONK and cfg.kv == "fp8"):   # runner.py: only at the start
         flags += ["--kv", cfg.kv]
     if cfg.family in MTP_FLAG_FAMILIES or cfg.family not in NATIVE_FAMILIES:
         if cfg.mtp in ("on", "off"):
@@ -508,17 +522,15 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # and since Strata 0.2.41 this engine takes it
         flags += ["--parallel", "1"]
     if is_hy41(cfg):
-        # The one exception to "roles only" (user, 2026-12-26): Strata refuses roles for this engine and wants --gpu N or,
-        # since 0.2.45, --gpu N,M: the main card, then the one that lends its VRAM (strata_control/hy4_flash.py defaults())
+        # The one exception to "roles only" (user, 2026-12-26): Strata refused roles for this engine up to 0.2.46 (0.2.47 turns
+        # them into the same list) and wants --gpu N or, since 0.2.45, --gpu N,M: the main card, then the one that lends its VRAM (strata_control/hy4_flash.py defaults())
         if cfg.gpu_roles:
             flags += ["--gpu", cards_main_first(cfg.gpu_roles)]
     elif cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
-        if cfg.ram_mode == "resident-experts":
+        if cfg.ram_mode == "resident-experts":   # the budget goes another way: preset_extra()
             flags += ["--set", "resident-experts="]
-        elif cfg.ram_mode == "budget":
-            flags += ["--set", f"resident-budget-gib={cfg.ram_budget_gib}"]
         elif cfg.ram_mode == "mmap-experts":
             flags += ["--set", "mmap-experts="]
         if cfg.vram_reserve_mib is not None:
@@ -540,9 +552,33 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         if cfg.gpu_roles:
             flags += ["--set", "gpus=" + ",".join(str(i) for i in range(cards_in_use(cfg.gpu_roles)))]
     flags += _family_flags(cfg)
+    past_set = _past_set(cfg)
     for entry in cfg.extra_set:
-        flags += ["--set", entry]
+        if entry not in past_set:
+            flags += ["--set", entry]
     return flags
+
+
+# Engine flags that `strata launch --set` drops since Strata 0.2.47 although the engine takes them (a Strata bug, run with Strata's
+# own functions in the image): --set checks the names against the engine's --help, and these are missing there.
+QWEN4_STRATA_BUILDS = frozenset({"compact", "balanced", "ultra"})   # its .strata builds; the others are GGUF
+OWN_PATH_FAMILIES = frozenset({"qwen36", "ornith"})   # their engine is started by the program whose --help Strata reads
+
+
+def _past_set(cfg: ModelConfig) -> dict[str, str]:
+    """The Advanced lines of this config that `--set` would drop, with the engine's flag."""
+    names = {"expert-vram"} if cfg.family in OWN_PATH_FAMILIES else {"conversation-spill-mib"} if cfg.family == QWEN4 else set()
+    named = {e: e.partition("=")[0].replace("_", "-") for e in cfg.extra_set}
+    return {e: f"--{name}" for e, name in named.items() if name in names}
+
+
+def preset_extra(cfg: ModelConfig) -> dict[str, str]:
+    """The engine flags that go to `strata launch` in a preset file and not as `--set` (launcher.py, _write_extra()): Strata checks
+    only the names given with --set (strata_cli/launch/settings.py split_set_flags(), 0.2.47). Empty for most configs."""
+    extra = {flag: e.partition("=")[2] for e, flag in _past_set(cfg).items()}
+    if cfg.family not in NATIVE_FAMILIES and cfg.ram_mode == "budget":
+        extra["--resident-budget-gib"] = str(cfg.ram_budget_gib)
+    return extra
 
 
 def _family_flags(cfg: ModelConfig) -> list[str]:
@@ -600,6 +636,9 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--expert-vram", str(cfg.hy4_expert_vram_gib)]
         if cfg.hy4_draft_tokens and cfg.mtp != "off":
             flags += ["--draft-tokens", str(cfg.hy4_draft_tokens)]
+        if cfg.hy4_engram == "iq4_nl" and cfg.model_path:   # api._hy41_launch(): the path of the build's file
+            # by name: with both tables in the folder Strata takes the big one (hy4_gguf.find_local_engram())
+            flags += ["--engram", str(Path(cfg.model_path).parent / HY4_SMALL_ENGRAM)]
     return flags
 
 

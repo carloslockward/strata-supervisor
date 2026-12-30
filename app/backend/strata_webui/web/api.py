@@ -105,7 +105,8 @@ def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dic
         # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter), nor
         # Hy4.1-Flash's DFly2.1 file (mc.hy41_setup_flags)
         out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.") and "dfly" not in str(f.get("name", "")).lower()]
-    ple = extra.get(cfg.ple) if cfg.ple else None
+    choice = cfg.hy4_engram or cfg.ple   # Hy4.1-Flash's Engram table (0.2.47), Qwen4's PLE table
+    ple = extra.get(choice) if choice else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
         if ple.get("replaces"):  # a GGUF build's table (Strata 0.2.32: default or bf16) in place of its shard 2
             gone = {ple["replaces"], ple.get("name")}
@@ -229,13 +230,28 @@ class AppState:
             launch_error = self.launcher.launch_error(active)
             state["launch_error"] = maybe(strata_error, launch_error, "launch")
             state["launch_note"] = self.launcher.launch_note(active)
+            state["dropped"] = [] if state["state"] == "stopped" else self._dropped(active)
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_note=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_note=None, dropped=[])
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         if state["download"] is not None:
             # read along with the download bar, not on its own (user, 2026-12-13): no polling of the disk otherwise
             state["download"]["free_bytes"] = self._free_bytes()
         return state
+
+    def _dropped(self, name: str) -> list[dict]:
+        """The settings Strata left out at this load (launch_notes.py): its sentence and ours, shown until the unload."""
+        lines = self.launcher.picked(name)
+        if not lines:
+            return []
+        try:
+            typed = self.store.load(name).extra_set
+        except mc.ConfigError:
+            typed = []
+        load = (self.launcher.last_launch() or (None, None))[1]   # in the key: logged once per load
+        return [{"strata": strata_info(line, key=f"dropped-{load}-{i}"),
+                 "note": supervisor_info(launch_notes.dropped_note(line, typed, versions()["strata"]), key=f"dropped-note-{load}-{i}")}
+                for i, line in enumerate(lines)]
 
     def _free_bytes(self) -> int | None:
         """Free space where Strata puts its downloads."""
@@ -276,16 +292,49 @@ class AppState:
         config with that path, and the setup's flags or None. Every other config, and own GGUF files, unchanged."""
         if not mc.is_hy41(cfg):
             return cfg, None
-        if self.report.backend == "cuda" and mc.cards_in_use(cfg.gpu_roles) > 1:
-            # Works around a Strata bug (0.2.45, seen): serve/server.py ordered_gpus() puts the faster card last, as for a layer
-            # split, so the helper computed and the main card only held experts. The engine's own variable keeps the order
-            cfg = replace(cfg, extra_set=[*cfg.extra_set, f"CUDA_VISIBLE_DEVICES={mc.cards_main_first(cfg.gpu_roles)}"])
         if cfg.model_path or self.strata_models_dir is None:
             return cfg, None
         first, files = self._hy41_files(cfg)
         whole = bool(files) and all((first.parent / str(f["name"])).is_file()
                                     and not (first.parent / f"{f['name']}.part").exists() for f in files)
         return replace(cfg, model_path=str(first)), None if whole else mc.hy41_setup_flags(cfg)
+
+    def _hy41_engine(self, cfg: mc.ModelConfig) -> list[str]:
+        """Works around a Strata bug (0.2.47, seen): of the two programs in its Hy4 package for NVIDIA `strata launch` takes the one
+        for the old Hy4.0 files (hy4_flash.gguf_sibling_of() is misled by a text in it), and a start on two cards ends with
+        "unknown arg --hy4-peer-device". The right one by name (row `hy41_engine`); it is asked only here, at a start."""
+        if not mc.is_hy41(cfg):
+            return []
+        path = next((r["hy41_engine"] for r in self._catalog_cache.get().get("rows") or [] if r.get("hy41_engine")), None)
+        return ["--engine-path", path] if path and Path(path).is_file() else []
+
+    def _nemochonk_peer(self, cfg: mc.ModelConfig) -> mc.ModelConfig:
+        """NemoChonk-Nano-95B-A7B on two NVIDIA cards. Works around a Strata bug (0.2.42 to 0.2.47, seen): with card roles setup
+        hands the engine the helper's real number as --peer-device where it wants the one among the visible cards, so it ran on
+        the main card alone. The main card comes first, so the helper is always 1. Only where Strata plans both cards (row
+        `peer_context`): forced on, the engine stops when the model does not fit on them."""
+        if cfg.family != mc.NEMOCHONK or self.report.backend != "cuda" or (cfg.gpu_roles and mc.cards_in_use(cfg.gpu_roles) != 2):
+            return cfg
+        if any(e.partition("=")[0].replace("_", "-") == "peer-device" for e in cfg.extra_set):
+            return cfg
+        row = next((r for r in self._catalog_cache.get().get("rows") or []
+                    if r.get("family") == cfg.family and str(r.get("model", "")).lower() == cfg.model.lower()), None) or {}
+        if mc.context_tokens(cfg.context) > (row.get("peer_context") or 0):
+            return cfg
+        return replace(cfg, extra_set=[*cfg.extra_set, "peer-device=1"])
+
+    def _amd_elastic(self, cfg: mc.ModelConfig) -> mc.ModelConfig:
+        """Qwen4-35B-A3B's Compact, Balanced and Ultra on AMD with pictures off. Works around a fault of the AMD engine (0.1.98 and
+        0.1.99, seen; Strata issue #12437): with --kv-grow the card refuses memory for the experts although it is free, and since
+        0.2.47 the engine then starts with a quarter of them and says so only in its log. With pictures on Strata's server adds
+        --vram-elastic, which takes the memory another way; the same flag helps here."""
+        if cfg.family != mc.QWEN4 or self.report.backend != "hip" or cfg.vision != "off" or cfg.kv_grow == "off":
+            return cfg
+        if cfg.kv_grow != "on" and cfg.model.lower() not in mc.QWEN4_STRATA_BUILDS:   # Strata starts the GGUF builds without --kv-grow
+            return cfg
+        if any(e.partition("=")[0].replace("_", "-") == "vram-elastic" for e in cfg.extra_set):
+            return cfg
+        return replace(cfg, extra_set=[*cfg.extra_set, "vram-elastic="])
 
     def _speed_health(self, name: str) -> str | None:
         """Strata's one-line summary for a running Hy4.1-Flash (`strata launch --status`, 0.2.43): where the experts are,
@@ -995,7 +1044,7 @@ class AppState:
             result = model_files.delete(path, self.strata_models_dir.parent, self.models_root)
         except model_files.FileError as exc:
             raise mc.ConfigError(str(exc)) from None
-        if path == str(self.strata_models_dir.parent / model_files.PARKED_DIR):   # no model changed: Strata's list stays
+        if path in {str(self.strata_models_dir.parent / d) for d in model_files.PARKED_DIRS.values()}:   # no model changed: Strata's list stays
             return result
         for cache in (self._own_cache, self._trained_cache, self._catalog_cache):   # "on disk" and the folder list change
             cache.invalidate()
@@ -1200,7 +1249,7 @@ class AppState:
             return {"exit_code": None, "plan": None, "info": supervisor_info(
                 f"Strata plans {cfg.family} {cfg.model} from its files, so its plan works after the download. "
                 f"Still to download: {gb:.1f} GB; Strata's setup also wants about 40 GB of free space to prepare the model.")}
-        code, stdout = self.launcher.plan(name, mc.to_flags(cfg))
+        code, stdout = self.launcher.plan(name, mc.to_flags(cfg) + self._hy41_engine(cfg), mc.preset_extra(cfg))
         data = commands.first_json(stdout)
         if isinstance(data, dict):
             err = data.get("error")
@@ -1219,11 +1268,12 @@ class AppState:
         if not self.report.can_load:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
-        run_cfg, setup_flags = self._hy41_launch(cfg)
+        run_cfg, setup_flags = self._hy41_launch(self._amd_elastic(self._nemochonk_peer(cfg)))
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
         maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
-        self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, before=lambda: self._rotate_engine_log(name),
+        self.launcher.start(name, mc.to_flags(run_cfg) + self._hy41_engine(run_cfg), setup_flags=setup_flags, extra=mc.preset_extra(run_cfg),
+                            pick=launch_notes.dropped_line, before=lambda: self._rotate_engine_log(name),
                             explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else "",
                                                                    cfg.kv_grow))
         if setup_flags is not None:

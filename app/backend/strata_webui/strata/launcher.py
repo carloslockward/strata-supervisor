@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
@@ -83,6 +83,10 @@ def failure_message(lines: list[str], exit_code: int, what: str = "strata launch
 # Strata's setup writes its download and check figures as "\r  <label>: 1.23 / 4.56 GB (27%)" (setup.py
 # progress_figures(); the pipe's universal newlines split them into lines).
 SETUP_PROGRESS = re.compile(r"^\s*(.+?):\s+([\d.]+)\s*/\s*([\d.]+)\s*GB\b")
+
+# The preset files that carry model_config.preset_extra() (_write_extra()), one for loads, one for plans: both can run at once.
+EXTRA_PRESET = "strata-supervisor-extra-settings"
+PLAN_PRESET = "strata-supervisor-plan-settings"
 
 SETUP_THEN_LAUNCH = Path(__file__).with_name("setup_then_launch.py")
 
@@ -171,6 +175,8 @@ class _Launch:
     after: Callable[[], None] | None = None   # install(): run when setup has ended; the run counts as running until then
     settled: bool = False
     explain: Callable[[str], str | None] | None = None   # start(): our words under a line of Strata's (launch_notes.py)
+    pick: Callable[[str], str | None] | None = None      # start(): what to keep of a line for the pages (picked)
+    picked: list[str] = field(default_factory=list)
 
 
 class Launcher:
@@ -201,6 +207,7 @@ class Launcher:
         self._runner = runner
         self._clock = clock
         self._lock = threading.Lock()
+        self._plan_lock = threading.Lock()
         self._launch: _Launch | None = None
         self._install: _Launch | None = None   # `strata install` for a model's newer files (install())
         self._install_output: deque[str] = deque(maxlen=OUTPUT_LINES)
@@ -246,6 +253,11 @@ class Launcher:
         error = self.launch_error(name)
         return self._launch.explain(error) if error and self._launch.explain else None
 
+    def picked(self, name: str) -> list[str]:
+        """What start()'s `pick` kept of the output of this config's last launch, each once."""
+        launch = self._launch
+        return list(launch.picked) if launch is not None and launch.name == name else []
+
     def rename_output(self, name: str, new_name: str) -> None:
         """The last launch's output goes with a renamed config."""
         if name != self._active and name in self._outputs:
@@ -279,6 +291,30 @@ class Launcher:
 
     # ---- load
 
+    def _preset_file(self, preset: str) -> Path:
+        """Where Strata reads its presets (strata_cli/launch/store.py preset_dir(), strata_control/profiles.py profile_dir())."""
+        config = self._env.get("XDG_CONFIG_HOME") or Path(self._env.get("HOME") or Path.home()) / ".config"
+        return Path(config) / "strata" / "launch-presets" / f"{preset}.json"
+
+    def _write_extra(self, preset: str, extra: dict[str, str] | None) -> list[str]:
+        """Write the engine flags `--set` would drop (model_config.preset_extra()) into a preset; the flags that name it. Written new
+        for every launch and removed after it, so nothing in it lives on. Nothing to pass on: no preset."""
+        if not extra:
+            return []
+        path = self._preset_file(preset)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"extra": extra}), encoding="utf-8")
+        except OSError as exc:   # never start without them unsaid: a RAM budget keeps the model within the RAM there is
+            raise LaunchError(f"Could not pass {', '.join(sorted(extra))} on to Strata: {exc}") from exc
+        return ["--preset", preset]
+
+    def _remove_extra(self, preset: str) -> None:
+        try:
+            self._preset_file(preset).unlink(missing_ok=True)
+        except OSError:
+            pass   # the next launch writes it new, and only a launch that wrote it names it
+
     def build_args(self, name: str, model_flags: list[str]) -> list[str]:
         args = [
             self._strata, "launch", "--no-tui", "--yes",
@@ -290,8 +326,18 @@ class Launcher:
             args += ["--api-key-env", "STRATA_LAUNCH_KEY"]
         return args
 
-    def plan(self, name: str, model_flags: list[str]) -> tuple[int, str]:
+    def plan(self, name: str, model_flags: list[str], extra: dict[str, str] | None = None) -> tuple[int, str]:
         """`strata launch --plan --output json` with the same flags a load would use. Changes nothing."""
+        with self._plan_lock:   # one preset file for all plans
+            try:
+                return self._plan(name, [*self._write_extra(PLAN_PRESET, extra), *model_flags])
+            except LaunchError as exc:
+                return -1, str(exc)
+            finally:
+                if extra:
+                    self._remove_extra(PLAN_PRESET)
+
+    def _plan(self, name: str, model_flags: list[str]) -> tuple[int, str]:
         args = self.build_args(name, model_flags)
         args.insert(2, "--plan")
         args[3:3] = ["--output", "json"]
@@ -307,11 +353,14 @@ class Launcher:
         return done.returncode, done.stdout if done.stdout.strip() else done.stderr
 
     def start(self, name: str, model_flags: list[str], before: Callable[[], None] | None = None,
-              explain: Callable[[str], str | None] | None = None, setup_flags: list[str] | None = None) -> None:
+              explain: Callable[[str], str | None] | None = None, setup_flags: list[str] | None = None,
+              extra: dict[str, str] | None = None, pick: Callable[[str], str | None] | None = None) -> None:
         """Start `strata launch` in the background. Refuses while anything is loaded or busy. `before` runs right before
         the start, only when it is not refused: nothing uses this config's files then. `explain` gives a line of our
         own to put under an output line of Strata's, or None. `setup_flags`: run Strata's setup with these flags first
-        (Hy4.1-Flash, which `strata launch` does not download), then the launch, both as one process (setup_then_launch.py)."""
+        (Hy4.1-Flash, which `strata launch` does not download), then the launch, both as one process (setup_then_launch.py).
+        `extra`: engine flags for a preset file (_write_extra()). `pick` gives what the pages keep of an output line
+        (picked()), or None."""
         check_model_name(name)
         with self._lock:
             if self._busy:
@@ -334,7 +383,7 @@ class Launcher:
             env["PYTHONUNBUFFERED"] = "1"
             if before is not None:
                 before()
-            args = self.build_args(name, model_flags)
+            args = self.build_args(name, [*self._write_extra(EXTRA_PRESET, extra), *model_flags])
             if setup_flags is not None:
                 setup_env, unset = self._setup_env()
                 steps = [{"args": self._setup_args(setup_flags), "env": setup_env, "unset": unset, "cwd": str(self._setup_py.parent)},
@@ -361,7 +410,8 @@ class Launcher:
             except OSError as exc:
                 self._placeholder.try_hold()
                 raise LaunchError(f"Could not start strata launch: {exc}") from exc
-            launch = _Launch(name, process, self._clock(), explain=explain)
+            launch = _Launch(name, process, self._clock(), explain=explain, pick=pick,
+                             after=(lambda: self._remove_extra(EXTRA_PRESET)) if extra else None)
             self._launch = launch
             self._active = name
         threading.Thread(target=self._follow, args=(launch,), daemon=True).start()
@@ -546,6 +596,9 @@ class Launcher:
                 note = launch.explain(line) if launch.explain else None
                 if note:
                     out.append(note)
+                kept = launch.pick(line) if launch.pick else None
+                if kept and kept not in launch.picked:
+                    launch.picked.append(kept)
         launch.exit_code = launch.process.wait()
         out.append(f"[{what} ended with exit code {launch.exit_code}]")
         # an unload cancels a launch with SIGINT, cancel_install() a setup: no error then
