@@ -1,7 +1,7 @@
 // The Models page: the files on disk, Strata's downloads and the own GGUF folders, with update and delete.
 import { state, refresh } from "../state.js";
 import { api, refreshModels } from "../api.js";
-import { el, icon, badge, cardHead, meter, patch } from "../dom.js";
+import { el, icon, badge, cardHead, meter, patch, searchField, textMatches } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, isPictureFile, namesBuild, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { setCrumb, showView, addNote } from "../shell.js";
@@ -20,6 +20,9 @@ const configs = () => (state.models ? state.models.configs : []);
 // "<family folder>/<rest>": the rest is a file, a folder, or main/<build> (Qwen4 on Strata's main engine, 0.2.33).
 const splitName = (name) => { const i = name.indexOf("/"); return i < 0 ? [name, ""] : [name.slice(0, i), name.slice(i + 1)]; };
 const sizeOf = (entries) => entries.reduce((n, e) => n + e.size_bytes, 0);
+
+// What the search finds a row by, set on the newly built row and read before it goes on the page (searched()).
+const findBy = (node, ...texts) => { node.findBy = texts.filter(Boolean).join(" "); return node; };
 
 // `#/models/<entry name>` (the dashboard's "update available"): scroll to that entry and mark it for a few seconds.
 const FOCUS_MS = 4000;
@@ -42,6 +45,18 @@ export function modelFilesPage(focus = null) {
     if (!reading && (busy || downloaded || now !== queueRun)) { queueRun = now; load(); } else render();
     downloaded = busy;
   } };
+  // The search field (user, 2026-12-30; as in the config lists): it looks through both lists, at the model's title and
+  // family, the file names and the configs that use them. A group's title counts for its rows, so a model's shared files
+  // show with it; groups without a hit are left out, folded ones show their hits (what is folded stays saved as it was).
+  let query = "";
+  let found = { shown: 0, all: 0 };   // rows of the card being built
+  function searched(nodes, ...groupTexts) {
+    const items = nodes.filter((n) => n.findBy !== undefined);
+    const hits = query ? items.filter((n) => textMatches([n.findBy, ...groupTexts].filter(Boolean).join(" "), query)) : nodes;
+    found.all += items.length;
+    found.shown += query ? hits.length : items.length;
+    return hits;
+  }
   let marked = false;   // scrolled to the linked entry; it stays marked across the 2 s refresh for FOCUS_MS
 
   async function load() {
@@ -96,8 +111,9 @@ export function modelFilesPage(focus = null) {
   const folderRow = (entry) => (state.models ? state.models.catalog.rows : []).find((r) => !nativeKind(r)
     && String(r.folder || "").toLowerCase() === entry.name.toLowerCase()) || null;
   /** The same for a queued one whose folder is not there yet. */
-  const comingRow = (item, row) => el("div", { class: "row static", "data-key": `coming:${row.folder}` },
-    el("div", { class: "grow" }, el("div", { class: "title mono" }, row.folder), el("div", { class: "sub" }, rowTitle(row)), queueBar(item)), queueBadge(item));
+  const comingRow = (item, row) => findBy(el("div", { class: "row static", "data-key": `coming:${row.folder}` },
+    el("div", { class: "grow" }, el("div", { class: "title mono" }, row.folder), el("div", { class: "sub" }, rowTitle(row)), queueBar(item)), queueBadge(item)),
+    row.folder, rowTitle(row), row.family, row.model, item.label);
   /** Why the buttons are greyed, or "": a model is loaded, the folder is read-only, or Strata's setup is updating files. */
   function blockedText(readOnly = "") {
     const m = state.status && state.status.model;
@@ -239,8 +255,8 @@ export function modelFilesPage(focus = null) {
     return entries.map((e) => {
       const used = configs().filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
       const blocked = blockedText(readOnly ? `${data.own_dir} is mounted read-only.` : "");
-      const item = list === "strata" ? itemOf(folderRow(e)) : null;
-      return el("div", { class: "row static", "data-entry": e.name, "data-key": `${list}:${e.name}` },
+      const model = list === "strata" ? folderRow(e) : null, item = itemOf(model);
+      return findBy(el("div", { class: "row static", "data-entry": e.name, "data-key": `${list}:${e.name}` },
         el("div", { class: "grow" },
           el("div", { class: "title mono" }, e.name),
           el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
@@ -254,7 +270,8 @@ export function modelFilesPage(focus = null) {
         e.kind === "link" ? badge("link", "warn") : null,
         badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
         e.update ? updateButton(e) : null,
-        el("button", { class: "icon danger", title: blocked || "Delete", disabled: Boolean(blocked), onclick: () => remove(e, list) }, icon("trash")));
+        el("button", { class: "icon danger", title: blocked || "Delete", disabled: Boolean(blocked), onclick: () => remove(e, list) }, icon("trash"))),
+        e.name, e.pack, model ? rowTitle(model) : null, model ? model.family : null, ...used);
     });
   }
 
@@ -269,7 +286,8 @@ export function modelFilesPage(focus = null) {
     const out = [];
     const done = new Set();
     const folded = foldedGroups();
-    let parkedShown = false;
+    let parkedShown = false, grouped = false;   // grouped: there is a group, also when the search hides it
+    const parkedNode = () => findBy(parkedRow(data.parked, load, blockedText()), "Parked conversations", data.parked.name);
     const queued = nativeRows.filter(itemOf);   // a family's first download: its folder is not there yet
     const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => splitName(e.name)[0]))];
     for (const r of queued) if (!folders.some((f) => f.toLowerCase() === String(r.folder).toLowerCase())) folders.push(String(r.folder));
@@ -296,14 +314,15 @@ export function modelFilesPage(focus = null) {
       const shared = inFolder.filter((e) => !done.has(e));
       shared.forEach((e) => done.add(e));
       if (shared.length) body.push(...rows(shared, "strata", ""));
-      if (folder.toLowerCase() === "hy4-flash" && data.parked) { body.push(parkedRow(data.parked, load, blockedText())); parkedShown = true; }
+      if (folder.toLowerCase() === "hy4-flash" && data.parked) { body.push(parkedNode()); parkedShown = true; }
+      grouped = true;
       out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded, builds.map(itemOf)));
     }
-    if (data.parked && !parkedShown) out.push(parkedRow(data.parked, load, blockedText()));   // the model is deleted, its conversations are still there
+    if (data.parked && !parkedShown) { grouped = true; out.push(...searched([parkedNode()])); }   // the model is deleted, its conversations are still there
     const rest = entries.filter((e) => !done.has(e));
     const others = (state.models ? state.models.catalog.rows : []).filter((r) => !nativeKind(r) && itemOf(r));
     const coming = others.filter((r) => !rest.some((e) => folderRow(e) === r)).map((r) => comingRow(itemOf(r), r));
-    if (!out.length) return rest.length || !coming.length ? [...rows(rest, "strata", "Strata has not downloaded a model yet."), ...coming] : coming;
+    if (!grouped) return searched(rest.length || !coming.length ? [...rows(rest, "strata", "Strata has not downloaded a model yet."), ...coming] : coming);
     if (rest.length || coming.length) {
       out.push(...group("\u0000other", "Other models", null, rest, [...(rest.length ? rows(rest, "strata", "") : []), ...coming], folded, others.map(itemOf)));
     }
@@ -313,11 +332,14 @@ export function modelFilesPage(focus = null) {
   // A group: its heading (caret, title, folder, total size) and, unless folded, its rows. The entry a dashboard link
   // points to keeps its group open.
   function group(key, title, sub, entries, body, folded, items = []) {
-    const isFolded = folded.has(key) && !(focus && entries.some((e) => e.name === focus));
+    const hits = searched(body, title, sub);
+    if (query && !hits.length) return [];
+    const isFolded = !query && folded.has(key) && !(focus && entries.some((e) => e.name === focus));
     shownGroups.push(key);
     const ofQueued = (state.models ? state.models.catalog.rows : []).filter((r) => nativeKind(r) && itemOf(r)).flatMap(ownFileNames);
     return [
-      el("div", { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files",
+      el("div", { ...(query ? { class: "group-head open static" }
+        : { class: "group-head" + (isFolded ? "" : " open"), onclick: () => toggleGroup(key), title: isFolded ? "Show its files" : "Hide its files" }),
         "data-key": `head:${key}` },
         el("span", { class: "caret" }, icon("caret")),
         el("div", { class: "grow head-name" }, el("span", {}, title), sub ? el("span", { class: "mono muted" }, sub) : null),
@@ -326,7 +348,7 @@ export function modelFilesPage(focus = null) {
         queueBadge(items.find((i) => i && isRunning(i)) || items.find(Boolean)),
         unfinishedBadge(entries.filter((e) => !itemOf(folderRow(e)) && !ofQueued.includes(splitName(e.name)[1]))),
         badge(gib(sizeOf(entries) / GIB), "plain")),
-      ...(isFolded ? [] : body)];
+      ...(isFolded ? [] : hits)];
   }
 
   // Folded groups, kept per browser (user, 2026-12-15; as on the dashboard): all unfolded at first.
@@ -360,7 +382,7 @@ export function modelFilesPage(focus = null) {
     const upd = own.find((e) => e.update);
     const item = itemOf(row);
     const blocked = blockedText();
-    return el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n"), "data-key": `build:${row.family}/${row.model}` },
+    return findBy(el("div", { class: "row static", "data-entry": own.map((e) => e.name).join("\n"), "data-key": `build:${row.family}/${row.model}` },
       el("div", { class: "grow" },
         el("div", { class: "title" }, rowTitle(row)),
         el("div", { class: "sub mono" }, own.map((e) => splitName(e.name)[1]).join(", ")),
@@ -373,23 +395,34 @@ export function modelFilesPage(focus = null) {
       own.length ? badge(gib(sizeOf(own) / GIB), "plain") : null,
       upd ? updateButton(upd) : null,
       own.length ? el("button", { class: "icon danger", title: blocked || "Delete this build's files", disabled: Boolean(blocked),
-        onclick: () => removeBuild(row, own, used) }, icon("trash")) : null);
+        onclick: () => removeBuild(row, own, used) }, icon("trash")) : null),
+      rowTitle(row), row.family, row.model, ...own.map((e) => e.name), ...used, item ? item.label : null);
   }
 
   function render() {
     if (error || !data) { patch(box, el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
     shownGroups = [];
-    const strata = strataRows();
-    const fold = shownGroups.length ? [
+    // while searching the count, "(3 of 17)", behind the field, and a line in a list without a hit
+    const counted = (build) => {
+      found = { shown: 0, all: 0 };
+      const nodes = build();
+      return { count: query ? el("span", { class: "count" }, `(${found.shown} of ${found.all})`) : null,
+        nodes: query && !nodes.length ? [el("div", { class: "empty" }, `Nothing here matches “${query}”.`)] : nodes };
+    };
+    const strata = counted(strataRows);
+    const own = counted(() => searched(rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models.")));
+    const search = searchField((q) => { query = q; render(); }, "Search model, file or config");
+    search.value = query;   // for a field that is new on the page (after an error); the one that is there keeps its text
+    const fold = shownGroups.length && !query ? [
       el("button", { class: "link", type: "button", onclick: () => saveFolded(new Set(shownGroups)) }, "Collapse all"),
       el("span", { class: "muted" }, " · "),
       el("button", { class: "link", type: "button", onclick: () => saveFolded(new Set()) }, "Expand all"),
       el("span", { class: "muted" }, " · ")] : [];
     patch(box,
-      el("section", { class: "card" }, cardHead({ title: "Strata models", hint: [...fold, data.strata_dir] }),
-        el("div", { class: "rows" }, ...strata)),
-      el("section", { class: "card" }, cardHead({ title: "Own GGUF files", hint: data.own_dir }),
-        el("div", { class: "rows" }, ...rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models."))));
+      el("section", { class: "card" }, cardHead({ title: "Strata models", extra: [search, strata.count], hint: [...fold, data.strata_dir] }),
+        el("div", { class: "rows" }, ...strata.nodes)),
+      el("section", { class: "card" }, cardHead({ title: "Own GGUF files", extra: [own.count], hint: data.own_dir }),
+        el("div", { class: "rows" }, ...own.nodes)));
     markFocus();
   }
 

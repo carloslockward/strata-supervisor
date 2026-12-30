@@ -13,7 +13,7 @@ options and building are in the [README](../README.md).
   only when you press Load. Nothing loads or swaps by itself.
 - A model's files are **downloaded on its first load**. After that they stay in `/data` and later loads take
   seconds to a minute.
-- The web UI opens on the **Dashboard**. At the top, **Loaded model** shows live what the loaded model does:
+- The web UI opens on the **Dashboard**. At the top, **Loaded model config** shows live what the loaded model does:
   phase (reading the prompt, thinking, answering), speed in tokens per second (while reading the prompt its read
   speed), queue, and how much of the context the current or last request uses. Below, **Drafter** (how many of the
   drafted tokens the model kept, and what Strata measured at the first start) and
@@ -28,6 +28,9 @@ options and building are in the [README](../README.md).
   "By model" (top right) groups the configs by their model instead. The pencil renames a group, the bin deletes it
   (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it (per browser). The
   groups are kept in `/config/supervisor-settings/dashboard-model-groups.toml`, the same for every browser.
+  The search field next to "Model configs" shows only the configs whose name or model contains what you type, also those in a
+  folded group; several words can stand in any order, Esc empties it. The Model configs page has the same field.
+  It also shows the same groups: what you change on one of the two pages (groups, view, folding) is changed on the other.
   When Strata has a newer file for a config's model, its row says "update available"; a click opens the Models
   page at that file, where the green arrow starts the update. While it runs, the card at the top shows "Update model" with the model,
   the configs it affects and its progress; a download shows there the same way ("Download model"). The rows of those configs
@@ -519,6 +522,8 @@ what fits in neither is read from the SSD while the model answers. Strata asks f
   shows as a folded "Thinking" part, and below each answer are the token counts and the speed. You can write the
   next message while an answer runs: it waits as "queued" (the bin removes it) and goes out when the answer is done.
   **Stop** ends an answer and holds the queue; **Send** sends it on. **New chat** starts over.
+  The ring beside **New chat** shows how full the context is (green up to 50 %, yellow up to 75 %, then red); hold the
+  mouse over it for the tokens. It can drop with the next message: a model's thinking counts only for its own answer.
   The chat is not saved: it stays while the page is open and is gone after a reload. It works only for the loaded
   config; for any other one the tab says so.
 - Until the first word of the answer, the chat shows how long it has been waiting. Reading a picture can take minutes when
@@ -605,6 +610,7 @@ notes = ""
 - The trash can next to a config in the sidebar, or **Delete** in its Settings, removes the config and
   everything that belongs to it: its logs and the small files Strata keeps under its name (preset, profile, start files).
   The page asks first. The model files stay in `/data`.
+- The search field on the **Models** page looks through both lists: by model, file name or the config that uses it.
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded or something downloads.
