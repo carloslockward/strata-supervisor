@@ -81,6 +81,11 @@ function renderBanners() {
   // error:" for the supervisor's (core/messages.py), and is in the log as well.
   if (m.active && m.launch_error) add("error", `${m.launch_error} (${m.active})`);
   if (m.active && m.launch_error && m.launch_note) add("note", m.launch_note);
+  // settings Strata left out at this load (launch_notes.py), until the unload
+  for (const d of (m.active && m.dropped) || []) {
+    list.push(banner("warn parts", el("div", {}, d.strata), el("div", {}, d.note),
+      el("a", { href: `#/configs/${m.active}/settings` }, "Open settings")));
+  }
   if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
   // a failed download or update, until it is tried again or taken off the Downloads page's list, which shows it itself

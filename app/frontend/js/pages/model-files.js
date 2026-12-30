@@ -286,8 +286,9 @@ export function modelFilesPage(focus = null) {
     const out = [];
     const done = new Set();
     const folded = foldedGroups();
-    let parkedShown = false, grouped = false;   // grouped: there is a group, also when the search hides it
-    const parkedNode = () => findBy(parkedRow(data.parked, load, blockedText()), "Parked conversations", data.parked.name);
+    const parkedShown = new Set();
+    let grouped = false;   // grouped: there is a group, also when the search hides it
+    const parkedNode = (p) => findBy(parkedRow(p, load, blockedText()), "Parked conversations", p.name);
     const queued = nativeRows.filter(itemOf);   // a family's first download: its folder is not there yet
     const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => splitName(e.name)[0]))];
     for (const r of queued) if (!folders.some((f) => f.toLowerCase() === String(r.folder).toLowerCase())) folders.push(String(r.folder));
@@ -314,11 +315,11 @@ export function modelFilesPage(focus = null) {
       const shared = inFolder.filter((e) => !done.has(e));
       shared.forEach((e) => done.add(e));
       if (shared.length) body.push(...rows(shared, "strata", ""));
-      if (folder.toLowerCase() === "hy4-flash" && data.parked) { body.push(parkedNode()); parkedShown = true; }
+      for (const p of data.parked) if (p.family === folder.toLowerCase()) { body.push(parkedNode(p)); parkedShown.add(p.family); }
       grouped = true;
       out.push(...group(folder, groupOf(builds[0]).title, `${folder}/`, inFolder, body, folded, builds.map(itemOf)));
     }
-    if (data.parked && !parkedShown) { grouped = true; out.push(...searched([parkedNode()])); }   // the model is deleted, its conversations are still there
+    for (const p of data.parked) if (!parkedShown.has(p.family)) { grouped = true; out.push(...searched([parkedNode(p)])); }   // the model is deleted, its conversations are still there
     const rest = entries.filter((e) => !done.has(e));
     const others = (state.models ? state.models.catalog.rows : []).filter((r) => !nativeKind(r) && itemOf(r));
     const coming = others.filter((r) => !rest.some((e) => folderRow(e) === r)).map((r) => comingRow(itemOf(r), r));

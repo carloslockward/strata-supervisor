@@ -117,6 +117,17 @@ def option_files(kind, model):
             return {"dmtp5": {"name": mod.DMTP5_FILE, "bytes": mod.size_of(mod.DMTP5_FILE)}}
         except Exception:
             return None
+    # Hy4.1-Flash's GSQ-RCO builds (Strata 0.2.47): the Engram table, bf16 (part of "files") or the small iq4_nl in its place.
+    if hy4_gguf_build(kind, model):
+        try:
+            from strata_control import hy4_gguf
+            if not hy4_gguf.is_gsq_rco_build(model):
+                return None
+            big = hy4_gguf.gsq_engram_spec("bf16")[0]
+            return {q: {"name": hy4_gguf.gsq_engram_spec(q)[0], "bytes": hy4_gguf.gsq_engram_spec(q)[1], "replaces": big}
+                    for q in hy4_gguf.ENGRAM_QUANT_CHOICES}
+        except Exception:
+            return None
     if kind != "qwen4":
         return None
     mod = family_module(kind)
@@ -342,7 +353,7 @@ def one_card_fit(kind, model, nfit):
     except Exception:
         return nfit
 def nemochonk_one_card_fit(model, nfit):
-    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards, but its engine runs on one (Strata 0.2.42) and a new
+    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards, but on NVIDIA its engine runs on one (Strata 0.2.42) and a new
     # config starts on one, so the same planner is asked again for the biggest card alone. ram_full_gb: that plan counts
     # only the experts the card does not hold, while the engine keeps a copy of every expert in RAM as far as there is
     # room (log "pinned RAM", 0.2.35 to 0.2.42); with the embeddings and the picture reader on the CPU. In GiB; not set
@@ -400,6 +411,20 @@ def nemochonk_drafting(kind, model):
         return default, possible
     except Exception:
         return None, None
+def nemochonk_peer_context(kind, model, contexts):
+    # NemoChonk-Nano-95B-A7B on two or more NVIDIA cards: the longest context up to which Strata plans two of them together
+    # (nemochonk_fit.launch_plan(): --peer-device in the arguments); 0: it plans one. For api._nemochonk_peer(). None elsewhere.
+    nemochonk_drafting(kind, model)   # fills _here
+    if kind != "nemochonk" or not _here:
+        return None
+    try:
+        from strata_control import nemochonk_fit
+        backend, gpus, unified, ram, lead = _here[0]
+        if backend != "cuda" or unified or len(gpus) < 2:
+            return None
+        return max([c for c in contexts if "--peer-device" in nemochonk_fit.launch_plan(model, gpus, ram, backend=backend, ctx=c)["args"]], default=0)
+    except Exception:
+        return None
 def download_files(kind, family, model):
     # Qwen3.8-Flash-Next and its editions, Qwen3.6 and Ornith: the files setup fetches and their pinned sizes (strata_mcp.py
     # expected_files(), and fam_pin() or file_pin() for the shards it names without a size, as files_here() does), for the exact count while
@@ -418,6 +443,17 @@ def download_files(kind, family, model):
                 size = (setup.fam_pin(entry, path) if "sha256" in entry else setup.file_pin(setup.model_hf(entry, model) + path.name))[0]
             out.append({"name": Path(f["path"]).relative_to(root).as_posix(), "bytes": int(size), "vision": f.get("role") == "vision"})
         return out or None
+    except Exception:
+        return None
+def hy41_engine(kind, model):
+    # Hy4.1-Flash on NVIDIA (Strata 0.2.47): the engine package holds two programs, strata-hy4 (Hy4.0's .strata builds) and
+    # strata-hy4-gguf; the second one's path, for api._hy41_engine(). None in a package with one program.
+    if not hy4_gguf_build(kind, model):
+        return None
+    try:
+        from strata_control import shape_engine
+        path = shape_engine.find(shape_engine.HY4_SHAPE).exe.with_name("strata-hy4-gguf")
+        return str(path) if path.is_file() else None
     except Exception:
         return None
 def effort_levels(kind, model):
@@ -484,10 +520,11 @@ for fam in cat.strata.model_table(hw):
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
             "loadable": loadable(size, fam),
-            "hy41": hy4_gguf_build(kind, size.get("model")),
+            "hy41": hy4_gguf_build(kind, size.get("model")), "hy41_engine": hy41_engine(kind, size.get("model")),
             "effort_levels": effort_levels(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
+            "peer_context": nemochonk_peer_context(kind, size.get("model"), contexts),
             "gguf_made": gguf_made(kind, size.get("model")),
             "main_made": main_made(kind, size.get("model")),
             "dflash2": qwen4_dflash2(kind, size.get("model"), nfit),

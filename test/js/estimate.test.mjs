@@ -214,6 +214,14 @@ test("fit verdicts", () => {
   assert.equal(fitOf(cfg), null);
 });
 
+test("Hy4.1-Flash GSQ-RCO: the small Engram table in place of the big one (Strata 0.2.47)", () => {
+  const big = { name: "Hy4.1-flash-Engram-BF16.gguf", bytes: 127e9 };
+  const row = { family: "hy4-flash", model: "GSQ-RCO-IQ2_XXS", native: "hy4", hy41: true,
+    files: [{ name: "Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf", bytes: 44e9 }, big],
+    option_files: { bf16: { ...big, replaces: big.name }, iq4_nl: { name: "Hy4.1-flash-Engram-IQ4_NL.gguf", bytes: 36e9, replaces: big.name } } };
+  for (const [choice, gb] of [["", 171], ["bf16", 171], ["iq4_nl", 80]]) assert.equal(downloadGb(row, { vision: "on", mtp: "", hy4_engram: choice }), gb);
+});
+
 test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand (Strata 0.2.35)", () => {
   const nc = { family: "nemochonk", model: "Compact", native: "nemochonk", folder: "nemochonk",
     native_fit: { context: 131072, mode: "ram_vram_zero_ssd", placement: { vram_gb: 22.5, ram_gb: 14, ssd_gb: 0 } },
@@ -221,11 +229,13 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
     option_files: { dmtp5: { name: "NemoChonk-Nano-95B-A7B-DMTP5.strata", bytes: 1e9 } } };
   const engine = engineOf(nc);
   assert.equal(engine.id, "nemochonk");
-  assert.equal(engine.startOneCard, true);  // Strata 0.2.42 does not use the second card
+  assert.equal(engine.startOneCard, undefined);  // both cards since the second card's number is right (api._nemochonk_peer())
   assert.equal(engine.oneCard, false);
   assert.equal(engine.cardLimit("cuda"), 2);
   assert.equal(maxParallel(nc), 1);
-  assert.equal(kvChoices(nc, "cuda"), null);
+  assert.deepEqual(kvChoices(nc, "cuda").map(([v]) => v), ["", "bf16", "q8_0", "fp8", "q4_0"]);   // Strata 0.2.47
+  assert.match(byBackend(engine.cardsNote, "cuda"), /second NVIDIA card as helper/);
+  assert.match(byBackend(engine.cardsNote, "hip"), /second AMD card/);
   assert.equal(engine.drafter.canTurnOn, true);
   assert.equal(engine.readerChoice, true);
   assert.equal(engineOf({ native: "inkling" }).readerChoice, undefined);

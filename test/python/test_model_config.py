@@ -38,10 +38,25 @@ class ValidateTest(unittest.TestCase):
 
     def test_ram_modes(self) -> None:
         self.assertNotIn("--set", mc.to_flags(cfg(ram_mode="normal")))
-        self.assertIn("resident-budget-gib=28", mc.to_flags(cfg(ram_mode="budget", ram_budget_gib=28)))
+        self.assertEqual(mc.preset_extra(cfg(ram_mode="normal")), {})
+        budget = cfg(ram_mode="budget", ram_budget_gib=28)   # not --set: Strata 0.2.47 drops it there
+        self.assertNotIn("--set", mc.to_flags(budget))
+        self.assertEqual(mc.preset_extra(budget), {"--resident-budget-gib": "28"})
         self.assertIn("mmap-experts=", mc.to_flags(cfg(ram_mode="mmap-experts")))
         with self.assertRaises(mc.ConfigError):
             cfg(ram_mode="budget", ram_budget_gib=0)
+
+    def test_expert_vram_goes_past_set_for_qwen36_only(self) -> None:
+        own = cfg(model="UD-Q4_K_XL", family="qwen36", extra_set=["expert-vram=12", "prefill=65536"])
+        self.assertEqual(mc.preset_extra(own), {"--expert-vram": "12"})
+        self.assertNotIn("expert-vram=12", mc.to_flags(own))
+        self.assertIn("prefill=65536", mc.to_flags(own))
+        q4 = cfg(model="Compact", family="qwen4-35b-a3b", extra_set=["conversation_spill_mib=0"])
+        self.assertEqual(mc.preset_extra(q4), {"--conversation-spill-mib": "0"})
+        self.assertNotIn("--set", mc.to_flags(q4))
+        flash = cfg(family="qwen", extra_set=["expert-vram=12"])   # that engine does not have it: Strata's warning is right
+        self.assertEqual(mc.preset_extra(flash), {})
+        self.assertIn("expert-vram=12", mc.to_flags(flash))
 
     def test_refusals(self) -> None:
         bad = [

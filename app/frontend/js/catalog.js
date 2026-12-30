@@ -63,6 +63,9 @@ const KV_GROW = { name: "kv_grow", label: "Growing context cache",
 const VISION_TOKENS = { name: "vision_tokens", label: "Tokens per picture", number: [0, 16384], unit: "tokens",
   hint: "the most tokens one picture becomes, e.g. 1024 for small print; more is more exact and slower · 0 = Strata's choice" };
 
+export const ENGRAM_HINT = "a table every GSQ-RCO build shares, downloaded once · IQ4_NL: 91 GB less to download and to read from the "
+  + "SSD, a little less exact";
+
 export const FAMILY_OPTIONS = {
   flash: [VISION_TOKENS],
   own: [VISION_TOKENS],
@@ -125,6 +128,10 @@ export const FAMILY_OPTIONS = {
       hint: "VRAM for the experts · 0 = Strata's choice: what the card has left" },
     { name: "hy4_draft_tokens", label: "Drafted tokens", number: [0, 7], unit: "tokens",
       hint: "how many tokens the drafter guesses per step · 0 = Strata's choice" },
+    // Strata 0.2.47, the GSQ-RCO builds only (probe field option_files, settings/form.js syncEngram)
+    { name: "hy4_engram", label: "Engram table", basic: true,
+      choices: [["", "Strata's choice (BF16, 126.7 GB)"], ["bf16", "BF16 (126.7 GB, full precision)"], ["iq4_nl", "IQ4_NL (35.6 GB)"]],
+      hint: ENGRAM_HINT },
   ],
 };
 export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
@@ -157,11 +164,10 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 and 0.2.45 (3090 + 5060 Ti): the engine gets the wrong
-// number for the second card and runs on one alone (up to 0.2.44 the weaker one, since 0.2.45 the main card); so a new config starts on the main card only
-// (startOneCard). One request at a time. Its drafter is
+// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 to 0.2.47 (3090 + 5060 Ti): the engine gets the wrong
+// number for the second card; the supervisor gives the right one at the load (api._nemochonk_peer()). One request at a time. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
-// .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
+// builds plan the memory tiers themselves, so no tier; the KV format since 0.2.47. On two AMD cards since 0.2.47 --peer-pool.
 //
 // Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model in .gguf files on strata-glimmer. One card, or two at most, split
 // by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
@@ -191,8 +197,11 @@ const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card a
   + "model fits on one.";
 const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
   + "figures count every card as big as the biggest one.";
-const NEMOCHONK_CARD_TEXT = "Use one card for this model, the strongest. In our test (Strata 0.2.45, two NVIDIA cards) "
-  + "Strata did not use a second card: with both on, the model ran on the main card alone and kept the rest in RAM.";
+const NEMOCHONK_CARD_TEXT = (backend) => (backend === "hip"
+  ? "One card is enough. Since Strata 0.2.47 a second AMD card as helper holds more of the experts, which can help when they do "
+    + "not fit on the main card. Two AMD cards are not tested; the memory figures on this page are for one card."
+  : "The main card runs this model. A second NVIDIA card as helper holds part of the experts: when both together hold all of "
+    + "them, the model needs much less RAM. Two cards at most. The memory figures on this page are for one card.");
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -282,7 +291,7 @@ export const ENGINES = {
     // (vision_default_backend). A launch with on keeps the last place, and the size limit setup wrote for the CPU.
     readerChoice: true,
     pictureHint: () => "on downloads the picture reader file with the model (0.9 GB) and lets Strata place it: on a card that "
-      + "reports 24 GB or more on the card, else on the CPU · on the card: about 1.6 GB of VRAM kept free for it · on the CPU: "
+      + "reports 24 GB or more on the card, else on the CPU · on the card: it takes VRAM only while it reads a picture · on the CPU: "
       + "about 1 GB of RAM, big pictures are scaled down to about 1 megapixel · Strata keeps the last place for a downloaded model",
   },
   qwen4: {
@@ -303,7 +312,10 @@ export const ENGINES = {
     // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
     ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
-    startOneCard: true,
+    // runner.py apply_nemochonk_choices() (Strata 0.2.47; before, it dropped --kv for these builds)
+    kv: () => [["", "Strata's default (bf16)"], ["bf16", "bf16"], ["q8_0", "q8_0 (about 60 % of bf16)"], ["fp8", "fp8 (60 % of bf16; RTX 50 only, else q8_0)"],
+      ["q4_0", "q4_0 (about 40 % of bf16)"]],
+    kvHint: () => "the context cache: a smaller format leaves more VRAM for the experts at long contexts",
     ramNote: NEMOCHONK_RAM_TEXT,
     // Strata 0.2.36: the drafter is on by default on the cards that draft with it (probe fields dmtp5_default and
     // dmtp5_possible, nemochonk_fit.default_drafting / drafts_here); a build installed by 0.2.35 has no DMTP5 file
@@ -317,8 +329,8 @@ export const ENGINES = {
     // The picture reader's place (`--vision gpu|cpu`, model_config.READER_CHOICE_FAMILIES): on lets Strata choose.
     readerChoice: true,
     pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); with on, Strata reads pictures on "
-      + "the CPU on a card under 24 GB, else on the card · on the card: faster pictures, about 4 GB less room for the "
-      + "experts (the reader and room Strata keeps free beside it) · on the CPU: about 2 GB more RAM",
+      + "the card · on the card: fast; it takes VRAM only while it reads a picture, some experts move to RAM for that moment · "
+      + "on the CPU: slower, about 2 GB more RAM",
   },
 };
 
@@ -576,7 +588,8 @@ export function downloadGb(row, cfg) {
   const extra = row.option_files || {};
   if (nemochonkDrafts(row, cfg) && extra.dmtp5 && typeof extra.dmtp5.bytes === "number") files = [...files, extra.dmtp5];
   if (glimmerDrafts(row, cfg) && extra.dflash && typeof extra.dflash.bytes === "number") files = [...files, extra.dflash];
-  const ple = cfg.ple && extra[cfg.ple];
+  const choice = cfg.hy4_engram || cfg.ple;   // Hy4.1-Flash's Engram table (0.2.47), Qwen4's PLE table
+  const ple = choice && extra[choice];
   if (ple && ple.replaces) files = [...files.filter((x) => x.name !== ple.replaces && x.name !== ple.name), ple];  // GGUF build: default or bf16 (0.2.32)
   else if (ple) files = [...files.filter((x) => !/-ple-/i.test(x.name)), ple];
   if (cfg.loop === "on" && extra.loop) files = [...files, extra.loop];

@@ -20,9 +20,9 @@ CONVERSATION_FLAG = re.compile(r"\s--conversation-cache-mib (\d+)(?:\s|$)")
 # NemoChonk-Nano-95B-A7B's .strata builds (Strata 0.2.35, serve/nemochonk_kind.py memory_args, taken from its source,
 # not from a real log yet): Strata writes "--ram-gib X" (the RAM the experts may pin, worked out at every start) and,
 # only with a VRAM reserve, "--vram-gib N" for the first card ("--vram-gib1" for the second, not read here).
-# Hy4.1-Flash (Strata 0.2.43, strata_control/hy4_flash.py config(), from its source): strata-hy4 gets "--expert-vram X".
+# Hy4.1-Flash (Strata 0.2.43, strata_control/hy4_flash.py config(), from its source): strata-hy4, since 0.2.47 strata-hy4-gguf, gets "--expert-vram X".
 NATIVE_FLAGS = {
-    "native_vram_cap_gib": re.compile(r"(?:\s--(?:vram-experts-gb|vram-gib)|/strata-hy4 .*?\s--expert-vram) ([\d.]+)(?:\s|$)"),
+    "native_vram_cap_gib": re.compile(r"(?:\s--(?:vram-experts-gb|vram-gib)|/strata-hy4(?:-gguf)? .*?\s--expert-vram) ([\d.]+)(?:\s|$)"),
     "native_ram_cap_gib": re.compile(r"\s--(?:ram-experts-gb|ram-gib) ([\d.]+)(?:\s|$)"),
 }
 SSD_FLAG = re.compile(r"\s--ssd-experts(?:\s|$)")
@@ -57,7 +57,12 @@ PATTERNS = {
     "q4s_tier": re.compile(r"Q4S page-locked tier: \d+ experts \(.*?\), ([\d.]+) GiB of RAM"),
     # NemoChonk-Nano-95B-A7B's .strata builds on strata-nemochonk (its ncx engine, seen in a local run with Strata 0.2.35):
     # "[ncx] experts: POOL 6974 exact-size hot slots + 128 scratch x 3.19 MiB (16.73 GiB VRAM), pinned RAM 30.48 GiB, ..."
-    "ncx_pool": re.compile(r"\[ncx\] experts: POOL \d+ .*?\(([\d.]+) GiB VRAM\)(?:, pinned RAM ([\d.]+) GiB)?"),
+    # "elastic VMM": with a growing context cache or, since 0.2.47, with the picture reader on the card
+    "ncx_pool": re.compile(r"\[ncx\] experts: POOL \d+ .*?\(([\d.]+) GiB VRAM(?:, elastic VMM)?\)(?:, pinned RAM ([\d.]+) GiB)?"),
+    # The same on two cards (0.2.47, seen): "[ncx] experts: PEER EP-2 (host-staged), GPU0 8.49 GiB (37.7% of bytes, ...) + GPU1 14.04 GiB; ...";
+    # not all in VRAM (from its source): "... PEER-POOL (..), GPU1 14.04 GiB (N experts) + GPU0 POOL 9.10 GiB (...) + pinned RAM 8.00 GiB + ..."
+    "ncx_peer": re.compile(r"\[ncx\] experts: PEER EP-2 .*?GPU0 ([\d.]+) GiB .*?\+ GPU\d+ ([\d.]+) GiB"),
+    "ncx_peer_pool": re.compile(r"\[ncx\] experts: PEER-POOL .*?GPU\d+ ([\d.]+) GiB .*?\+ GPU0 POOL ([\d.]+) GiB .*?\+ pinned RAM ([\d.]+) GiB"),
     # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
     # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
     "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
@@ -126,6 +131,9 @@ def parse(lines: list[str]) -> dict:
                 out["vram_experts_gib"] = float(m.group(1))
                 if m.group(2):
                     out["ram_experts_gib"] = float(m.group(2))
+            elif key in ("ncx_peer", "ncx_peer_pool"):
+                out["vram_experts_gib"] = round(float(m.group(1)) + float(m.group(2)), 2)
+                out["ram_experts_gib"] = float(m.group(3)) if key == "ncx_peer_pool" else 0.0
             elif key == "ling_tiers":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = float(m.group(2))

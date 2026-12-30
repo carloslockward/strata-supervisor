@@ -3,6 +3,25 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.2.1] - 2026-12-30
+
+Built on Strata `0.2.47`.
+
+- [BUG] Fixed an issue where Hy4.1-Flash GGUF builds on two NVIDIA cards failed to start.
+- [BUG] Fixed an issue where NemoChonk-Nano-95B-A7B on two NVIDIA cards used only the main card.
+- [BUG] Fixed an issue where Qwen4-35B-A3B on AMD cards with growing context cache and pictures off could load too few experts.
+- [BUG] Fixed an issue where some Advanced engine settings, such as RAM budget or expert VRAM, were ignored at launch.
+- [BUG] Fixed an issue where Hy4.1-Flash GGUF memory figures did not show the expert VRAM limit.
+- [BUG] Fixed an issue where NemoChonk memory figures were missing when the picture reader was on the card or growing context cache was used.
+- [BUG] Fixed an issue where the download size in settings did not update when picture, drafter, or table choices changed.
+- [NEW] Hy4.1-Flash GSQ-RCO builds now have an Engram table setting, with BF16 or IQ4_NL.
+- [NEW] The IQ4_NL Engram table saves about 91 GB of download and SSD space.
+- [NEW] NemoChonk-Nano-95B-A7B settings now include context cache format choices.
+- [NEW] The dashboard and model memory view show experts held by a second NemoChonk helper card.
+- [NEW] Qwen4-35B-A3B parked conversations are shown on the dashboard and Models page, with file count, size, and a delete button.
+- [NEW] The dashboard shows a warning when Strata starts a model without an Advanced setting it did not accept.
+- [NEW] The picture reader hint says it uses VRAM only while reading a picture.
+
 ## [v1.2.0.1] - 2026-12-30
 
 Built on Strata `0.2.46`. Fork build of upstream v1.2.0 with on-demand loading.
