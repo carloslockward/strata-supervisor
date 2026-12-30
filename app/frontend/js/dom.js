@@ -215,6 +215,20 @@ export function field(label, input, explain) {
   return el("label", { class: "f" }, el("b", {}, label), input, explain ? el("i", {}, explain) : null);
 }
 
+/** Whether a text fits what is typed in a search field: every word is in it, in any order and case. */
+export function textMatches(text, query) {
+  const lower = text.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => lower.includes(word));
+}
+
+/** The search field in the head of a list. `onquery` gets the trimmed text at every change; Esc empties it.
+ * What is typed stays while the page patches itself (patch() leaves a field's value alone). */
+export function searchField(onquery, hint = "Search name or model") {
+  return el("input", { type: "search", class: "search", placeholder: hint, "aria-label": hint,
+    autocomplete: "off", spellcheck: "false", oninput: (e) => onquery(e.target.value.trim()),
+    onkeydown: (e) => { if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.target.value = ""; onquery(""); } } });
+}
+
 export function facts(rows) {
   return el("dl", { class: "facts" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v instanceof Node ? v : String(v))]));
 }

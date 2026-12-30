@@ -143,6 +143,7 @@ details.card[open] > summary .caret { transform: rotate(90deg); }
 .queue-progress { margin-top: 10px; }
 select.move-to { font-size: 12px; padding: 3px 6px; max-width: 130px; }
 .card-head .link.on { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.card-head .list-tools { flex-basis: 100%; text-align: right; }   /* a line of its own under the page's buttons */
 .card-head .bar-sep { margin: 0 10px; }
 /* "+ New group" at the end of the list, drawn like a group heading but grey (user, 2026-12-15) */
 .rows > .group-head.add-group { color: var(--muted); }
@@ -153,6 +154,7 @@ select.move-to { font-size: 12px; padding: 3px 6px; max-width: 130px; }
 .affected { margin: 2px 0 0; padding-left: 20px; }
 .affected li { margin: 1px 0; }
 .rows > .group-head { cursor: pointer; }
+.rows > .group-head.static { cursor: default; }
 .rows > .group-head .caret { color: var(--muted); display: inline-flex; align-self: center; transition: transform .15s; }
 .rows > .group-head.open .caret { transform: rotate(90deg); }
 .rows > .group-head .mono { font-weight: 400; font-size: 12px; }
@@ -268,6 +270,7 @@ label.f > b { font-weight: 600; font-size: 13px; }
 label.f > i { font-style: normal; color: var(--muted); font-size: 12px; }
 input, select, textarea { width: 100%; min-width: 0; font: inherit; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--text); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.card-head input.search { width: 220px; padding: 5px 10px; font-size: 13px; }
 input:read-only:not([type=number]) { opacity: .7; }
 input.mono, textarea.mono { font-family: var(--mono); font-size: 13px; }
 .invalid, input.invalid:focus, select.invalid:focus, textarea.invalid:focus { border-color: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent); }
@@ -329,6 +332,12 @@ button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
 
 /* test chat (config page, Chat tab) */
 .chat { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 10px; }
+/* how full the context is, beside "New chat": a ring filled to --pct (js/pages/chat.js, renderRing) */
+.ctx-ring { --ring: var(--ok); width: 22px; height: 22px; flex: none; border-radius: 50%; cursor: help;
+  background: conic-gradient(var(--ring) calc(var(--pct, 0) * 1%), var(--line) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); }
+.ctx-ring.warn { --ring: #eab308; }   /* --warn is a brown orange in the light theme */
+ .ctx-ring.bad { --ring: var(--bad); }
 .msg { padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; display: grid; gap: 6px; max-width: 85%; }
 .msg.user { align-self: flex-end; background: var(--accent-bg); }
 .msg.bot { align-self: flex-start; background: var(--field); border: 1px solid var(--line); }
