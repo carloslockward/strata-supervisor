@@ -4,6 +4,8 @@ by Strata's wording, so ours never shows once Strata stops writing that line."""
 
 from __future__ import annotations
 
+import re
+
 from .model_config import HY4, QWEN4
 
 # Warnings of `strata launch` that are wrong for Hy4.1-Flash. Strata 0.2.43 (settings.py): two from Hy4.0. hy4_flash.py config() gives the engine
@@ -21,6 +23,27 @@ HY41_LINES = (
 HIP_GROW_LINE = "hipMemCreate failed: out of memory"
 HIP_GROW_NOTE = ("This can be a fault in Strata's AMD engine and not a full card. What helps then: open this config's Settings, "
                  "section “Advanced”, set “Growing context cache” to “off”, save and load again.")
+
+# Since Strata 0.2.47 (settings.py unknown_set_flag_note()): a --set name the engine's --help does not list is left out, and the
+# model starts without it.
+DROPPED = re.compile(r"This engine does not list --\S+, so --set (\S+) was dropped")
+
+
+def dropped_line(line: str) -> str | None:
+    """Strata's sentence about a setting it left out, without the mark in front of it; None for every other line."""
+    found = DROPPED.search(line)
+    return line[found.start():].strip() if found else None
+
+
+def dropped_note(line: str, extra_set: list[str], version: str) -> str:
+    """The supervisor's words for a dropped_line(): did the person type the setting under Advanced, or did the form set it?"""
+    found = DROPPED.search(line)
+    name = found.group(1) if found else ""
+    if name in {e.partition("=")[0].replace("_", "-") for e in extra_set}:
+        return (f'Strata did not accept the setting "{name}" and started the model without it. You entered it in this config\'s Settings, '
+                'section "Advanced", field "Engine settings". Check the spelling there. If it is right, this version of Strata does '
+                "not support it for this model.")
+    return f'This comes from Strata {version} and not from your settings. Strata ignores the setting "{name}" and started the model without it.'
 
 
 def explain(line: str, family: str, kv_grow: str = "") -> str | None:

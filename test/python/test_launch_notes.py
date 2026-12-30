@@ -87,6 +87,34 @@ class LaunchNotesTest(unittest.TestCase):
                 launcher.unload()
             self.assertEqual(sum(OURS in str(c) for c in log.call_args_list), 2)
 
+    def test_dropped_setting_is_shown_until_the_unload(self) -> None:
+        said = "This engine does not list --exprt-vram, so --set exprt-vram was dropped and the launch continues without it."
+        env = {"FAKE_STRATA_STATE": str(self.root / "fake-state"), "FAKE_LAUNCH_SECONDS": "0.1", "FAKE_LAUNCH_SAYS": f"[!] {said}",
+               "SUPERVISOR_STRATA_VERSION": "0.2.47"}
+        with mock.patch.dict(os.environ, env):
+            (self.root / "config").mkdir()
+            report = Report(backend="cuda", engine_usable=True, port=1, ui_port=2, api_key="k" * 24)
+            launcher = Launcher(FAKE, port=1, data_dir=self.root / "Strata-data", api_key=report.api_key)
+            app = api.AppState(report=report, launcher=launcher, placeholder=Placeholder(0, host="127.0.0.1"),
+                               store=model_config.ConfigStore(self.root / "config", Owner(os.getuid(), os.getgid()), (self.root,)),
+                               gpu_source=None, strata_bin=FAKE, python_bin=Path(sys.executable),
+                               engine_log_dir=self.root / "logs", strata_models_dir=self.models)
+            (self.root / "config" / "m1.toml").write_text('model = "Q2_0"\nextra_set = ["exprt-vram=12"]\n')
+            app.load("m1")
+            deadline = time.monotonic() + 10
+            while launcher.launch_running() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.1)
+            shown = app._model_state()["dropped"]
+            self.assertEqual(len(shown), 1)   # Strata writes the line twice
+            self.assertEqual(shown[0]["strata"], f"Strata info: {said}")
+            self.assertIn('field "Engine settings"', shown[0]["note"])
+            launcher.unload()
+            self.assertEqual(app._model_state()["dropped"], [])
+        note = launch_notes.dropped_note(said.replace("exprt-vram", "gpus"), [], "0.2.47")   # one the form sets itself
+        self.assertIn("comes from Strata 0.2.47 and not from your settings", note)
+        self.assertIsNone(launch_notes.dropped_line("Strata is serving."))
+
 
 if __name__ == "__main__":
     unittest.main()

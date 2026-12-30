@@ -266,7 +266,7 @@ class SidecarFamiliesTest(unittest.TestCase):
 
 class NemoChonkTest(unittest.TestCase):
     """Mistral 5 NemoChonk-Nano-95B-A7B (Strata 0.2.35): its own engine and .strata files, the DMTP5 drafter switched
-    with --mtp on|off, --effort shared with Qwen4, one request at a time, no tier and no KV format for its own builds."""
+    with --mtp on|off, --effort shared with Qwen4, one request at a time, no tier; KV formats of its own since Strata 0.2.47."""
 
     def test_flags(self) -> None:
         flags = mc.to_flags(cfg(model="Compact", family="nemochonk", context="128k", kv="int8", vision="on", mtp="on",
@@ -300,9 +300,10 @@ class NemoChonkTest(unittest.TestCase):
             cfg(model="Ultra", family="nemochonk", tier="A")          # Ling's tier: the .strata builds plan their own
         with self.assertRaises(mc.ConfigError):
             cfg(model="Ultra", family="nemochonk", ple="q8")
-        # its KV formats are accepted (a community GGUF takes them) and passed on
-        flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", kv="q8_0"))
-        self.assertEqual(flags[flags.index("--kv") + 1], "q8_0")
+        for kv in ("bf16", "q8_0", "q4_0", "fp8"):   # Strata 0.2.47 passes them on for its own builds
+            flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", kv=kv))
+            self.assertEqual(flags[flags.index("--kv") + 1], kv)
+            self.assertEqual("--kv" in mc.setup_flags(cfg(model="Ultra", family="nemochonk", kv=kv)), kv != "fp8")
 
     def test_effort_shared_with_qwen4(self) -> None:
         self.assertIn('effort = "low"', mc.dumps(cfg(model="Ultra", family="nemochonk", effort="low")))
@@ -824,6 +825,8 @@ def drafts_here(backend, card=None, unified=False):
     return backend == "hip" and card["name"] == "Radeon RX 7900 XTX"
 def experts_gib(build):
     return 33.0
+def launch_plan(build, gpus, ram_gib, *, backend="cuda", ctx=131072):
+    return {"args": ["--ctx", str(ctx)] + (["--peer-device", "1"] if ctx <= 65536 else [])}
 def embd_ram_gib(build=None):
     return 1.5
 """

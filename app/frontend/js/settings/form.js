@@ -21,6 +21,8 @@ import { memorySection } from "./memory.js";
 import { advancedSection } from "./advanced.js";
 import { formChecks } from "./checks.js";
 
+const takesEngram = (row) => Boolean(row && row.hy41 && row.option_files && row.option_files.iq4_nl);
+
 export function settingsForm(body, name, entry) {
   const status = state.status;
   const cfg = { ...DEFAULTS, ...((entry && entry.config) || {}) };
@@ -71,7 +73,7 @@ export function settingsForm(body, name, entry) {
     // can be chosen and Strata's line about it (0.2.33), which can differ between builds.
     const key = `${engine.id}|${row && row.family}|${row && row.reads_pictures}|${row && row.parallel_max}|${row && (row.ple_choices || []).join(",")}`
       + `|${row && row.dflash2}|${row && row.dflash2_note}|${row && row.dflash2_hint}`
-      + `|${row && (row.effort_levels || []).join(",")}`;
+      + `|${row && (row.effort_levels || []).join(",")}|${takesEngram(row)}`;
     if (key === syncedKey) return;
     syncedKey = key;
     ctx.row = row;
@@ -82,6 +84,7 @@ export function settingsForm(body, name, entry) {
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== engine.id);
     syncPle(row);
     syncEffort(row);
+    syncEngram(row);
     ctx.cards.sync();
   };
 
@@ -114,6 +117,14 @@ export function settingsForm(body, name, entry) {
     for (const o of effort.options) if (o.value) o.hidden = o.disabled = !known(o.value) && o.value !== effort.value;
     effort.closest("label").querySelector("i").textContent = effort.value && !known(effort.value)
       ? "this build knows only off and high; Strata takes high" : EFFORT_HINT;
+  }
+
+  /** Hy4.1-Flash's Engram table: a choice of the GSQ-RCO builds only (Strata 0.2.47); emptied and hidden for the others. */
+  function syncEngram(row) {
+    const engram = (ctx.familyControls.hy41 || {}).hy4_engram;
+    if (!engram || ctx.engine.id !== "hy41") return;
+    engram.closest("label").classList.toggle("hidden", !takesEngram(row));
+    if (!takesEngram(row)) engram.value = "";
   }
 
   /** The settings as the form shows them now, as /api/models/<name> takes them. */
@@ -177,6 +188,7 @@ export function settingsForm(body, name, entry) {
   if (pleControl) pleControl.addEventListener("change", () => syncPle(ctx.row));
   ctx.familyControls.hy41.effort.addEventListener("change", () => syncEffort(ctx.row));
   ctx.memory.wire();
+  form.addEventListener("change", () => ctx.model.renderChosen());   // the download size follows every choice (pictures, drafter, tables)
   for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
   ctx.model.start();
   ctx.model.renderSource();

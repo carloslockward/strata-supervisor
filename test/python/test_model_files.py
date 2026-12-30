@@ -74,14 +74,25 @@ class ModelFilesTest(unittest.TestCase):
         # Hy4.1-Flash (Strata 0.2.45): the engine's parked conversations, an entry of its own beside the models
         folder = self.data / "sessions" / "hy4-flash"
         folder.mkdir(parents=True)
-        self.assertIsNone(model_files.listing(self.data, self.own)["parked"])
+        self.assertEqual(model_files.listing(self.data, self.own)["parked"], [])
         (folder / "a.stpark").write_bytes(b"x" * 70)
-        entry = model_files.listing(self.data, self.own)["parked"]
+        # Qwen4 (0.2.47): only the fp-* folders are kept; the others belong to a running or ended Flash-Next engine
+        spill = self.data / "conversation-spill"
+        (spill / "77-0123456789abcdef").mkdir(parents=True)
+        (spill / "77-0123456789abcdef" / "1.conv").write_bytes(b"x")
+        entry, = model_files.listing(self.data, self.own)["parked"]
         self.assertEqual((entry["name"], entry["files"], entry["size_bytes"]), ("sessions/hy4-flash", 1, 70))
+        (spill / "fp-00ff").mkdir()
+        (spill / "fp-00ff" / "1.conv").write_bytes(b"x" * 30)
+        (spill / "fp-00ff" / ".lock").write_bytes(b"")
+        q4 = model_files.listing(self.data, self.own)["parked"][1]
+        self.assertEqual((q4["family"], q4["files"]), ("qwen4-35b-a3b", 1))
+        model_files.delete(q4["path"], self.data, self.own)
+        self.assertFalse(spill.exists())
         self.assertEqual(model_files.delete(entry["path"], self.data, self.own)["freed_bytes"], 70)
         self.assertFalse(folder.exists())
         self.assertTrue((self.data / "models" / "mmproj.gguf").exists())
-        self.assertIsNone(model_files.listing(self.data, self.own)["parked"])
+        self.assertEqual(model_files.listing(self.data, self.own)["parked"], [])
 
     def test_delete_file_takes_its_mark(self) -> None:
         model_files.delete(str(self.data / "models" / "mmproj.gguf"), self.data, self.own)
