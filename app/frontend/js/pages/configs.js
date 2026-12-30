@@ -3,6 +3,7 @@ import { state } from "../state.js";
 import { el, icon, go, badge, banner, cardHead, meter, patch, patchElement } from "../dom.js";
 import { titleOf, ramModeLabel, catalogRow } from "../catalog.js";
 import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, offeredBadge, loadButton, taggedLine, unloadActive } from "../model-state.js";
+import { downloadButton } from "./downloads.js";
 import { setCrumb, showView } from "../shell.js";
 
 export function configsPage() {
@@ -27,6 +28,7 @@ export function configsPage() {
       picturesBadge(c.config),
       stateBadge(st),
       el("button", { class: "icon", title: "Open", onclick: (e) => { e.stopPropagation(); go(`#/configs/${c.name}`); } }, icon("open")),
+      downloadButton(c.name, false),
       loadButton(c.name, false));
   }
 

@@ -103,6 +103,7 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         supervisor_error(f"The web UI cannot listen on port {report.ui_port} ({exc}). Set UI_PORT to a free port.")
         placeholder.release()
         return 1
+    threading.Thread(target=app.downloads.run_forever, daemon=True).start()
     threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
     # Container ports: which host ports Docker maps to them is not visible from inside (USER-GUIDE, "One port or two").
     log("[i]", f"Port {report.ui_port}: web UI, and the API under /v1, passed on to Strata on port {report.port} "

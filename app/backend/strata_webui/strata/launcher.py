@@ -163,7 +163,8 @@ class _Launch:
     started: float
     exit_code: int | None = None
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
-    what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
+    what: str = "setup"        # install runs only: "setup", "revision" or "download" (install()), "tier" (tier_update())
+    cancelled: bool = False    # install runs only: ended by cancel_install(), so its exit code is no error
     progress: dict | None = None   # tier_update(): Strata's last figures (install_state())
     after: Callable[[], None] | None = None   # install(): run when setup has ended; the run counts as running until then
     settled: bool = False
@@ -316,7 +317,7 @@ class Launcher:
             if self.launch_running():
                 raise LaunchError(f"{self._launch.name} is still loading.")
             if self.install_running():
-                raise LaunchError("Strata's setup is updating model files. Wait until it has finished.")
+                raise LaunchError("Strata is downloading model files. Wait until it has finished, or cancel it on the Downloads page.")
             if self._active is not None:
                 current = self.status(self._active)
                 if not current.unloaded:
@@ -376,16 +377,19 @@ class Launcher:
 
     def install_running(self) -> bool:
         install = self._install
-        return install is not None and (install.process.poll() is None or (install.after is not None and not install.settled))
+        return install is not None and not install.settled   # until its error and `after` are done with, too
 
     def install(self, label: str, family: str, model: str, vision: bool, *, what: str = "setup",
-                before: Callable[[], None] | None = None, after: Callable[[], None] | None = None) -> None:
+                before: Callable[[], None] | None = None, after: Callable[[], None] | None = None,
+                flags: list[str] | None = None) -> None:
         """Run Strata's setup again for one installed model, in the background. That is how Strata gets a newer file
         of a model ("re-run setup for it", strata_cli/launch/screens.py): setup checks the files under their current
-        names and downloads what is missing (inkling_family.files_of). Only while nothing is loaded, loading or
-        unloading; a load waits for it in turn.
+        names and downloads what is missing (inkling_family.files_of). A first download is the same call (`what`
+        "download", with the config's own `flags`, model_config.setup_flags()). Not while a model is loading or
+        unloading. A loaded model goes on (setup.py credit_running_strata_vram() reckons with one, Strata 0.2.46);
+        whether this run may touch its files is the queue's question (web/downloads.py), asked again in `before`.
 
-        `before` runs once nothing else can start any more, `after` when setup has ended, however it ended (or could not
+        `before` runs once nothing else can start any more and may refuse with a LaunchError, `after` when setup has ended, however it ended (or could not
         start): the newer file of the same name (api._update_revision()).
 
         Not `strata install`: in Strata's Docker image (0.2.24) it looks for setup.py in STRATA_INSTALL_DIR
@@ -394,18 +398,15 @@ class Launcher:
         Terminal folder, `--yes --no-start`). Checked after every Strata update whether `strata install` works in the
         image (IMPLEMENTATION.md, section 15); then this goes back to `strata install`."""
         with self._lock:
-            if self._busy or self.launch_running() or self._active is not None:
-                raise LaunchError("A model is loaded or loading. Unload it first.")
-            if self.install_running():
-                raise LaunchError("Strata's setup is already updating model files.")
+            self._check_install_free()
             terminal = self._setup_py.parent
-            args = self._setup_args(["--family", family, "--model", model, "--vision", "yes" if vision else "no"])
+            args = self._setup_args(flags or ["--family", family, "--model", model, "--vision", "yes" if vision else "no"])
             extra, unset = self._setup_env()
             env = {**{k: v for k, v in self._env.items() if k not in unset}, **extra}
             self._install_output = deque(maxlen=OUTPUT_LINES)
             # Strata's setup is part of what a launch does too, so the Logs page shows it in the launch output
             self._output = self._install_output
-            self._output_label = f"update of {label}"
+            self._output_label = f"{'download' if what == 'download' else 'update'} of {label}"
             try:
                 if before:
                     before()
@@ -419,17 +420,32 @@ class Launcher:
             self._install = install
         threading.Thread(target=self._follow, args=(install, self._install_output, "Strata's setup"), daemon=True).start()
 
-    def tier_update(self, label: str, family: str, model: str) -> None:
+    def _check_install_free(self) -> None:
+        if self._busy or self.launch_running():
+            raise LaunchError("A model is loading or unloading. Wait until it has finished.")
+        if self.install_running():
+            raise LaunchError("Strata is already downloading model files.")
+
+    def cancel_install(self, int_wait_s: float = CANCEL_INT_WAIT_S, term_wait_s: float = CANCEL_TERM_WAIT_S) -> None:
+        """End a running install() or tier_update(). Blocks until it has ended. The finished pieces stay, so the next
+        run goes on there. Setup runs its tools as children, so the signals go to its whole process group."""
+        install = self._install
+        if install is None or install.process.poll() is not None:
+            return
+        install.cancelled = True
+        _end_group(install.process, int_wait_s, term_wait_s)
+
+    def tier_update(self, label: str, family: str, model: str, before: Callable[[], None] | None = None) -> None:
         """Update an installed Qwen4-35B-A3B Compact or Balanced from the .strata v2 file to v3, in the background:
         Strata's `strata models update <model> --output jsonl` (strata_cli/tier_update_cmd.py, Strata 0.2.30), the
         same code as the desktop app's Update button. It installs a newer Qwen4 engine first when one is needed,
         downloads v3 beside v2, checks it and swaps it in; v2 is deleted last. Running setup again does not do this
-        (Strata keeps an installed v2 as it is). Same rules as install(): only while nothing is loaded."""
+        (Strata keeps an installed v2 as it is). Same rules as install(); Strata itself refuses while the loaded
+        model reads this file (qwen4_update.running_model_uses())."""
         with self._lock:
-            if self._busy or self.launch_running() or self._active is not None:
-                raise LaunchError("A model is loaded or loading. Unload it first.")
-            if self.install_running():
-                raise LaunchError("Strata's setup is already updating model files.")
+            self._check_install_free()
+            if before:
+                before()
             args = [self._strata, "models", "update", model, "--output", "jsonl"]
             env = dict(self._env)
             env.pop("STRATA_LAUNCH_KEY", None)
@@ -448,6 +464,12 @@ class Launcher:
     def _follow_tier_update(self, launch: _Launch, out: deque) -> None:
         """Turn the JSON lines of `strata models update` into log lines; its result decides the error. It ends with
         exit code 0 also when it failed: then the result has updated false and Strata's note."""
+        try:
+            self._read_tier_update(launch, out)
+        finally:
+            launch.settled = True
+
+    def _read_tier_update(self, launch: _Launch, out: deque) -> None:
         command = "strata models update"
         done_key = "updated"
         assert launch.process.stdout is not None
@@ -486,7 +508,9 @@ class Launcher:
                     out.append(line)
         launch.exit_code = launch.process.wait()
         out.append(f"[{command} ended with exit code {launch.exit_code}]")
-        if result is not None and not result.get(done_key) and result.get("needed", True) is not False:
+        if launch.cancelled:
+            launch.exit_code = launch.exit_code or 130
+        elif result is not None and not result.get(done_key) and result.get("needed", True) is not False:
             launch.error = str(result.get("note") or "") or f"`{command}` did not finish; the log says more."
             launch.exit_code = launch.exit_code or 1   # the page tells a finished update by exit code 0
         elif launch.exit_code:
@@ -499,9 +523,9 @@ class Launcher:
         """The last update run: what it updates, whether it runs, Strata's message when it failed, its last lines."""
         install = self._install
         if install is None:
-            return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": [], "what": None}
+            return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": [], "what": None, "cancelled": False}
         return {"label": install.name, "started": install.started, "running": self.install_running(), "exit_code": install.exit_code,
-                "error": install.error, "lines": list(self._install_output)[-40:], "what": install.what,
+                "error": install.error, "cancelled": install.cancelled, "lines": list(self._install_output)[-40:], "what": install.what,
                 "progress": install.progress if install.what == "tier" else setup_progress(list(self._install_output)[-20:])}
 
     def _follow(self, launch: _Launch, out: deque | None = None, what: str = "strata launch") -> None:
@@ -522,13 +546,14 @@ class Launcher:
                     out.append(note)
         launch.exit_code = launch.process.wait()
         out.append(f"[{what} ended with exit code {launch.exit_code}]")
-        if launch.exit_code and not self._busy:   # an unload cancels with SIGINT: no error then
+        # an unload cancels a launch with SIGINT, cancel_install() a setup: no error then
+        if launch.exit_code and not launch.cancelled and not (self._busy and launch is self._launch):
             launch.error = failure_message(list(out), launch.exit_code, what)
-        if launch.after:
-            try:
+        try:
+            if launch.after:
                 launch.after()
-            finally:
-                launch.settled = True
+        finally:
+            launch.settled = True
 
     def tick(self) -> None:
         """Called about once a second: take the API port back when nothing serves on it any more.
@@ -584,22 +609,7 @@ class Launcher:
             # stays reserved while the group has members, so this cannot hit an unrelated process.
             _signal_group(group, signal.SIGKILL)
             return
-        for sig, wait_s in ((signal.SIGINT, int_wait_s), (signal.SIGTERM, term_wait_s)):
-            if not _signal_group(group, sig):
-                return
-            try:
-                launch.process.wait(timeout=wait_s)
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        else:
-            _signal_group(group, signal.SIGKILL)
-            try:
-                launch.process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
-        # The launch may have ended while a child (setup.py) still runs in its group.
-        _signal_group(group, signal.SIGKILL)
+        _end_group(launch.process, int_wait_s, term_wait_s)
 
     # ---- container stop
 
@@ -616,6 +626,27 @@ class Launcher:
             return
         remaining = budget_s - (self._clock() - start)
         self._runner([self._strata, "launch", "--stop", "--preset", name], max(remaining, SHUTDOWN_MIN_STOP_S))
+
+
+def _end_group(process: subprocess.Popen, int_wait_s: float, term_wait_s: float) -> None:
+    """End a process started with start_new_session and everything in its group: SIGINT, SIGTERM, then SIGKILL."""
+    group = process.pid
+    for sig, wait_s in ((signal.SIGINT, int_wait_s), (signal.SIGTERM, term_wait_s)):
+        if not _signal_group(group, sig):
+            return
+        try:
+            process.wait(timeout=wait_s)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    else:
+        _signal_group(group, signal.SIGKILL)
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+    # The process may have ended while a child (setup.py) still runs in its group.
+    _signal_group(group, signal.SIGKILL)
 
 
 def _signal_group(group: int, sig: signal.Signals) -> bool:

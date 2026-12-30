@@ -31,6 +31,8 @@ MAX_REQUEST_BODY = 256 * 1024
 
 NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete|rename))?")
 
+DOWNLOAD_ROUTE = re.compile(r"/api/downloads/(add|move|remove|hold|cancel|retry|pause|clear)")
+
 LOG_ROUTE = re.compile(r"/api/logs/([^/]+)")
 # The page's modules (app/frontend/js): lowercase names and folders only, so no "..", no hidden file, nothing but .js.
 JS_ROUTE = re.compile(r"/js/((?:[a-z0-9-]+/)*[a-z0-9-]+\.js)")
@@ -228,6 +230,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/model-files/delete":
                 self._send_json(200, app.delete_model_file(body))
+                return
+            match = DOWNLOAD_ROUTE.fullmatch(path)
+            if match:
+                action = match.group(1)
+                self._send_json(200, app.add_download(body) if action == "add" else app.change_downloads(action, body))
                 return
             if path == "/api/dashboard-groups":
                 self._send_json(200, app.save_dashboard_groups(body))

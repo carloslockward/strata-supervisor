@@ -38,6 +38,8 @@ project.*
 - **RAM mode per model**: all experts in RAM, only what no card holds, a RAM budget, or straight
   from the model files. The budget respects the container's RAM limit.
 - **Plan and Check download** ask Strata what a load would need, without changing anything.
+- **Downloads page**: fetch models without loading them, also while another one is loaded; a queue you can reorder and
+  pause, with updates of model files in it.
 - **Models page**: Strata's downloads and your own GGUF folders with size and the configs using
   them; delete with confirmation. Models that keep all builds in one folder get a heading of their own with
   one row per build and the files the builds share below it; an unfinished download is one entry.
