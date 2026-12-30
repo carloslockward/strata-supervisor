@@ -154,8 +154,37 @@ class LauncherTest(LauncherTestBase):
         time.sleep(0.3)
         self.assertEqual(ctl.install_state()["error"], "The download did not check out.")
         ctl.start("m1", [])
-        with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
+        with self.assertRaisesRegex(launcher.LaunchError, "loading or unloading"):
             ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+
+    def test_install_beside_a_loaded_model(self) -> None:
+        ctl = self.make()
+        ctl.start("m1", [])
+        while ctl.launch_running():
+            time.sleep(0.02)
+
+        def refuse() -> None:
+            raise launcher.LaunchError("m1 uses it")
+        with self.assertRaisesRegex(launcher.LaunchError, "m1 uses it"):
+            ctl.install("x/a", "inkling-2-mini", "SQ-20", False, before=refuse)
+        self.assertFalse(ctl.install_running())
+        ctl.install("dl", "inkling-2-mini", "SQ-20", False, what="download", flags=["--family", "f", "--model", "m"])
+        self.wait_install_done(ctl)
+        self.assertEqual(ctl.install_state()["exit_code"], 0)
+        self.assertEqual((ctl.active, ctl.status("m1").state), ("m1", "ready"))
+        call = next(c for c in self.calls() if "--no-start" in c["args"])
+        self.assertEqual(call["args"][:6], ["--yes", "--no-start", "--family", "f", "--model", "m"])
+
+    def test_cancel_install_is_no_error(self) -> None:
+        ctl = self.make(FAKE_INSTALL_SECONDS="30")
+        ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+        time.sleep(0.3)
+        started = time.monotonic()
+        ctl.cancel_install()
+        self.wait_install_done(ctl)
+        self.assertLess(time.monotonic() - started, 5)
+        state = ctl.install_state()
+        self.assertEqual((state["running"], state["cancelled"], state["error"]), (False, True, None))
 
     def wait_install_done(self, ctl: launcher.Launcher) -> None:
         deadline = time.monotonic() + 10
@@ -186,7 +215,7 @@ class LauncherTest(LauncherTestBase):
         self.assertEqual(state["error"], "There is not enough free space for the v3 file.")
         self.assertEqual(state["exit_code"], 1)   # the command itself ends with 0
         ctl.start("m1", [])
-        with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
+        with self.assertRaisesRegex(launcher.LaunchError, "loading or unloading"):
             ctl.tier_update("x/a", "qwen4-35b-a3b", "Balanced")
 
     def test_setup_progress(self) -> None:

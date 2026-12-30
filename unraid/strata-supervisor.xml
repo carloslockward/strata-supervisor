@@ -22,7 +22,27 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.11&#xD;
+  <Changes>### v1.2.0&#xD;
+- [BUG] Fixed an issue where turning off growing context cache for Qwen4 on AMD cards did not take effect.&#xD;
+- [BUG] Fixed an issue where the chat view jumped while answers streamed or pictures loaded.&#xD;
+- [BUG] Fixed an issue where Inkling-2-Mini SQ-20 files were not recognized as belonging to their build.&#xD;
+- [NEW] Added a Downloads page for model downloads and file updates.&#xD;
+- [NEW] Model files can now be downloaded without loading the model.&#xD;
+- [NEW] Downloads and updates can be queued, moved, paused, cancelled, retried, and removed.&#xD;
+- [NEW] Cancelling a download can delete what was downloaded or keep it for the next try.&#xD;
+- [NEW] The download queue warns when the data disk does not have enough free space.&#xD;
+- [NEW] A download or update can wait until the loaded model is unloaded when it would touch the same files.&#xD;
+- [NEW] The sidebar, top bar, dashboard, Models page, and config pages show download and update progress.&#xD;
+- [NEW] The Models page can search by model, file, or config.&#xD;
+- [NEW] The Models page marks builds whose download was left unfinished.&#xD;
+- [NEW] Qwen4 Unsloth builds now show when a newer published file is available.&#xD;
+- [NEW] Updating a Qwen4 Unsloth file keeps the old file working until the new one is checked, and restores it if the update is interrupted.&#xD;
+- [NEW] The Model configs page now uses the same groups, search, folding, and drag-and-drop as the dashboard.&#xD;
+- [NEW] The chat shows how full the context is with a ring beside New chat.&#xD;
+- [NEW] Qwen4 launch errors on AMD cards now explain that growing context cache may be the cause.&#xD;
+- Built on Strata 0.2.46.&#xD;
+&#xD;
+### v1.1.11&#xD;
 - [BUG] Fixed an issue where Hy4.1-Flash launch output said thinking effort was only for Qwen4.&#xD;
 - [BUG] Fixed an issue where Qwen4 context cache settings did not take effect.&#xD;
 - [BUG] Fixed an issue where Hy4.1-Flash with two cards used the faster card as the helper and left the main card holding only experts.&#xD;

@@ -3,13 +3,14 @@
 import { state, onRefresh, onRedraw } from "./state.js";
 import { api, refreshModels } from "./api.js";
 import { $, ICONS, go } from "./dom.js";
-import { trackDownload } from "./model-state.js";
+import { downloadEnded, trackDownload } from "./model-state.js";
 import { navAction, renderShell, prepareOfflineIcon, isTabOffline, setTabOffline, showUnreachable } from "./shell.js";
 import { renderVersions } from "./changelog.js";
 import { dashboardPage } from "./pages/dashboard.js";
 import { configsPage } from "./pages/configs.js";
 import { configPage } from "./pages/config.js";
 import { modelFilesPage } from "./pages/model-files.js";
+import { downloadsPage } from "./pages/downloads.js";
 import { logsPage } from "./pages/logs.js";
 import { hardwarePage } from "./pages/hardware.js";
 import { newConfigPage } from "./settings/form.js";
@@ -45,6 +46,7 @@ async function route() {
   }
   if (parts[0] === "configs" && parts[1]) state.view = configPage(decodeURIComponent(parts[1]), parts[2]);
   else if (parts[0] === "models") state.view = modelFilesPage(parts[1] ? decodeURIComponent(parts[1]) : null);
+  else if (parts[0] === "downloads") state.view = downloadsPage();
   else if (parts[0] === "new") state.view = newConfigPage();
   else if (parts[0] === "logs") state.view = logsPage();
   else if (parts[0] === "hardware") state.view = hardwarePage();
@@ -74,7 +76,8 @@ async function tick() {
     noteIdleVram();
     trackDownload();
     state.activeLaunch = m.active && (m.launch_running || m.busy) ? (await api(`/api/logs/${m.active}`)).launch : [];
-    if (before && before !== JSON.stringify(state.status.model)) await refreshModels();
+    const ended = downloadEnded();
+    if (ended || (before && before !== JSON.stringify(state.status.model))) await refreshModels();
     renderShell();
     const view = state.view;
     if (view && view.update) view.update();

@@ -493,14 +493,17 @@ export function versionLabel(row) {
   return [edition, label === row.model && edition ? "" : label].filter(Boolean).join(" · ");
 }
 
+/** Whether a file name carries this build's version. Inkling-2-Mini's SQ-20 is "…-SQv2-20.strata" since Strata 0.2.23. */
+export const namesBuild = (file, row) => file.includes(row.model) || file.includes(row.model.replace(/^SQ-/, "SQv2-"));
+
 /**
  * The names of a build's own files (not those the builds share): the ones Strata names for it (build_files), else the
  * ones with the version in their name, and the names an older Strata wrote.
  */
 export function ownFileNames(row) {
   const named = row.build_files || [];
-  const files = named.length ? named : (row.files || []).map((x) => x.name).filter((n) => n.includes(row.model));
-  return [...files, ...(row.old_files || []).filter((n) => n.includes(row.model))];
+  const files = named.length ? named : (row.files || []).map((x) => x.name).filter((n) => namesBuild(n, row));
+  return [...files, ...(row.old_files || []).filter((n) => namesBuild(n, row))];
 }
 
 /** "Qwen3.8-Flash-Next · Fastest": a row as the lists show it. */

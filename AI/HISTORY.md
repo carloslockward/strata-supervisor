@@ -118,6 +118,45 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.46 (2026-12-30)
+
+Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23`, a short text, a
+picture (red circle, "58") described right by all, unload.
+
+| Config | Load | tok/s (text, picture) | Notes |
+| --- | --- | --- | --- |
+| Qwen4 `UD-IQ3_XXS`, file of 2026-12-04 | not timed | 87, 81 | taken without a download; answer to `17*23` not kept |
+| Qwen4 `UD-IQ3_XXS`, newer file ("v3.5") | 216 s | 187, 192 | Strata took the 3090 alone here, both cards for the older file: not a comparison of the files |
+| Qwen4 `Compact` | 145 s | 74, 81 | |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 94 s | 121, 103 | drafter on (`draft=1`) |
+| Qwen3.6 `UD-Q4_K_XL` | 157 s | 116, 116 | both cards |
+| Inkling `SQ-10` | 139 s | 68, 67 | |
+| Inkling `UD-IQ1_S` | 158 s | 71, 71 | no longer offered, still loads; answer to `17*23` not kept |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | 131 s | 152, 156 | |
+
+**The update of the Qwen4 file:** container restarted about 25 s into the download: the old file and its mark were back. Second try: Strata measured
+ModelScope as faster than Hugging Face and started anew; download, check, trunk view and pack took 11 minutes, the old file was deleted last, the mark went away.
+The update arrow of Inkling (both files, 1.2 GB) works as before. Not run there: DeepSeek, Hy4.1, Ling, NemoChonk `Compact`, the own GGUF folders.
+
+**AMD, same day:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (all its engines but Inkling's and Ling's are new: 0.1.98), container 45 GB
+(`--memory-swap -1`), files on a USB SSD, all through the web UI: load, `17*23` → `391`, a longer text, a picture (red circle, "58") described right, unload. 32K, one card.
+
+| Config | Load | tok/s (short text, long text, picture) | Notes |
+| --- | --- | --- | --- |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 53 s | 120, 127, 73 | |
+| Inkling `SQ-10` | 56 s | 145, 87, 97 | |
+| Qwen4 `UD-IQ3_XXS`, file of 2026-12-04 | 193 s | 128, 132, 142 | |
+| Qwen4 `UD-IQ3_XXS`, newer file ("v3.5") | 146 s | 262, 187, 255 | after the update by the arrow |
+| Qwen4 `Compact`, Strata's choice | – | – | does not load: "hipMemCreate failed: out of memory", Strata issue #12437 (`AI/IMPLEMENTATION.md`, "Plain words under Strata's launch output") |
+| Qwen4 `Compact`, "Growing context cache" off | 57 s | 152, 130, 139 | off sends `STRATA_HIP_VMM=0` too since this run |
+| NemoChonk `Compact` | 127 s | 85, 83, 80 | `vram_reserve_mib = 2048`; the engine caps its pinned RAM at 26.55 GiB (kernel's TTM limit), new in 0.1.98 |
+| Hy4.1 `IQ2_CH`, fresh container, twice | 243 s, 233 s | 2.5, –, – and 1.6, –, 1.6 | "swap pressure detected": 14482 and 13074 of about 16810 experts in RAM, the rest from the SSD; its sources are unchanged in 0.2.46 |
+
+**The update arrow on AMD**, with the build's run settings removed (Strata then says "not installed"): 578 s with download, check and trunk view; the new file has the
+SHA-256 Strata names, the old one is gone, the mark went away. Before this run the mark was missing in that state. Not run: DeepSeek, Ling, `UD-IQ1_S`, the own GGUF folders.
+
+**The check of `v0.2.45`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.45` on 2026-12-29, against `v0.2.44` (sources of the tag compared for the points below; eight more Hy4.1-Flash builds, two cards, thinking effort and a new picture reader for it, section 6; `--vision-tokens`, `--kv-resident`, `--kv-grow`; `apply_cards()` puts the main card first for engines without a layer split, so Qwen3.6 can use a second card; NemoChonk reads pictures on the card from 24 GB; the image sets `STRATA_NO_AUTO_UPDATE=1`, so engine hot fixes come with a new image only; catalog check: 106 models without a card, 109 → 117 with the Hy4.1 builds shown (`STRATA_HY4_GGUF_SHOW=1`), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.97; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.45").
+
 ## Section 15, loads with Strata 0.2.45 (2026-12-29)
 
 Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, `17*23` → `391`, a
@@ -172,6 +211,20 @@ container's limit of 45 GiB; the allocation stood at the limit and the load was 
 (engine 0.1.73) it planned 39.64 GiB of 42.48. With "RAM budget" 38 in the form
 (`--ram-budget-gib`) it planned 35.15 GiB ("RAM plan 37.65 of 38.00 GiB") and ran, see the table; at least 17 GB of the PC's RAM stayed free. The "ERR image" lines came
 with Ling too.
+
+## Section 7, the download queue (2026-12-30, Strata 0.2.46, 7900 XTX, container limit 45 GB)
+
+Through the web UI, with Inkling-2-Mini `SQ-10` loaded: Inkling `GSQ-RCO-IQ3_S` (11.4 GB) and Muse-Glimmer `GSQ-RCO-IQ2_XS` (11.0 GB) queued; the picture
+readers and drafters were on the disk already.
+
+- About 42 MB/s. The loaded model answered during the download (157 tokens in 1.2 s); the container used 11.1 GiB.
+- The running one paused at 1.1 GB: setup ended, the next started. "Pause queue" and "Continue queue": both kept their pieces, went on and
+  passed Strata's SHA-256 check; setup prepared both (exit code 0).
+- Both then loaded without a download ("already installed with these choices"), Inkling in 61 s with Strata's drafting probe, and answered.
+- Both deleted on the Models page; Glimmer started again and cancelled with "Delete it": 0.3 GB freed, no other file changed. A build of a family
+  with one folder leaves its small pack (18 and 9.5 MB) and Strata's run files, as with the Models page's delete before.
+
+Not run: the server (30 GB container), an update beside a loaded model, a model that reads its experts from the SSD meanwhile.
 
 ## Section 15, earlier "Last check" entries
 
