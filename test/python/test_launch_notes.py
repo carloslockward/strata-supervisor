@@ -42,22 +42,13 @@ class LaunchNotesTest(unittest.TestCase):
             self.assertIsNone(launch_notes.explain(line, "ling-3.2-air"))
         self.assertIsNone(launch_notes.explain("Strata is serving.", "hy4-flash"))
 
-    def test_qwen4_amd_memory_error(self) -> None:
-        error = ("The engine stopped while it was loading the model (exit code 1): strata: HIP virtual memory: hipMemCreate failed: "
-                 "out of memory. The card or memory ran out.")
-        self.assertIn("Growing context cache", launch_notes.explain(error, "qwen4-35b-a3b"))
-        self.assertIn("Growing context cache", launch_notes.explain(error, "qwen4-35b-a3b", "on"))
-        self.assertIsNone(launch_notes.explain(error, "qwen4-35b-a3b", "off"))      # done already: no advice
-        self.assertIsNone(launch_notes.explain(error, "nemochonk"))
-        self.assertIsNone(launch_notes.explain("CUDA out of memory. The card or memory ran out.", "qwen4-35b-a3b"))
-
     def test_note_goes_with_the_launch_error(self) -> None:
-        error = "HIP virtual memory: hipMemCreate failed: out of memory."
+        error = LINE
         launcher = Launcher(FAKE, port=1, data_dir=self.root / "Strata-data", api_key="k" * 24)
         ended = mock.Mock(poll=lambda: 6)
-        launcher._launch = mock.Mock(process=ended, error=error, explain=lambda line: launch_notes.explain(line, "qwen4-35b-a3b"))
+        launcher._launch = mock.Mock(process=ended, error=error, explain=lambda line: launch_notes.explain(line, "hy4-flash"))
         launcher._launch.name = "q4"
-        self.assertEqual(launcher.launch_note("q4"), launch_notes.HIP_GROW_NOTE)
+        self.assertEqual(launcher.launch_note("q4"), OURS)
         self.assertIsNone(launcher.launch_note("other"))
         launcher._launch.error = None
         self.assertIsNone(launcher.launch_note("q4"))

@@ -374,8 +374,8 @@ def _family_entries(folder: Path) -> list[dict]:
 
 # Hy4.1-Flash (Strata 0.2.45, hy4_flash.session_cache_dir()): the engine parks earlier conversations here, up to 32 GiB, to go
 # on with them faster. Not a model, but it takes space on the same disk; the engine starts without it (session_disk.hpp).
-# Qwen4-35B-A3B (Strata 0.2.47, serve/qwen4_kind.py conversation_spill_args(), engine conversation_spill.hpp): on one card its engine keeps
-# them too, across restarts, in fp-<model> folders of a folder it shares with Flash-Next's engine; that one's are named
+# Qwen4-35B-A3B (serve/qwen4_kind.py conversation_spill_args(), engine conversation_spill.hpp): with Strata 0.2.47 its engine kept them
+# across restarts; since 0.2.48 only when asked to (--conversation-spill-persist). What 0.2.47 left lies in fp-<model> folders of a folder it shares with Flash-Next's engine; that one's are named
 # <pid>-<nonce> and go at its next start, so only fp-* counts here.
 PARKED_DIRS = {"hy4-flash": "sessions/hy4-flash", "qwen4-35b-a3b": "conversation-spill"}
 

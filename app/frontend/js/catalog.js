@@ -164,8 +164,9 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 to 0.2.47 (3090 + 5060 Ti): the engine gets the wrong
-// number for the second card; the supervisor gives the right one at the load (api._nemochonk_peer()). One request at a time. Its drafter is
+// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 to 0.2.47, read in 0.2.48 (3090 + 5060 Ti): the engine gets the wrong
+// number for the second card; the supervisor gives the right one at the load (api._nemochonk_peer()). Up to 4 requests
+// at once on one NVIDIA card since 0.2.48 (probe field parallel_max), without the drafter. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // builds plan the memory tiers themselves, so no tier; the KV format since 0.2.47. On two AMD cards since 0.2.47 --peer-pool.
 //
@@ -202,6 +203,13 @@ const NEMOCHONK_CARD_TEXT = (backend) => (backend === "hip"
     + "not fit on the main card. Two AMD cards are not tested; the memory figures on this page are for one card."
   : "The main card runs this model. A second NVIDIA card as helper holds part of the experts: when both together hold all of "
     + "them, the model needs much less RAM. Two cards at most. The memory figures on this page are for one card.");
+
+// Strata issue #12785, reported for 0.2.47 on two RX 9000 / R9700 cards; 0.2.48 checks the way between the cards at the start and
+// goes through RAM when it fails, but nobody has confirmed that this cures it. Not testable here.
+const NEMOCHONK_CARD_WARNING = (backend) => (backend === "hip"
+  ? "Two AMD cards can give wrong text with this model (nonsense words). That is a bug in Strata, reported for version 0.2.47, and not "
+    + "in your settings; whether 0.2.48 fixes it is not known. If you see it, set the second card to Off."
+  : "");
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -311,9 +319,14 @@ export const ENGINES = {
   nemochonk: {
     // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
-    ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
+    ...NATIVE, id: "nemochonk", parallelMax: 4, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
+    cardsWarning: NEMOCHONK_CARD_WARNING,
+    // Strata 0.2.48 (settings.py check_parallel(), docs/NEMOCHONK.md): text only, pictures run alone
+    splitOneRequest: true,
+    parallelHint: (top) => `0 = one at a time (Strata's default) · up to ${top} on one card; the drafter is then off, a picture waits `
+      + "until the others are done, and each request needs room for its own context",
     // runner.py apply_nemochonk_choices() (Strata 0.2.47; before, it dropped --kv for these builds)
-    kv: () => [["", "Strata's default (bf16)"], ["bf16", "bf16"], ["q8_0", "q8_0 (about 60 % of bf16)"], ["fp8", "fp8 (60 % of bf16; RTX 50 only, else q8_0)"],
+    kv: () => [["", "Strata's choice (bf16, smaller when memory is tight)"], ["bf16", "bf16 (always)"], ["q8_0", "q8_0 (about 60 % of bf16)"], ["fp8", "fp8 (60 % of bf16; RTX 50 only, else q8_0)"],
       ["q4_0", "q4_0 (about 40 % of bf16)"]],
     kvHint: () => "the context cache: a smaller format leaves more VRAM for the experts at long contexts",
     ramNote: NEMOCHONK_RAM_TEXT,
@@ -325,7 +338,7 @@ export const ENGINES = {
       hint: (row) => "a small file that drafts several words per step; the answer stays the same · fetched once (1.1 GB) "
         + "when it is on"
         + (row && row.dmtp5_possible === false ? " · this card does not draft with it: Strata ignores on" : "")
-        + " · a model downloaded with Strata 0.2.35 starts without it until you choose on" },
+        + " · off while the model takes several requests at once · a model downloaded without this file starts without it until you choose on" },
     // The picture reader's place (`--vision gpu|cpu`, model_config.READER_CHOICE_FAMILIES): on lets Strata choose.
     readerChoice: true,
     pictureHint: () => "on downloads the picture reader file with the model (1.7 GB); with on, Strata reads pictures on "
@@ -406,13 +419,14 @@ export function parallelDefault(row) {
 
 /**
  * NemoChonk's "Strata's choice" for the drafter: an installed build drafts when its DMTP5 file is on disk (setup put
- * it in the run config; api.py dmtp5_on_disk); one set up by Strata 0.2.35 has none and starts without it until on.
+ * it in the run config; api.py dmtp5_on_disk); one set up by Strata 0.2.35 or for several requests at once (0.2.48) has none
+ * and starts without it until on.
  * A build not installed yet follows the card (probe field dmtp5_default).
  */
 function nemochonkDrafterAuto(row) {
   if (!row) return "Strata's choice";
   if (row.installed && row.dmtp5_on_disk === false && row.dmtp5_default === true) {
-    return "Strata's choice (off: set up before Strata 0.2.36, choose on)";
+    return "Strata's choice (off: its file is not downloaded, choose on)";
   }
   if (row.installed && row.dmtp5_on_disk === true && row.dmtp5_possible !== false) return "Strata's choice (on)";
   if (row.dmtp5_default === true) return "Strata's choice (on for this card)";
@@ -443,7 +457,7 @@ export const drafterText = (text, row) => (typeof text === "function" ? text(row
  * Mirrors nemochonk_drafts in web/api.py.
  */
 export function nemochonkDrafts(row, cfg) {
-  if (!row || row.native !== "nemochonk") return false;
+  if (!row || row.native !== "nemochonk" || cfg.parallel > 1) return false;   // several requests at once: no drafter (0.2.48)
   if (cfg.mtp === "on") return row.dmtp5_possible !== false;
   return !cfg.mtp && row.dmtp5_default === true && !row.installed;
 }

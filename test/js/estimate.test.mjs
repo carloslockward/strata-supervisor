@@ -222,7 +222,7 @@ test("Hy4.1-Flash GSQ-RCO: the small Engram table in place of the big one (Strat
   for (const [choice, gb] of [["", 171], ["bf16", 171], ["iq4_nl", 80]]) assert.equal(downloadGb(row, { vision: "on", mtp: "", hy4_engram: choice }), gb);
 });
 
-test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand (Strata 0.2.35)", () => {
+test("NemoChonk-Nano-95B-A7B: two cards or several requests, the DMTP5 drafter by hand (Strata 0.2.35)", () => {
   const nc = { family: "nemochonk", model: "Compact", native: "nemochonk", folder: "nemochonk",
     native_fit: { context: 131072, mode: "ram_vram_zero_ssd", placement: { vram_gb: 22.5, ram_gb: 14, ssd_gb: 0 } },
     files: [{ name: "NemoChonk-Nano-95B-A7B-Compact.strata", bytes: 38e9 }, { name: "NemoChonk-Nano-95B-A7B-Vision.strata", bytes: 2e9 }],
@@ -232,7 +232,12 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(engine.startOneCard, undefined);  // both cards since the second card's number is right (api._nemochonk_peer())
   assert.equal(engine.oneCard, false);
   assert.equal(engine.cardLimit("cuda"), 2);
-  assert.equal(maxParallel(nc), 1);
+  assert.equal(maxParallel({ ...nc, parallel_max: 1 }), 1);   // AMD
+  assert.equal(maxParallel({ ...nc, parallel_max: 4 }), 4);   // NVIDIA, Strata 0.2.48
+  assert.equal(parallelDefault({ ...nc, parallel_max: 4 }), "one at a time");
+  assert.equal(engine.splitOneRequest, true);
+  assert.match(byBackend(engine.cardsWarning, "hip"), /bug in Strata/);
+  assert.equal(byBackend(engine.cardsWarning, "cuda"), "");
   assert.deepEqual(kvChoices(nc, "cuda").map(([v]) => v), ["", "bf16", "q8_0", "fp8", "q4_0"]);   // Strata 0.2.47
   assert.match(byBackend(engine.cardsNote, "cuda"), /second NVIDIA card as helper/);
   assert.match(byBackend(engine.cardsNote, "hip"), /second AMD card/);
@@ -252,6 +257,7 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(downloadGb(drafts, { vision: "on", mtp: "off" }), 40);
   assert.equal(downloadGb({ ...nc, dmtp5_default: false, dmtp5_possible: false }, { vision: "on", mtp: "on" }), 40);
   assert.equal(nemochonkDrafts(drafts, { mtp: "" }), true);
+  assert.equal(nemochonkDrafts(drafts, { mtp: "on", parallel: 2 }), false);   // no drafter with several requests
   // the plan's RAM is the least; the engine takes a copy of every expert when there is room (probe field ram_full_gb)
   const cfg = { family: "nemochonk", model: "Compact", context: "32k", gpu_roles: "0=main" };
   const fitWith = (extra) => {
@@ -265,7 +271,7 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(nemochonkDrafts(nc, { mtp: "" }), false);
   // an installed build: its DMTP5 file on disk decides (set up by Strata 0.2.35: none, so it starts without it)
   assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, ""),
-    ["Drafter", "Strata's choice (off: set up before Strata 0.2.36, choose on)"]);
+    ["Drafter", "Strata's choice (off: its file is not downloaded, choose on)"]);
   assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: true }, ""), ["Drafter", "Strata's choice (on)"]);
   assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, "off"), ["Drafter", "off"]);
   assert.equal(nemochonkDrafts({ ...drafts, installed: true }, { mtp: "" }), false);

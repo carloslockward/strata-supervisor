@@ -22,7 +22,17 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.2.1.1&#xD;
+  <Changes>### v1.2.2&#xD;
+- [BUG] Fixed an issue where some NemoChonk two-card memory figures did not show the helper card's experts and counted its cache in the main card's cache.&#xD;
+- [NEW] NemoChonk-Nano-95B-A7B can now run up to 4 requests at once on one NVIDIA card when the growing context cache is on, with the drafter off.&#xD;
+- [NEW] The Run page warns when NemoChonk is set to several requests at once while more than one card is on.&#xD;
+- [NEW] NemoChonk settings now require the growing context cache on and no context cache on the card for several requests at once.&#xD;
+- [NEW] NemoChonk's context cache format now defaults to auto, choosing a smaller format when memory is tight.&#xD;
+- [NEW] The Cards page warns that NemoChonk on two AMD cards can produce nonsense text, and suggests turning the second card off.&#xD;
+- [NEW] The parked conversations page says Qwen4-35B-A3B parked conversations can be deleted because they are no longer used after a restart.&#xD;
+- Built on Strata 0.2.48.&#xD;
+&#xD;
+### v1.2.1.1&#xD;
 - [BUG] Fixed an issue where Hy4.1-Flash GGUF builds on two NVIDIA cards failed to start.&#xD;
 - [BUG] Fixed an issue where NemoChonk-Nano-95B-A7B on two NVIDIA cards used only the main card.&#xD;
 - [BUG] Fixed an issue where Qwen4-35B-A3B on AMD cards with growing context cache and pictures off could load too few experts.&#xD;
