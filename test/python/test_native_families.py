@@ -266,28 +266,44 @@ class SidecarFamiliesTest(unittest.TestCase):
 
 class NemoChonkTest(unittest.TestCase):
     """Mistral 5 NemoChonk-Nano-95B-A7B (Strata 0.2.35): its own engine and .strata files, the DMTP5 drafter switched
-    with --mtp on|off, --effort shared with Qwen4, one request at a time, no tier; KV formats of its own since Strata 0.2.47."""
+    with --mtp on|off, --effort shared with Qwen4, up to 4 requests on one card since Strata 0.2.48, no tier; KV formats of its own since Strata 0.2.47."""
 
     def test_flags(self) -> None:
         flags = mc.to_flags(cfg(model="Compact", family="nemochonk", context="128k", kv="int8", vision="on", mtp="on",
                                 effort="xhigh", gpu_roles="0=main,1=helper", ram_mode="budget", ram_budget_gib=20,
                                 vram_reserve_mib=512))
-        self.assertEqual(flags, ["--model", "Compact", "--family", "nemochonk", "--context", "128k", "--vision", "on",
-                                 "--mtp", "on", "--gpu-roles", "0=main,1=helper",
+        self.assertEqual(flags, ["--model", "Compact", "--family", "nemochonk", "--context", "128k", "--kv", "auto", "--vision", "on",
+                                 "--mtp", "on", "--parallel", "1", "--gpu-roles", "0=main,1=helper",
                                  "--set", "vram-reserve-mib=512", "--effort", "xhigh"])
         # "GPU memory for other apps": the first card's reserve, for every card it uses; no RAM mode, no later-card reserve
         flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", mtp="off"))
         self.assertEqual(flags[flags.index("--mtp") + 1], "off")
         self.assertNotIn("--drafting", flags)
         plain = mc.to_flags(cfg(model="Ultra", family="nemochonk"))
-        for flag in ("--mtp", "--effort", "--kv", "--drafting"):
+        for flag in ("--mtp", "--effort", "--drafting"):
             self.assertNotIn(flag, plain)
+        # Strata's choice is said by its name: setup writes both into the run config, and a launch without them keeps the last ones
+        self.assertEqual((plain[plain.index("--kv") + 1], plain[plain.index("--parallel") + 1]), ("auto", "1"))
+
+    def test_several_requests(self) -> None:
+        from strata_webui.web import api
+        nemo = lambda **v: cfg(model="Compact", family="nemochonk", **{"parallel": 3, **v})  # noqa: E731
+        for flags in (mc.to_flags(nemo()), mc.setup_flags(nemo())):
+            self.assertEqual(flags[flags.index("--parallel") + 1], "3")
+        self.assertNotIn("--parallel", mc.setup_flags(nemo(parallel=0)))
+        # no drafter then, and "on" would make Strata run setup again at every load
+        for flags in (mc.to_flags(nemo(mtp="on")), mc.setup_flags(nemo(mtp="on"))):
+            self.assertNotIn("--mtp", flags)
+        self.assertIn("--mtp", mc.to_flags(nemo(mtp="off")))
+        self.assertFalse(api.nemochonk_drafts({"dmtp5_default": True, "installed": False}, nemo()))
+        nemo(gpu_roles="0=main,1=off", kv_grow="on", kv_resident="off")
+        for wrong in ({"gpu_roles": "0=main,1=helper"}, {"kv_grow": "off"}, {"kv_resident": "16k"}, {"parallel": 5}):
+            with self.assertRaises(mc.ConfigError):
+                nemo(**wrong)
 
     def test_values(self) -> None:
         with self.assertRaises(mc.ConfigError):
             cfg(model="Ultra", family="nemochonk", mtp="auto")        # Strata reads only on and off for it
-        with self.assertRaises(mc.ConfigError):
-            cfg(model="Ultra", family="nemochonk", parallel=2)
         # the picture reader on the card or the CPU (`--vision gpu|cpu`, Strata: "the person's word wins"); the other
         # native families take on or off only
         for where in ("gpu", "cpu"):
@@ -802,6 +818,7 @@ DMTP5_FILE = "NemoChonk-Nano-95B-A7B-DMTP5.strata"
 VISION_FILE = "NemoChonk-Nano-95B-A7B-Vision.strata"
 TOKENIZER_DIR = "tokenizer"
 SERVE_TOKENIZER_DIR = "tokenizer-serve"
+PARALLEL_MAX = 4
 MODEL_FILES = {"Ultra": "NemoChonk-Nano-95B-A7B-Ultra.strata", "Compact": "NemoChonk-Nano-95B-A7B-Compact.strata",
                "CHiPS-Compact": "NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata",
                "GSQ-RCO-IQ3_S": "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf"}
@@ -994,6 +1011,7 @@ class ProbeTest(unittest.TestCase):
         # Strata 0.2.35: NemoChonk-Nano-95B-A7B, one folder, the DMTP5 drafter only as an option, the tokenizer folder shared
         nc = {r["model"]: r for r in all_rows if r["family"] == "nemochonk"}
         self.assertEqual((nc["Compact"]["native"], nc["Compact"]["folder"], nc["Compact"]["own_path"]), ("nemochonk", "nemochonk", False))
+        self.assertEqual(nc["Compact"]["parallel_max"], 1)   # an AMD card; up to 4 on NVIDIA (Strata 0.2.48)
         self.assertEqual([(f["name"], f["bytes"]) for f in nc["Compact"]["files"]],
                          [("NemoChonk-Nano-95B-A7B-Compact.strata", 38), ("NemoChonk-Nano-95B-A7B-Vision.strata", 2)])
         # Strata 0.2.41: the file of a CHiPS build does not carry the build's name, so the probe names it

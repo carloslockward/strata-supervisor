@@ -263,7 +263,7 @@ def shard1_pins(kind, model):
     # Qwen4-35B-A3B's Unsloth builds (Strata 0.2.46): every published shard 1 Strata accepts, [bytes, SHA-256], the one
     # it downloads first (qwen4_family.gguf_shard1_pins). Same file name for all; Strata uses an older one as it is and
     # does not call it old. "newer": the first one is a really newer file (Dynamic v3.5) than the others: not for a
-    # build that stays on an earlier revision of its own (UD-Q8_K_XL, whose other pin is the newer one).
+    # build that stays on an earlier revision of its own (UD-Q8_K_XL up to Strata 0.2.47, none since).
     if kind != "qwen4":
         return None
     mod = family_module(kind)
@@ -331,6 +331,17 @@ def qwen4_engine(kind, model, nfit):
     except Exception:
         parallel = None
     return pictures, parallel
+def nemochonk_parallel(kind, model):
+    # NemoChonk-Nano-95B-A7B: how many requests it takes at once here (Strata 0.2.48, settings.py check_parallel(): NVIDIA cards with
+    # memory of their own only, else one). None for other families, and when the cards are not known.
+    nemochonk_drafting(kind, model)   # fills _here
+    if kind != "nemochonk" or not _here:
+        return None
+    backend, gpus, unified, ram, lead = _here[0]
+    try:
+        return int(family_module(kind).PARALLEL_MAX) if backend == "cuda" and gpus and not unified else 1
+    except Exception:
+        return None
 def shared_dirs(kind):
     # Folders in the family folder that every build uses: NemoChonk-Nano-95B-A7B's tokenizer/ (Strata 0.2.35,
     # nemochonk_family.TOKENIZER_DIR; setup.py nemochonk_fetch puts tekken.json, tokenizer.json and the rest there) and
@@ -445,17 +456,6 @@ def download_files(kind, family, model):
         return out or None
     except Exception:
         return None
-def hy41_engine(kind, model):
-    # Hy4.1-Flash on NVIDIA (Strata 0.2.47): the engine package holds two programs, strata-hy4 (Hy4.0's .strata builds) and
-    # strata-hy4-gguf; the second one's path, for api._hy41_engine(). None in a package with one program.
-    if not hy4_gguf_build(kind, model):
-        return None
-    try:
-        from strata_control import shape_engine
-        path = shape_engine.find(shape_engine.HY4_SHAPE).exe.with_name("strata-hy4-gguf")
-        return str(path) if path.is_file() else None
-    except Exception:
-        return None
 def effort_levels(kind, model):
     # Hy4.1-Flash (Strata 0.2.45): the thinking levels a build's chat template knows (hy4_flash.reasoning_level). ISTA-DASLab's
     # and Xylolabs' builds have two; Strata turns low and max into high there. None where the family has one list.
@@ -494,6 +494,8 @@ for fam in cat.strata.model_table(hw):
         planned = planned_files(kind, size.get("model"), nfit)
         reads_pictures, parallel_max = qwen4_engine(kind, size.get("model"), nfit)
         dmtp5_default, dmtp5_possible = nemochonk_drafting(kind, size.get("model"))
+        if kind == "nemochonk":
+            parallel_max = nemochonk_parallel(kind, size.get("model"))
         rows.append({
             "family": fam.get("family"), "family_title": fam.get("title"), "model": size.get("model"),
             "about": size.get("about"), "experts_gb": size.get("experts_gb"),
@@ -520,7 +522,7 @@ for fam in cat.strata.model_table(hw):
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
             "loadable": loadable(size, fam),
-            "hy41": hy4_gguf_build(kind, size.get("model")), "hy41_engine": hy41_engine(kind, size.get("model")),
+            "hy41": hy4_gguf_build(kind, size.get("model")),
             "effort_levels": effort_levels(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
