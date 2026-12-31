@@ -335,7 +335,7 @@ class AppState:
         if self._helper_kept is None or self._helper_kept[0] != key:
             report = memory_report(self.engine_log_dir / f"{name}.engine.log") or {}
             found = {"gib": report["helper_experts_gib"], "count": report.get("helper_experts"),
-                     "share": report.get("helper_experts_share")} if "helper_experts_gib" in report else None
+                     "share": report.get("helper_experts_share"), "in_cache_mib": report.get("helper_in_cache_mib", False)} if "helper_experts_gib" in report else None
             self._helper_kept = (key, found)
         return self._helper_kept[1]
 

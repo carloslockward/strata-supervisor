@@ -487,6 +487,13 @@ def drafter_not_used(cfg: ModelConfig) -> bool:
     return cfg.family == NEMOCHONK and cfg.parallel > 1 and cfg.mtp == "on"
 
 
+def one_card_requests(cfg: ModelConfig) -> bool:
+    """NemoChonk with several requests at once on a chosen card. Works around a Strata bug (0.2.48, run with its own function):
+    settings.py check_parallel() counts every card of the computer and not the roles, so with a second card switched off it still
+    refuses ("supports up to 1 concurrent requests"). With --gpu N it counts right."""
+    return cfg.family == NEMOCHONK and cfg.parallel > 1 and bool(main_card(cfg.gpu_roles))
+
+
 def cards_in_use(roles: str) -> int:
     """How many cards the roles switch on (main and helpers); 0 when Strata chooses the cards."""
     return sum(1 for part in roles.split(",") if part and not part.endswith("=off"))
@@ -541,6 +548,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # them into the same list) and wants --gpu N or, since 0.2.45, --gpu N,M: the main card, then the one that lends its VRAM (strata_control/hy4_flash.py defaults())
         if cfg.gpu_roles:
             flags += ["--gpu", cards_main_first(cfg.gpu_roles)]
+    elif one_card_requests(cfg):
+        flags += ["--gpu", main_card(cfg.gpu_roles)]
     elif cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve

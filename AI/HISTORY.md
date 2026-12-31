@@ -135,7 +135,25 @@ sentences, unload. 32K, one card. Only engines whose code changed.
 
 The update arrow works: Inkling's older picture reader shows "update available", a click on the arrow fetched both newer files (1.2 GB) in 35 s, the mark is gone after it.
 
-Not run on AMD: Hy4.1 (its engine changed for Windows and NVIDIA, on Linux only how much RAM it pins), two cards. NVIDIA: not run yet.
+Not run on AMD: Hy4.1 (its engine changed for Windows and NVIDIA, on Linux only how much RAM it pins), two cards.
+
+**NVIDIA, same day:** server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, three
+sentences (not for Hy4.1), `17*23` → `391`, a picture (red square, "4827") described right by all, unload. 32K. Only
+engines whose code changed (0.1.100).
+
+| Config | Cards | Load | tok/s (text, `17*23`, picture) | Notes |
+| --- | --- | --- | --- | --- |
+| Hy4.1 `IQ2_CH` | both | 211 s | –, 20, 32 | fresh container; Strata starts `strata-hy4-gguf` by itself, without our `--engine-path`; 13.9 GB of the host's RAM free |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | both | 107 s | 149, 180, 140 | "PEER EP-2": 8.71 GiB on the 3090, 13.82 on the 5060 Ti; no `--kv` in the start line |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | Strata's choice (both) | 149 s | 133, 108, 117 | the reserve counts from the 3090 now: `--vram-gib 22 --vram-gib1 13.93`; "PEER-POOL": 12.03 GiB on the 5060 Ti, 15.79 on the 3090, 18.69 in RAM |
+| Qwen4 `Compact` | both (Strata's choice) | 90 s | –, 110, 115 | layers split 15 to 25, all experts in VRAM |
+| Inkling `UD-IQ1_S` | both (Strata's choice) | 161 s | –, 73, 71 | engine unchanged (0.1.99); loaded after the update below |
+
+The update arrow works: "update available" at Inkling's older picture reader, both newer files (1.2 GB) in 50 s, the mark is gone after it.
+
+NemoChonk with 2 and 4 requests at once (one card only, a limit of the engine) works with `--gpu 0`: all answers ran side by side, text and picture right.
+
+Not run: tensor parallelism on two equal NVIDIA cards (Strata uses it for these only), Hy4.1 with several requests.
 
 **The check of `v0.2.47`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.47` on 2026-12-30, against `v0.2.46` (sources of the tag compared for the points below; no new model, catalog check: 117 models, all match; new: `--set` checked against the engine's help, the small Engram table, KV formats and two AMD cards for NemoChonk, the picture reader on every card, Qwen4's conversations kept on the SSD; update texts unchanged; the image's `terminal/` is the tag's, Control 0.1.99, Flash-Next's NVIDIA engine stays at 0.1.97, all others 0.1.99; `strata install` still refused in the image; `UD-IQ1_S` still loads; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.47").
 

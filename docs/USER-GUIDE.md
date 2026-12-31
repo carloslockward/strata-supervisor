@@ -436,7 +436,8 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   VRAM only while it reads one; on the CPU it takes about 2 GB of RAM. A
   folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default).
 - **Parallel requests:** 0 means one at a time. Since Strata 0.2.48 up to 4 at once, on **one** NVIDIA card. The drafter is then off,
-  a picture waits until the other requests are done, and every request needs room for its own context. Two cards, a growing context cache
+  a picture waits until the other requests are done, and every request needs room for its own context. With more than one card on, the form shows
+  a yellow warning until you go back to 0 or 1 or leave only one card on. Two cards, a growing context cache
   that is switched off, and a fixed **Context cache on the card** do not go together with it.
 - **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. Since Strata
   0.2.36 it is on by default on the cards that draft with it (for example RTX 3090 and 4090, RTX 5060 Ti 16 GB and
@@ -668,11 +669,11 @@ per second in short answers, one to three each: a rough guide, not a benchmark. 
 | --- | --- | --- | --- | --- | --- |
 | Inkling-2-Mini | `SQ-10` | – | 68 | 97 to 146 | yes |
 | Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | – | 72 | 70 to 77 | yes |
-| Qwen4-35B-A3B | `Compact` | 117 to 142 | 73 to 79 | 103 to 116 | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 103 to 116 | yes |
 | Qwen4-35B-A3B | `UD-IQ3_XXS` | – | 88 | 127 to 131 | yes |
 | Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 78 to 144 | yes |
-| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | uses the main card only | – | yes |
-| NemoChonk-Nano-95B-A7B | `Compact` | – | – | 85 | yes |
+| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | 140 to 180 (0.2.48) | – | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 85 | yes |
 | Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 6 to 7 | yes |
 | DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
 | Ling-3.2-Air | `SQ-96` | – | – | 1.7 to 1.8, with "RAM budget" 38 GiB | yes |

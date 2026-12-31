@@ -30,11 +30,18 @@ export function runSection(ctx) {
   const mtpLabel = el("b", {}, "Draft layer (MTP)");
   const mtpExplain = el("i");
   const parallelExplain = el("i", {}, "0 = fit to the cards");
+  // Several requests at once and several cards, which Strata's engine cannot do together. The form changes neither: the warning
+  // stays until the user sets the requests back or switches cards off (user, 2026-12-31).
+  const requestsWarn = el("div", { class: "banner warn hidden" }, "Strata Supervisor warning: This model takes several requests at once on one "
+    + "card only, that is a limit of Strata's engine. Set “Parallel requests” to 0 or 1, or leave only one card on in section 3.");
+  const tooManyCards = () => ctx.engine.splitOneRequest && Number(parallel.value) > 1 && whole(parallel.value, 0, maxParallel(ctx.row))
+    && ctx.cards.inUse() > 1;
+  const updateRequestsWarn = () => requestsWarn.classList.toggle("hidden", !tooManyCards());
   // The drafter by name (catalog.js, DRAFTING): Qwen4-35B-A3B and the Coder; hidden for every other version.
   const drafting = select("drafting", cfg.drafting || "", [["", "Strata's choice"]]);
   const draftingExplain = el("i");
   const draftingField = explained("Drafter", drafting, draftingExplain);
-  const node = card({ num: 2, title: "Run", hint: "context and engine" }, el("div", { class: "fields" },
+  const node = card({ num: 2, title: "Run", hint: "context and engine" }, requestsWarn, el("div", { class: "fields" },
     field("Context", context, ctxExplain),
     explained("KV format", kv, kvExplain),
     explained("Pictures (vision)", vision, visionExplain),
@@ -122,7 +129,7 @@ export function runSection(ctx) {
   }
 
   return {
-    node, contexts, fields: { context, kv, vision, mtp, parallel, drafting },
+    node, contexts, updateRequestsWarn, fields: { context, kv, vision, mtp, parallel, drafting },
     sync, updateContextInfo,
     context: () => context.value.trim(),
     values: (engine) => ({
@@ -136,7 +143,7 @@ export function runSection(ctx) {
       [context, (v) => CONTEXT_RE.test(v) ? "" : "A context size such as 32k, 128k, 1m or a number of tokens."],
       [parallel, (v) => {
         const top = maxParallel(ctx.row);
-        if (ctx.engine.splitOneRequest && Number(v) > 1 && whole(v, 0, top) && ctx.cards.inUse() > 1) {
+        if (tooManyCards()) {
           return "0 or 1 with several cards: this model takes several requests at once on one card only. Choose one card in section 3.";
         }
         return v === "" || whole(v, 0, top) ? "" : top === 1 ? "0 or 1: this model answers one request at a time." : `0 (${parallelDefault(ctx.row)}) or 1 to ${top}.`;
@@ -148,6 +155,7 @@ export function runSection(ctx) {
       drafting.addEventListener("change", () => { draftingWanted = drafting.value; syncDrafting(ctx.engine, ctx.row); });
       mtp.addEventListener("change", () => syncDrafting(ctx.engine, ctx.row));
       kv.addEventListener("input", () => { kvPicked = kv.value; });
+      parallel.addEventListener("input", () => updateRequestsWarn());
     },
     /** The fields whose change moves the estimate (the KV cache per session; the draft layer takes VRAM too). */
     estimateInputs: [context, kv, parallel, mtp],

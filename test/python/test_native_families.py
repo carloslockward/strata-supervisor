@@ -297,6 +297,14 @@ class NemoChonkTest(unittest.TestCase):
         self.assertIn("--mtp", mc.to_flags(nemo(mtp="off")))
         self.assertFalse(api.nemochonk_drafts({"dmtp5_default": True, "installed": False}, nemo()))
         nemo(gpu_roles="0=main,1=off", kv_grow="on", kv_resident="off")
+        # Strata's check counts every card and not the roles: the card by number, for several requests only
+        flags = mc.to_flags(nemo(gpu_roles="0=off,1=main"))
+        self.assertEqual(flags[flags.index("--gpu") + 1], "1")
+        self.assertNotIn("--gpu-roles", flags)
+        for flags in (mc.to_flags(nemo(parallel=1, gpu_roles="0=main,1=off")), mc.to_flags(nemo(parallel=0, gpu_roles="0=main,1=helper"))):
+            self.assertIn("--gpu-roles", flags)
+            self.assertNotIn("--gpu", flags)
+        self.assertNotIn("--gpu", mc.to_flags(nemo()))   # Strata's choice stays Strata's
         for wrong in ({"gpu_roles": "0=main,1=helper"}, {"kv_grow": "off"}, {"kv_resident": "16k"}, {"parallel": 5}):
             with self.assertRaises(mc.ConfigError):
                 nemo(**wrong)
