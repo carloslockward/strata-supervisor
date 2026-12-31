@@ -11,8 +11,12 @@ const titleOf = (parked) => TITLES[parked.family] || parked.family;
 /** The entry of one family, or null. */
 export const parkedOf = (files, family) => ((files && files.parked) || []).find((p) => p.family === family) || null;
 
-const parkedText = (parked) => `Strata Supervisor info: ${titleOf(parked)} keeps earlier conversations here to go on with them faster, up to 32 GiB. `
-  + "Deleting them frees the space; the model then reads a continued conversation again from the start.";
+// Qwen4: only what Strata 0.2.47 left behind; since 0.2.48 the engine starts without it
+const parkedText = (parked) => (parked.family === "qwen4-35b-a3b"
+  ? "Strata Supervisor info: Strata 0.2.47 kept earlier Qwen4-35B-A3B conversations here. Since Strata 0.2.48 the model no longer goes on with "
+    + "them after a restart, so you can delete them to free the space."
+  : `Strata Supervisor info: ${titleOf(parked)} keeps earlier conversations here to go on with them faster, up to 32 GiB. `
+  + "Deleting them frees the space; the model then reads a continued conversation again from the start.");
 
 // They start small: MiB below 1 GiB, where the pages' GiB would say 0.0
 const size = (bytes) => (bytes < GIB ? `${Math.max(1, Math.round(bytes / 2 ** 20))} MiB` : gib(bytes / GIB));

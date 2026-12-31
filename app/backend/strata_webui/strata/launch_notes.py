@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from .model_config import HY4, QWEN4
+from .model_config import HY4
 
 # Warnings of `strata launch` that are wrong for Hy4.1-Flash. Strata 0.2.43 (settings.py): two from Hy4.0. hy4_flash.py config() gives the engine
 # --parallel, and hy4_gguf.CONTEXTS goes up to 1M.
@@ -17,12 +17,6 @@ HY41_LINES = (
     ("--effort is for Qwen4-35B-A3B only", "Hy4.1-Flash does take the thinking effort: Strata passes it on. Its message above is wrong."),
     ("is more than Hy4-Flash is set up for (128K)", "Strata offers Hy4.1-Flash up to 1M. Its message above is from the older Hy4.0."),
 )
-
-# Strata bug, seen with 0.2.46 (engine 0.1.98, RX 7900 XTX; Strata issue #12437): with --kv-grow, Strata's own choice for the
-# Qwen4 Compact, Balanced and Ultra builds, the AMD engine gets no memory for the experts, however much is free on the card.
-HIP_GROW_LINE = "hipMemCreate failed: out of memory"
-HIP_GROW_NOTE = ("This can be a fault in Strata's AMD engine and not a full card. What helps then: open this config's Settings, "
-                 "section “Advanced”, set “Growing context cache” to “off”, save and load again.")
 
 # Since Strata 0.2.47 (settings.py unknown_set_flag_note()): a --set name the engine's --help does not list is left out, and the
 # model starts without it.
@@ -46,10 +40,8 @@ def dropped_note(line: str, extra_set: list[str], version: str) -> str:
     return f'This comes from Strata {version} and not from your settings. Strata ignores the setting "{name}" and started the model without it.'
 
 
-def explain(line: str, family: str, kv_grow: str = "") -> str | None:
-    """The supervisor's words for one output line, or None. `kv_grow`: the config's choice; with "off" our advice is taken already."""
-    if family == QWEN4 and kv_grow != "off" and HIP_GROW_LINE in line:
-        return HIP_GROW_NOTE
+def explain(line: str, family: str) -> str | None:
+    """The supervisor's words for one output line, or None."""
     if family == HY4:   # Hy4.1-Flash only, api.load() leaves Hy4.0's builds out
         return next((text for start, text in HY41_LINES if start in line), None)
     return None

@@ -45,7 +45,7 @@ function setHandler(node, type, fn) {
 
 /** "Strata info: text" in two parts: who says it and the rest; null for a text without a sender (core/messages.py). */
 export function senderOf(text) {
-  const m = /^(Strata (?:Supervisor )?(?:info|error):)(\s[\s\S]*)?$/.exec(text);
+  const m = /^(Strata (?:Supervisor )?(?:info|warning|error):)(\s[\s\S]*)?$/.exec(text);
   return m ? [m[1], m[2] || ""] : null;
 }
 

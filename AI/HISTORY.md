@@ -118,6 +118,45 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.48 (2026-12-31)
+
+**AMD:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (Qwen4, NemoChonk and Hy4.1 on engine 0.1.100, the others unchanged), container 45 GB (`--memory-swap -1`),
+files on a USB SSD, the desktop in use beside it, all through the web UI: load, three sentences, `17*23` → `391`, a picture (red square, "4827") described right, three
+sentences, unload. 32K, one card. Only engines whose code changed.
+
+| Config | Load | tok/s (text, `17*23`, picture, text) | Notes |
+| --- | --- | --- | --- |
+| Qwen4 `Compact`, Strata's choice | 100 s | –, –, 144, 144 | 10240 of 10240 experts on the card; the first two questions were not sent (the test script was too early) |
+| Qwen4 `Compact`, pictures off, `vram-elastic=off` | 41 s | 127, 207, –, 129 | without our workaround: "hipMemCreate failed" once, "falling back to contiguous VRAM allocation (#12437)", 10240 of 10240 |
+| Qwen4 `Compact`, pictures off | 22 s | 134, 177, –, 130 | still with our workaround; removed afterwards |
+| Qwen4 `UD-IQ3_XXS` | 110 s | 166, 216, 212, 167 | 10240 of 10240 |
+| NemoChonk `Compact` | 127 s | 99, 92, 94, 90 | `vram_reserve_mib = 3072`; no `--kv` in the start line; 15.6 GiB of experts on the card, 26.55 GiB of RAM pinned |
+| Inkling `UD-IQ1_S` | 65 s | 75, 76, –, 74 | engine unchanged (0.1.99); loaded after the update below |
+
+The update arrow works: Inkling's older picture reader shows "update available", a click on the arrow fetched both newer files (1.2 GB) in 35 s, the mark is gone after it.
+
+Not run on AMD: Hy4.1 (its engine changed for Windows and NVIDIA, on Linux only how much RAM it pins), two cards.
+
+**NVIDIA, same day:** server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, three
+sentences (not for Hy4.1), `17*23` → `391`, a picture (red square, "4827") described right by all, unload. 32K. Only
+engines whose code changed (0.1.100).
+
+| Config | Cards | Load | tok/s (text, `17*23`, picture) | Notes |
+| --- | --- | --- | --- | --- |
+| Hy4.1 `IQ2_CH` | both | 211 s | –, 20, 32 | fresh container; Strata starts `strata-hy4-gguf` by itself, without our `--engine-path`; 13.9 GB of the host's RAM free |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | both | 107 s | 149, 180, 140 | "PEER EP-2": 8.71 GiB on the 3090, 13.82 on the 5060 Ti; no `--kv` in the start line |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | Strata's choice (both) | 149 s | 133, 108, 117 | the reserve counts from the 3090 now: `--vram-gib 22 --vram-gib1 13.93`; "PEER-POOL": 12.03 GiB on the 5060 Ti, 15.79 on the 3090, 18.69 in RAM |
+| Qwen4 `Compact` | both (Strata's choice) | 90 s | –, 110, 115 | layers split 15 to 25, all experts in VRAM |
+| Inkling `UD-IQ1_S` | both (Strata's choice) | 161 s | –, 73, 71 | engine unchanged (0.1.99); loaded after the update below |
+
+The update arrow works: "update available" at Inkling's older picture reader, both newer files (1.2 GB) in 50 s, the mark is gone after it.
+
+NemoChonk with 2 and 4 requests at once (one card only, a limit of the engine) works with `--gpu 0`: all answers ran side by side, text and picture right.
+
+Not run: tensor parallelism on two equal NVIDIA cards (Strata uses it for these only), Hy4.1 with several requests.
+
+**The check of `v0.2.47`** (until then in `AI/IMPLEMENTATION.md`, section 15): `v0.2.47` on 2026-12-30, against `v0.2.46` (sources of the tag compared for the points below; no new model, catalog check: 117 models, all match; new: `--set` checked against the engine's help, the small Engram table, KV formats and two AMD cards for NemoChonk, the picture reader on every card, Qwen4's conversations kept on the SSD; update texts unchanged; the image's `terminal/` is the tag's, Control 0.1.99, Flash-Next's NVIDIA engine stays at 0.1.97, all others 0.1.99; `strata install` still refused in the image; `UD-IQ1_S` still loads; loads on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.47").
+
 ## Section 15, loads with Strata 0.2.47 (2026-12-30)
 
 Server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, three sentences and `17*23` → `391`, a

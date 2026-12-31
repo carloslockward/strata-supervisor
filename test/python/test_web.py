@@ -537,19 +537,6 @@ class WebTest(unittest.TestCase):
         flags = model_config.to_flags(run)
         self.assertEqual(flags[flags.index("--gpu") + 1], "1,0")
 
-    def test_hy41_engine_of_two(self) -> None:
-        self.hy41_app()
-        hy = model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash"}, (Path("/models"),))
-        self.assertEqual(self.app._hy41_engine(hy), [])          # a package with one program
-        row = self.app._catalog_cache.get()["rows"][0]
-        program = Path(self._tmp.name) / "strata-hy4-gguf"
-        row["hy41_engine"] = str(program)
-        self.assertEqual(self.app._hy41_engine(hy), [])          # not there (any more)
-        program.write_bytes(b"x")
-        self.assertEqual(self.app._hy41_engine(hy), ["--engine-path", str(program)])
-        old = model_config.from_dict({"model": "SQ-64", "family": "hy4-flash"}, (Path("/models"),))
-        self.assertEqual(self.app._hy41_engine(old), [])         # Hy4.0 needs the other one
-
     def test_nemochonk_second_card_number(self) -> None:
         rows = [{"family": "nemochonk", "model": "Compact", "native": "nemochonk", "peer_context": 65536}]
         self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
@@ -559,22 +546,10 @@ class WebTest(unittest.TestCase):
         self.assertEqual(run(), ["peer-device=1"])
         self.assertEqual(run(gpu_roles=""), ["peer-device=1"])                  # Strata's choice sets roles by itself
         self.assertEqual(run(gpu_roles="0=main,1=off"), [])
+        self.assertEqual(run(gpu_roles="", parallel=2), [])                    # several requests: one card (0.2.48)
         self.assertEqual(run(context="128k"), [])                               # Strata plans one card there
         self.assertEqual(run(extra_set=["peer_device=0"]), ["peer_device=0"])   # the person's own word
         self.app.report.backend = "hip"
-        self.assertEqual(run(), [])
-
-    def test_qwen4_on_amd_without_pictures(self) -> None:
-        base = {"model": "Compact", "family": "qwen4-35b-a3b", "vision": "off"}
-        run = lambda **v: self.app._amd_elastic(model_config.from_dict({**base, **v}, (Path("/models"),))).extra_set  # noqa: E731
-        self.app.report.backend = "hip"
-        self.assertEqual(run(), ["vram-elastic="])
-        self.assertEqual(run(vision="on"), [])                                  # Strata adds it itself
-        self.assertEqual(run(kv_grow="off"), [])                                # no --kv-grow, no fault
-        self.assertEqual(run(model="UD-IQ3_XXS"), [])                           # starts without --kv-grow
-        self.assertEqual(run(model="UD-IQ3_XXS", kv_grow="on"), ["vram-elastic="])
-        self.assertEqual(run(extra_set=["vram_elastic="]), ["vram_elastic="])   # the person's own word
-        self.app.report.backend = "cuda"
         self.assertEqual(run(), [])
 
     def test_hy41_small_engram_table(self) -> None:
