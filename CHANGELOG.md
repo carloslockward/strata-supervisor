@@ -3,6 +3,18 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.2.2] - 2026-12-31
+
+Built on Strata `0.2.48`.
+
+- [BUG] Fixed an issue where some NemoChonk two-card memory figures did not show the helper card's experts and counted its cache in the main card's cache.
+- [NEW] NemoChonk-Nano-95B-A7B can now run up to 4 requests at once on one NVIDIA card when the growing context cache is on, with the drafter off.
+- [NEW] The Run page warns when NemoChonk is set to several requests at once while more than one card is on.
+- [NEW] NemoChonk settings now require the growing context cache on and no context cache on the card for several requests at once.
+- [NEW] NemoChonk's context cache format now defaults to auto, choosing a smaller format when memory is tight.
+- [NEW] The Cards page warns that NemoChonk on two AMD cards can produce nonsense text, and suggests turning the second card off.
+- [NEW] The parked conversations page says Qwen4-35B-A3B parked conversations can be deleted because they are no longer used after a restart.
+
 ## [v1.2.1] - 2026-12-30
 
 Built on Strata `0.2.47`.
