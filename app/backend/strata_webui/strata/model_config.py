@@ -32,7 +32,8 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), for the community GGUF engine only,
 # which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); since Strata 0.2.47 for the builds it offers too, which run on ncx, and
-# there also fp8 (runner.py apply_nemochonk_choices(); before, it dropped --kv). Muse-Glimmer 1.5 30B
+# there also fp8 (runner.py apply_nemochonk_choices(); before, it dropped --kv). Its default is said as "auto" (to_flags).
+# Muse-Glimmer 1.5 30B
 # (Strata 0.2.38): glimmer_family.KV_FORMATS; its default "auto" follows the card and is always passed (to_flags).
 # DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): none, its engine has no --kv.
 OWN_KV_FORMATS = {
@@ -88,12 +89,13 @@ READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # (strata_cli/launch/settings.py max_parallel); Qwen4-35B-A3B up to 8 (qwen4_family.MAIN_PARALLEL_MAX: its .strata
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
 # from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
-# one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
+# up to 4 since Strata 0.2.48 (nemochonk_family.PARALLEL_MAX), on one NVIDIA card with a growing context cache only
+# (settings.py check_parallel(); the catalog row's parallel_max says 1 elsewhere); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
 # only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one:
 # its engine takes up to 8 since Strata 0.2.41 (dsv41_family.PARALLEL_MAX), but setup still plans the memory for one
 # (runner.py setup_args), so the form offers none; the others up to 8.
 # Hy4.1-Flash up to 16 (hy4_gguf.MAX_PARALLEL), one by default.
-MAX_PARALLEL = {HY4: 16, "inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64, DSV41: 1}
+MAX_PARALLEL = {HY4: 16, "inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 4, GLIMMER: 64, DSV41: 1}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
@@ -274,8 +276,11 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         if value is not None and not 0 <= value <= 262144:
             raise ConfigError(f"{name} must be 0 to 262144 MiB.")
     cfg.gpu_roles = normalize_roles(cfg.gpu_roles)
-    if cfg.family == GLIMMER and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1:
+    if cfg.family in (GLIMMER, NEMOCHONK) and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1:
         raise ConfigError("parallel must be 0 or 1 with two cards: this model's engine takes several requests at once on one card only.")
+    if cfg.family == NEMOCHONK and cfg.parallel > 1 and (cfg.kv_grow == "off" or cfg.kv_resident not in ("", "off")):
+        raise ConfigError("parallel must be 0 or 1 with these settings: for several requests at once this model needs the growing context "
+                          "cache on the card. Under Advanced leave 'Growing context cache' on Strata's choice or on, and 'Context cache on the card' empty.")
     if not isinstance(cfg.extra_set, list) or not all(isinstance(x, str) for x in cfg.extra_set):
         raise ConfigError("extra_set must be a list of KEY=VALUE texts.")
     cfg.extra_set = [x.strip() for x in cfg.extra_set if x.strip()]
@@ -457,7 +462,7 @@ def setup_flags(cfg: ModelConfig) -> list[str]:
     if (own_kv is None or cfg.kv in own_kv) and not (cfg.family == NEMOCHONK and cfg.kv == "fp8"):   # runner.py: only at the start
         flags += ["--kv", cfg.kv]
     if cfg.family in MTP_FLAG_FAMILIES or cfg.family not in NATIVE_FAMILIES:
-        if cfg.mtp in ("on", "off"):
+        if cfg.mtp in ("on", "off") and not drafter_not_used(cfg):
             flags += ["--mtp", cfg.mtp]
     elif cfg.family == "inkling-2-mini" and cfg.mtp == "off":
         flags += ["--drafter", "off"]
@@ -465,7 +470,7 @@ def setup_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--drafter", "dflash2"]
     if cfg.family in ("qwen", CODER):
         flags += ["--experimental-speed-projection", "off"]
-    if cfg.family in ("inkling-2-mini", GLIMMER) and cfg.parallel > 1:
+    if cfg.family in ("inkling-2-mini", GLIMMER, NEMOCHONK) and cfg.parallel > 1:
         flags += ["--parallel", str(cfg.parallel)]
     if cfg.family == QWEN4:
         flags += [part for name in ("ple", "loop") if getattr(cfg, name) for part in (f"--{name}", getattr(cfg, name))]
@@ -474,6 +479,19 @@ def setup_flags(cfg: ModelConfig) -> list[str]:
     if cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]
     return flags
+
+
+def drafter_not_used(cfg: ModelConfig) -> bool:
+    """NemoChonk with several requests at once (Strata 0.2.48): the engine runs without the drafter and setup does not fetch its file.
+    "on" is then not passed on: `strata launch` would run setup again at every load, looking for that file."""
+    return cfg.family == NEMOCHONK and cfg.parallel > 1 and cfg.mtp == "on"
+
+
+def one_card_requests(cfg: ModelConfig) -> bool:
+    """NemoChonk with several requests at once on a chosen card. Works around a Strata bug (0.2.48, run with its own function):
+    settings.py check_parallel() counts every card of the computer and not the roles, so with a second card switched off it still
+    refuses ("supports up to 1 concurrent requests"). With --gpu N it counts right."""
+    return cfg.family == NEMOCHONK and cfg.parallel > 1 and bool(main_card(cfg.gpu_roles))
 
 
 def cards_in_use(roles: str) -> int:
@@ -503,11 +521,15 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # setup writes the format into the build's run config and a launch without --kv keeps the last one, so
         # Strata's default is said by its name
         flags += ["--kv", "auto"]
+    elif cfg.family == NEMOCHONK:
+        # the same since Strata 0.2.48 (nemochonk_fit.launch_plan()); "auto" takes the format out again (runner.py
+        # apply_nemochonk_choices()), and the engine picks: bf16, a smaller one when the memory is tight
+        flags += ["--kv", "auto"]
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
     if cfg.vision_tokens and cfg.vision != "off":
         flags += ["--vision-tokens", str(cfg.vision_tokens)]
     if cfg.family in MTP_FLAG_FAMILIES:
-        if cfg.mtp:
+        if cfg.mtp and not drafter_not_used(cfg):
             flags += ["--mtp", cfg.mtp]  # the MTP sidecar file, NemoChonk's DMTP5 file; else Strata's default
     elif native and cfg.mtp == "off":
         flags += ["--drafting", "off"]  # the drafter (DFly2, DFlash 2); else Strata's default (inkling_kind.wants_drafter)
@@ -515,7 +537,7 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--mtp", cfg.mtp]
     if cfg.parallel:
         flags += ["--parallel", str(cfg.parallel)]
-    elif cfg.family == GLIMMER:
+    elif cfg.family in (GLIMMER, NEMOCHONK):
         flags += ["--parallel", "1"]  # Strata's default (DEFAULT_PARALLEL); without the flag the last number stays, as with --kv
     elif cfg.family == DSV41:
         # without the flag `strata launch` fills in a number by the card's VRAM (settings.py fit_parallel: 3 on 24 GB),
@@ -526,6 +548,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # them into the same list) and wants --gpu N or, since 0.2.45, --gpu N,M: the main card, then the one that lends its VRAM (strata_control/hy4_flash.py defaults())
         if cfg.gpu_roles:
             flags += ["--gpu", cards_main_first(cfg.gpu_roles)]
+    elif one_card_requests(cfg):
+        flags += ["--gpu", main_card(cfg.gpu_roles)]
     elif cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
@@ -561,7 +585,6 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 # Engine flags that `strata launch --set` drops since Strata 0.2.47 although the engine takes them (a Strata bug, run with Strata's
 # own functions in the image): --set checks the names against the engine's --help, and these are missing there.
-QWEN4_STRATA_BUILDS = frozenset({"compact", "balanced", "ultra"})   # its .strata builds; the others are GGUF
 OWN_PATH_FAMILIES = frozenset({"qwen36", "ornith"})   # their engine is started by the program whose --help Strata reads
 
 

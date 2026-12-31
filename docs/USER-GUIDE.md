@@ -318,7 +318,7 @@ alone, 23 to 31 with an RTX 5060 Ti as helper. The other builds are not tested.
   drafter guesses.
 - **Parked conversations:** since Strata 0.2.45 the engine keeps earlier conversations on the SSD, up to 32 GB in
   `/data/Strata-data/sessions/hy4-flash`. The Models page and the dashboard show their size and can delete them.
-  To switch that off, put `session-cache-dir=off` under **Advanced**. (Qwen4-35B-A3B does the same since Strata 0.2.47, see there.)
+  To switch that off, put `session-cache-dir=off` under **Advanced**. (Qwen4-35B-A3B did the same with Strata 0.2.47 only, see there.)
 - **Dashboard:** while it runs, a line from Strata sums up where the experts are, the context cache and the drafter, and
   warns when another program takes VRAM.
 - **Your own files:** put both parts of one build into a folder under `/models`, the picture reader (`mmproj-…`) and the
@@ -407,10 +407,10 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   file (17.3 GB for `UD-IQ3_XXS`), checks it, deletes the old file last and prepares the new one for the engine. If the
   download fails or the container stops meanwhile, the old file comes back. The next try goes on where the download
   stopped, if Strata picks the same download source again (it takes the faster of two each time). It needs free space for the new file and for the file Strata makes from it, about twice the model file; with
-  too little it waits paused on the Downloads page. `UD-Q8_K_XL` has no update yet: Strata still downloads the earlier file for it.
-- **Parked conversations of Qwen4-35B-A3B** (since Strata 0.2.47): on one card the engine keeps earlier conversations on the
-  SSD, also after a restart, up to 32 GB (at most a quarter of the free space) in `/data/Strata-data/conversation-spill`. The Models page and the
-  dashboard show their size and can delete them. To switch that off, put `conversation-spill-mib=0` under **Advanced**.
+  too little it waits paused on the Downloads page. `UD-Q8_K_XL` has its update since Strata 0.2.48 (41.7 GB).
+- **Parked conversations of Qwen4-35B-A3B:** while the model runs, the engine can move earlier conversations to the SSD, into
+  `/data/Strata-data/conversation-spill`. Strata 0.2.47 also kept them after a restart; since Strata 0.2.48 it no longer does. What 0.2.47 left there (up to
+  32 GB) is not used any more: the Models page and the dashboard show its size and can delete it. To switch the moving to the SSD off, put `conversation-spill-mib=0` under **Advanced**.
 - **Qwen4-35B-A3B on Strata's main engine** (Strata 0.2.34): Strata runs `Compact`, `Balanced` and `Ultra` on its
   main engine on every card (NVIDIA since Strata 0.2.32, AMD since 0.2.34), also with several requests at once. For
   that Strata converts the build once from the files on the disk into the folder `main/<build>` beside them (about
@@ -434,12 +434,15 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the card, since Strata 0.2.47 on cards of
   every size; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster, and it takes
   VRAM only while it reads one; on the CPU it takes about 2 GB of RAM. A
-  folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default). It answers
-  one request at a time.
+  folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default).
+- **Parallel requests:** 0 means one at a time. Since Strata 0.2.48 up to 4 at once, on **one** NVIDIA card. The drafter is then off,
+  a picture waits until the other requests are done, and every request needs room for its own context. With more than one card on, the form shows
+  a yellow warning until you go back to 0 or 1 or leave only one card on. Two cards, a growing context cache
+  that is switched off, and a fixed **Context cache on the card** do not go together with it.
 - **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. Since Strata
   0.2.36 it is on by default on the cards that draft with it (for example RTX 3090 and 4090, RTX 5060 Ti 16 GB and
   bigger, RX 7900 XT / XTX); the form shows Strata's choice for your card. It is downloaded with the model when it is
-  on. A model downloaded with Strata 0.2.35 starts without it until you choose **on**; on a card that does not draft
+  on. A model downloaded without it (with Strata 0.2.35, or for several requests at once) starts without it until you choose **on**; on a card that does not draft
   with it, Strata ignores **on**.
 - **Thinking effort** (section 2): off, low, high or max; high by default. A request to the API can still ask for
   another level.
@@ -447,7 +450,8 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   only when the card and RAM together are too small. When there is room it keeps a copy of every expert in RAM, so it takes
   much more than it needs at least (`GSQ-RCO-IQ2_XXS` on a 24 GB card: at least 7 GB, up to 26 GB); the fit text shows
   both. There is no memory tier to choose: Strata's builds plan it themselves.
-- **KV format** (since Strata 0.2.47): `bf16` is Strata's default; `q8_0` and `fp8` take about 60 % of its space, `q4_0` about 40 %.
+- **KV format** (since Strata 0.2.47): with Strata's choice the engine takes `bf16`, and a smaller format when memory is tight; `bf16`
+  chosen by you always stays `bf16`. `q8_0` and `fp8` take about 60 % of its space, `q4_0` about 40 %.
   `fp8` needs an RTX 50 card; on others the engine takes `q8_0` instead.
   That leaves more VRAM for the experts at long contexts.
 - **GPU memory for other apps** (section 4, the first VRAM field): MiB kept free on each card the model uses. Empty
@@ -455,8 +459,9 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
 - **Cards:** the strongest card as main. A second NVIDIA card as **helper** holds part of the experts. When both together hold
   all of them, the model needs much less RAM: `GSQ-RCO-IQ2_XXS` on an RTX 3090 and an RTX 5060 Ti about 3 GB instead of 26.
-  Because of a bug, Strata itself leaves the second card out (up to 0.2.47 at least); Strata Supervisor
-  corrects that at the load, also for configs you already have with both cards on. Two at most. With two AMD cards Strata uses the second one since 0.2.47; not tested.
+  Because of a bug, Strata itself leaves the second card out (up to 0.2.48 at least); Strata Supervisor
+  corrects that at the load, also for configs you already have with both cards on. Two at most. With two AMD cards Strata uses the second one
+  since 0.2.47; not tested by us, and a user of Strata reported nonsense words there. If you see that, set the second card to off.
 
 ### Meta Muse-Glimmer 1.5 30B
 
@@ -664,11 +669,11 @@ per second in short answers, one to three each: a rough guide, not a benchmark. 
 | --- | --- | --- | --- | --- | --- |
 | Inkling-2-Mini | `SQ-10` | – | 68 | 97 to 146 | yes |
 | Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | – | 72 | 70 to 77 | yes |
-| Qwen4-35B-A3B | `Compact` | 117 to 142 | 73 to 79 | 103 to 116 | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 103 to 116 | yes |
 | Qwen4-35B-A3B | `UD-IQ3_XXS` | – | 88 | 127 to 131 | yes |
 | Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 78 to 144 | yes |
-| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | uses the main card only | – | yes |
-| NemoChonk-Nano-95B-A7B | `Compact` | – | – | 85 | yes |
+| NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | 140 to 180 (0.2.48) | – | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 85 | yes |
 | Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 6 to 7 | yes |
 | DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
 | Ling-3.2-Air | `SQ-96` | – | – | 1.7 to 1.8, with "RAM budget" 38 GiB | yes |

@@ -384,9 +384,11 @@ export function dashboardPage() {
     // RAM (pcie_share, of all routed experts); the CPU computes the others in place, from RAM (ram_blobs) or read from
     // disk (file_blobs, file_mb; low-RAM modes). Shares and counts as Strata gives them.
     const slots = has(e.expert_slots) ? e.expert_slots : null, total = has(e.experts) ? e.experts : null;
-    const mib = has(e.expert_cache_mib) ? e.expert_cache_mib : null;
-    // a second card as helper: Strata's figures are the main card's, the helper's come from the engine's log (engine_report.py)
+    // a second card as helper: Strata's figures are the main card's, the helper's come from the engine's log (engine_report.py);
+    // for NemoChonk Strata's number is the main card's too, but its MiB are both cards' (in_cache_mib)
     const helper = (live && live.helper_experts) || null;
+    const allMib = has(e.expert_cache_mib) ? e.expert_cache_mib : null;
+    const mib = allMib !== null && helper && helper.in_cache_mib ? Math.max(0, allMib - helper.gib * 1024) : allMib;
     const onCard = (n, gb) => `${n !== null ? `${num(n)}${total ? ` of ${num(total)}` : ""} experts` : "experts"}${gb ? ` (${gb} GB)` : ""}`;
     const onHelper = helper && (has(helper.count) ? helper.count : has(helper.share) && total ? Math.round(helper.share * total) : null);
     const hit = has(last.hit_rate) ? last.hit_rate : null, pcie = has(last.pcie_share) ? last.pcie_share : null;

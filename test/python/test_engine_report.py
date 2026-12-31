@@ -129,6 +129,11 @@ class Strata0247Test(unittest.TestCase):
         found = engine_report.parse(["[ncx] experts: PEER-POOL (host-staged), GPU1 14.04 GiB (4000 experts) + GPU0 POOL 9.10 GiB (2900 hot + 128 scratch) "
                                      "+ pinned RAM 19.50 GiB + pageable RAM 0.00 GiB"])
         self.assertEqual((found["vram_experts_gib"], found["ram_experts_gib"]), (23.14, 19.5))
+        # seen with Strata 0.2.48; the helper's part by itself, for the dashboard
+        found = engine_report.parse(["[ncx] experts: PEER-POOL (host-staged), GPU1 12.03 GiB (4936 experts) + GPU0 POOL 15.79 GiB (7580 hot + 128 scratch, "
+                                     "elastic VMM) + pinned RAM 18.69 GiB + pageable RAM 0.00 GiB"])
+        self.assertEqual(found, {"vram_experts_gib": 27.82, "ram_experts_gib": 18.69, "helper_experts": 4936, "helper_experts_gib": 12.03,
+                                 "helper_in_cache_mib": True})
 
     def test_hy41_program_names(self) -> None:
         for program in ("strata-hy4", "strata-hy4-gguf"):

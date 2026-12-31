@@ -60,9 +60,9 @@ PATTERNS = {
     # "elastic VMM": with a growing context cache or, since 0.2.47, with the picture reader on the card
     "ncx_pool": re.compile(r"\[ncx\] experts: POOL \d+ .*?\(([\d.]+) GiB VRAM(?:, elastic VMM)?\)(?:, pinned RAM ([\d.]+) GiB)?"),
     # The same on two cards (0.2.47, seen): "[ncx] experts: PEER EP-2 (host-staged), GPU0 8.49 GiB (37.7% of bytes, ...) + GPU1 14.04 GiB; ...";
-    # not all in VRAM (from its source): "... PEER-POOL (..), GPU1 14.04 GiB (N experts) + GPU0 POOL 9.10 GiB (...) + pinned RAM 8.00 GiB + ..."
+    # not all in VRAM (seen with 0.2.48): "... PEER-POOL (host-staged), GPU1 12.03 GiB (4936 experts) + GPU0 POOL 15.79 GiB (7580 hot + 128 scratch, ...) + pinned RAM 18.69 GiB + ..."
     "ncx_peer": re.compile(r"\[ncx\] experts: PEER EP-2 .*?GPU0 ([\d.]+) GiB .*?\+ GPU\d+ ([\d.]+) GiB"),
-    "ncx_peer_pool": re.compile(r"\[ncx\] experts: PEER-POOL .*?GPU\d+ ([\d.]+) GiB .*?\+ GPU0 POOL ([\d.]+) GiB .*?\+ pinned RAM ([\d.]+) GiB"),
+    "ncx_peer_pool": re.compile(r"\[ncx\] experts: PEER-POOL .*?GPU\d+ ([\d.]+) GiB \((\d+) experts\) \+ GPU0 POOL ([\d.]+) GiB .*?\+ pinned RAM ([\d.]+) GiB"),
     # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
     # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
     "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
@@ -131,9 +131,15 @@ def parse(lines: list[str]) -> dict:
                 out["vram_experts_gib"] = float(m.group(1))
                 if m.group(2):
                     out["ram_experts_gib"] = float(m.group(2))
-            elif key in ("ncx_peer", "ncx_peer_pool"):
+            elif key == "ncx_peer":
                 out["vram_experts_gib"] = round(float(m.group(1)) + float(m.group(2)), 2)
-                out["ram_experts_gib"] = float(m.group(3)) if key == "ncx_peer_pool" else 0.0
+                out["ram_experts_gib"] = 0.0
+            elif key == "ncx_peer_pool":
+                out["vram_experts_gib"] = round(float(m.group(1)) + float(m.group(3)), 2)
+                out["ram_experts_gib"] = float(m.group(4))
+                out["helper_experts"] = int(m.group(2))
+                out["helper_experts_gib"] = float(m.group(1))
+                out["helper_in_cache_mib"] = True   # /metrics: expert_slots is the main card's, expert_cache_mib both cards' (0.2.48)
             elif key == "ling_tiers":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = float(m.group(2))

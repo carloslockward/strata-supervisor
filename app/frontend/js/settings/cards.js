@@ -21,7 +21,8 @@ export function cardsSection(ctx) {
   const gpuTiles = el("div", { class: "tiles" });
   const cardsNote = el("div", { class: "banner note hidden" });
   const cardLimitWarn = el("div", { class: "banner warn hidden" });  // more cards on than Strata uses for this model
-  const node = card({ num: 3, title: "Cards", hint: "which GPU does what" }, cardsNote, cardLimitWarn, quick, gpuTiles,
+  const engineWarn = el("div", { class: "banner warn hidden" });  // a Strata bug with several cards (engine.cardsWarning)
+  const node = card({ num: 3, title: "Cards", hint: "which GPU does what" }, engineWarn, cardLimitWarn, cardsNote, quick, gpuTiles,
     el("div", { class: "hint" }, gpus().length ? CARDS_HINT : "No cards found. Strata chooses."));
 
   function rolesText() {
@@ -51,6 +52,10 @@ export function cardsSection(ctx) {
     const limit = ctx.engine.cardLimit(backend());
     cardLimitWarn.textContent = `Strata uses at most ${limit} cards for this model on this backend. Set the others to Off, or the main card may be left out.`;
     cardLimitWarn.classList.toggle("hidden", inUse <= limit);
+    const warning = byBackend(ctx.engine.cardsWarning, backend()) || "";
+    engineWarn.textContent = warning;
+    engineWarn.classList.toggle("hidden", !warning || (autoRoles ? list.length : cardsOn()) < 2);
+    ctx.run.updateRequestsWarn();
     ctx.memory.updateReserveLabels();
     ctx.memory.updateEstimates();
     // the number of cards can limit the parallel requests (run.js, splitOneRequest)
