@@ -32,7 +32,7 @@ class DashboardGroupsTest(unittest.TestCase):
     def test_write_and_read_back_in_order(self) -> None:
         groups = [{"name": "Coding", "configs": ["test-coder", "qwen"]}, {"name": "Empty \"one\"", "configs": []}]
         dg.write(self.dir, groups, OWNER)
-        path = self.dir / "supervisor-settings" / "dashboard-model-groups.toml"
+        path = self.dir / "supervisor-settings" / "model-config-groups.toml"
         self.assertTrue(path.is_file())
         self.assertEqual(dg.read(self.dir), groups)
 

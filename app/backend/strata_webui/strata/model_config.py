@@ -738,6 +738,13 @@ def _toml_string(text: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+def parse_toml(text: str) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"This is not valid TOML: {exc}") from None
+
+
 class ConfigStore:
     def __init__(self, folder: Path, owner: Owner, model_path_roots: tuple[Path, ...]) -> None:
         self.folder = Path(folder)
@@ -760,21 +767,38 @@ class ConfigStore:
 
     def load(self, name: str) -> ModelConfig:
         path = self.path_of(name)
+        text = self.read_text(name)
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            raise ConfigError(f"There are no settings for {name}.") from None
-        except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
             raise ConfigError(f"{path.name} cannot be read: {exc}") from None
         try:
             return from_dict(data, self._roots)
         except ConfigError as exc:
             raise ConfigError(f"{path.name}: {exc}") from None
 
-    def save(self, name: str, cfg: ModelConfig) -> None:
+    def read_text(self, name: str) -> str:
+        """The file as it is, also one that is no valid config."""
         path = self.path_of(name)
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise ConfigError(f"There are no settings for {name}.") from None
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ConfigError(f"{path.name} cannot be read: {exc}") from None
+
+    def parse(self, text: str) -> ModelConfig:
+        """Check a file's text. Raises ConfigError with the reason, for a mistake in the TOML with its line."""
+        return from_dict(parse_toml(text), self._roots)
+
+    def save(self, name: str, cfg: ModelConfig) -> None:
         text = dumps(cfg)
         tomllib.loads(text)  # the writer must always produce valid TOML
+        self.write_text(name, text)
+
+    def write_text(self, name: str, text: str) -> None:
+        """Write the file as given; check it with parse() before."""
+        path = self.path_of(name)
         fd, tmp_name = tempfile.mkstemp(dir=self.folder, prefix=f".{path.name}.", suffix=".tmp")
         tmp = Path(tmp_name)
         try:

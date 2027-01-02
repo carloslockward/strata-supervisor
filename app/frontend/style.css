@@ -177,6 +177,37 @@ button.icon:hover:not(:disabled) { color: var(--text); background: var(--soft); 
 button.icon.danger, button.icon.danger:hover:not(:disabled) { color: var(--bad); }
 button.big { padding: 9px 18px; }
 button:disabled { opacity: .45; cursor: default; }
+/* a small menu over its entry (js/theme.js) */
+.menu { position: fixed; z-index: 50; display: grid; min-width: 150px; padding: 5px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+.menu.hidden { display: none; }
+.menu button { border: 0; background: transparent; font-weight: 500; padding: 7px 10px; }
+.menu button:hover, .menu button:focus-visible { background: var(--soft); outline: none; filter: none; }
+.menu button::before { content: "✓"; width: 1em; visibility: hidden; }
+.menu button[aria-checked="true"] { font-weight: 650; }
+.menu button[aria-checked="true"]::before { visibility: visible; color: var(--accent); }
+.nav-note { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+/* an on/off switch: a checkbox drawn as a slider, with its label on the right (Settings page) */
+.switch-line { display: flex; align-items: center; gap: 10px; width: fit-content; cursor: pointer; }
+.time-span { display: flex; gap: 22px; }
+.time-span label.f { width: 130px; }
+.switch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 22px; }
+.switch-line b { font-weight: 600; font-size: 13px; }
+.switch-line:has(input:disabled) { opacity: .5; cursor: default; }
+input.switch { appearance: none; flex: none; width: 36px; height: 20px; padding: 0; margin: 0; border-radius: 10px; background: var(--idle); border-color: transparent; position: relative; cursor: inherit; transition: background .15s; }
+input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+input.switch:checked { background: var(--accent); }
+input.switch:checked::after { transform: translateX(16px); }
+input.switch:disabled { opacity: 1; }
+.settings-section { scroll-margin-top: 104px; }   /* clear of the top bar and the line below it */
+/* "Settings saved." and a refused save: under the top bar, wherever the page is scrolled to. The green line takes no
+   room (it sits in the gap above the index), so nothing moves when it comes and goes. */
+.save-line { position: sticky; top: 104px; height: 0; z-index: 2; }
+.save-line > .banner { position: absolute; left: 0; right: 0; bottom: 10px; padding: 5px 12px; }
+/* with a banner above the page there is no gap to sit in: then it takes a place of its own below the banner */
+.content:has(#banners > *) .save-line:has(> .banner:not(.hidden)) { height: auto; top: 62px; margin-bottom: 20px; }
+.content:has(#banners > *) .save-line > .banner { position: static; }
+.save-error { position: sticky; top: 62px; z-index: 2; background: var(--bg); border-radius: 8px; }
 select:disabled, input:disabled { opacity: .5; cursor: default; }
 button svg, span[data-icon] svg { width: 16px; height: 16px; display: block; }
 
@@ -236,6 +267,7 @@ label.tile { cursor: pointer; position: relative; }
 .banner { padding: 9px 12px; border-radius: 8px; border: 1px solid; font-size: 13px; }
 .banner.error { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 8%, transparent); }
 .banner.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.banner.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 14%, var(--bg)); }
 .banner.note { border-color: var(--line); background: var(--field); }
 .banner.parts > * + * { margin-top: 1.4em; }
 .banner.parts > a { display: block; width: fit-content; }
@@ -255,6 +287,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .small, .hint { font-size: 12px; }
 .hint { color: var(--muted); }
+.hint .stand-out { color: var(--text); }   /* white in the dark theme, black in the light one */
 .mono, code { font-family: var(--mono); font-size: 12.5px; }
 
 /* logs */
@@ -279,6 +312,7 @@ input.mono, textarea.mono { font-family: var(--mono); font-size: 13px; }
 .tiles.invalid { outline: 2px solid var(--bad); outline-offset: 4px; border-radius: 10px; }
 .warn-field, input.warn-field:focus { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
 textarea { min-height: 70px; }
+textarea.toml { resize: vertical; line-height: 1.5; white-space: pre; overflow: auto; tab-size: 4; }   /* the TOML View's editor */
 .budget { width: 76px; padding: 4px 8px; font-family: var(--mono); }
 .actionbar { position: sticky; bottom: 12px; z-index: 2; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 18px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(4px); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
 .actionbar .hint { margin-left: auto; }
@@ -412,6 +446,9 @@ details.group > summary .sub { color: var(--muted); font-size: 12px; }
 .tile .h .temp { font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 /* a card tile's title stays one line: the name is cut with "…", temperature and VRAM badge keep their place */
 .tile .fold-head { flex-wrap: nowrap; }
+/* the loaded model's tiles: the ones left share the row when others are switched off */
+.tiles.four.fit { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.tiles.two.fit { grid-template-columns: repeat(auto-fit, minmax(max(300px, calc(50% - 6px)), 1fr)); }
 .tiles.gpu-tiles { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); }
 .tile .fold-head .gpu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .fold-head > .grow { flex: 1 1 0; }

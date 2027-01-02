@@ -29,7 +29,7 @@ export async function deleteConfig(name) {
 
 export function renderShell() {
   const first = location.hash.slice(2).split("/")[0];
-  const route = ["configs", "models", "downloads", "new", "logs", "hardware"].includes(first) ? first : "dashboard";
+  const route = ["configs", "models", "downloads", "new", "logs", "hardware", "settings"].includes(first) ? first : "dashboard";
   document.querySelectorAll(".nav[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   patch($("model-nav"), ...(state.models ? state.models.configs : []).map((c) =>
     el("a", { class: "nav" + (onConfigPage(c.name) ? " active" : ""), href: `#/configs/${c.name}`, title: c.name, "data-key": c.name },

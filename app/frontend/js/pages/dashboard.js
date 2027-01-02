@@ -2,6 +2,7 @@
 import { state } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile, patch } from "../dom.js";
+import { diskName, loadText, speedText } from "../disks.js";
 import { GIB, runningCount } from "../units.js";
 import { configEntry, catalogRow, isPictureFile, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
 import { configGroups } from "../config-groups.js";
@@ -32,6 +33,15 @@ export const TILE_HELP = {
     + "modes, reads from disk. The more are found in VRAM, the faster the answers.",
 };
 
+/** Whether a line or a tile is switched on (Settings page, "Dashboard"). */
+const shows = (name) => !state.status || state.status.dashboard[name];
+
+/** A row of the loaded model's tiles, [name, tile], without those switched off; null when none is left. */
+function tileRow(kind, tiles) {
+  const on = tiles.filter(([name]) => shows(name)).map(([, node]) => node);
+  return on.length ? el("div", { class: `tiles ${kind} fit` }, ...on) : null;
+}
+
 function liveTile(title, badges, text, bar) {
   if (!TILE_HELP[title]) console.error(`Strata Supervisor: the dashboard tile "${title}" has no explanation (TILE_HELP).`);
   return tile(title, badges, text, bar, TILE_HELP[title]);
@@ -45,8 +55,9 @@ export function dashboardPage() {
   const downloadBox = el("div", { class: "hidden" });
   const loadBox = el("div");
   const memBox = el("div");
+  const diskBox = el("div");
   const tableBox = el("div", { class: "stack" });
-  showView(el("div", { class: "stack" }, liveBox, downloadBox, loadBox, memBox, tableBox));
+  showView(el("div", { class: "stack" }, liveBox, downloadBox, loadBox, memBox, diskBox, tableBox));
   let files = null;
   let error = null;
   let live = null;       // GET /api/live: { name, metrics, error }
@@ -335,7 +346,7 @@ export function dashboardPage() {
       `Since the load: ${num(t.requests)} request${t.requests === 1 ? "" : "s"}, ${num(t.prompt_tokens)} tokens in, ${num(t.output_tokens)} out.`) : null;
     // bottom right, under the Context tile: the config's test chat (user, 2026-12-04) and its logs
     const chat = el("button", { onclick: () => go(`#/configs/${live.name}/chat`) }, icon("chat"), "Test chat");
-    return el("div", { class: "stack" }, el("div", { class: "tiles four" }, phase, speed, queue, context),
+    return el("div", { class: "stack" }, tileRow("four", [["phase", phase], ["speed", speed], ["queue", queue], ["context", context]]),
       expertTiles(m),
       el("div", { class: "line" }, totals, el("div", { class: "grow" }), chat, logsButton(live.name)));
   }
@@ -417,14 +428,15 @@ export function dashboardPage() {
       // sent nothing, not that the page left something out (user, 2026-12-13)
       experts = liveTile("Experts", [], "No values delivered by Strata for this model.", null);
     }
-    return el("div", { class: "tiles two" }, drafter, experts);
+    return tileRow("two", [["drafter", drafter], ["experts", experts]]);
   }
 
   // Memory in one line (user, 2026-12-05): each card's VRAM, RAM and swap, the same figures as the Hardware page,
   // from /api/status. The card title opens the Hardware page.
   function renderMemory() {
     const status = state.status;
-    if (!status) { patch(memBox); return; }
+    memBox.classList.toggle("hidden", !shows("memory"));
+    if (!status || !shows("memory")) { patch(memBox); return; }
     const gib = (bytes) => (bytes / GIB).toFixed(1);
     const head = (label, ...rest) => el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, label), ...rest);
     const item = (label, used, total, unit) => el("div", { class: "mem-item", title: `${label}: ${used} of ${total} ${unit} used` },
@@ -449,7 +461,8 @@ export function dashboardPage() {
   // gpu_busy_percent), CPU from status.cpu_load (the server's CPU load, all cores, host/cpu.py).
   function renderLoad() {
     const status = state.status;
-    if (!status) { patch(loadBox); return; }
+    loadBox.classList.toggle("hidden", !shows("load"));
+    if (!status || !shows("load")) { patch(loadBox); return; }
     // Above the bar the name and, right, temperature and power ("62 °C | 180 W"); below it, left, the load in %
     // (user, 2026-12-15). A value the server cannot read is simply left out here (the Hardware page says "unknown").
     const has = (x) => typeof x === "number";
@@ -469,6 +482,23 @@ export function dashboardPage() {
         el("div", { class: "mem-grid" }, ...items))));
   }
 
+  // The disks chosen on the Settings page, drawn like the load line (user, 2027-01-02): above the bar read and write
+  // speed, below it the load. Nothing while none is chosen or "Show on Dashboard" is off.
+  function renderDisks() {
+    const disks = state.status && state.status.disks;
+    const shown = Boolean(disks && disks.length && shows("disks"));
+    diskBox.classList.toggle("hidden", !shown);
+    if (!shown) { patch(diskBox); return; }
+    const items = disks.map((d) => el("div", { class: "mem-item", title: diskName(d), "data-key": d.id },
+      el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, diskName(d)),
+        d.found ? el("span", { class: "mono" }, `R ${speedText(d.read_bps)} | W ${speedText(d.write_bps)}`) : null),
+      meter(d.busy_pct || 0, `disk:${d.id}`),
+      el("div", { class: "mem-under mono" }, d.found ? loadText(d) : "not found")));
+    patch(diskBox, el("section", { class: "card" },
+      el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Disks"),
+        el("div", { class: "mem-grid" }, ...items))));
+  }
+
   // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes,
   // and when an entry of the download queue has started or ended.
   const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}|`
@@ -484,10 +514,12 @@ export function dashboardPage() {
     renderLive();
     renderLoad();
     renderMemory();
+    renderDisks();
   }
 
   renderLoad();
   renderMemory();
+  renderDisks();
   load();
   poll();
   return { update, poll };

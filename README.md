@@ -44,14 +44,17 @@ project.*
   them; delete with confirmation. Models that keep all builds in one folder get a heading of their own with
   one row per build and the files the builds share below it; an unfinished download is one entry.
 - **Hardware page**: the system, the CPU and each graphics card (architecture, driver, power limit,
-  temperature) with bars for load, VRAM and power.
+  temperature) with bars for load, VRAM and power; read and write speed of a disk you choose.
+- **Settings page**: the supervisor's own settings; what the dashboard shows, the disk whose load is
+  shown, and when the download queue may run (time window, beside a loaded model or not).
+- **TOML View**: a switch shows a config's file, or the settings file, as text to edit in the browser.
 - **Logs** of the launch, the engine and the supervisor, with the API key hidden.
 - **One port** for the web UI and the API: the UI passes everything under `/v1` on to Strata. A separate
   API port (container port `8080`) is optional; apps that use it talk to Strata directly.
 - While no model runs, the API answers `503` with "No model loaded in Strata." and
   `GET /v1/models` lists nothing.
-- **Light and dark mode**: the UI follows the system setting; **Theme** at the bottom of the sidebar
-  switches it, and the browser remembers the choice.
+- **Light and dark mode**: **Theme** at the bottom of the sidebar chooses System (follows your device, also when it
+  changes), Light or Dark; the browser remembers the choice.
 - **Offline mark**: when the container stops answering, the browser tab shows a red `!` on its icon
   and "(offline)" after its title, so an old tab is easy to spot.
 
@@ -106,7 +109,7 @@ Install **strata-supervisor** from Community Applications, or add
 docker run -d --name strata-supervisor --gpus all \
   -p 8081:8081 \
   --ulimit memlock=-1:-1 --shm-size 2g \
-  -e ALLOWED_HOSTS=192.168.1.10,myserver \
+  -e ALLOWED_HOSTS=192.168.1.10,myserver -e TZ=Europe/Vienna \
   -v /srv/strata/data:/data \
   -v /srv/strata/config:/config \
   ghcr.io/sognix/strata-supervisor:latest
@@ -119,7 +122,7 @@ docker run -d --name strata-supervisor \
   --device /dev/kfd --device /dev/dri --group-add video \
   -p 8081:8081 \
   --ulimit memlock=-1:-1 --shm-size 2g \
-  -e ALLOWED_HOSTS=192.168.1.10,myserver \
+  -e ALLOWED_HOSTS=192.168.1.10,myserver -e TZ=Europe/Vienna \
   -v /srv/strata/data:/data \
   -v /srv/strata/config:/config \
   ghcr.io/sognix/strata-supervisor:latest-rocm-gfx110x
@@ -153,12 +156,13 @@ and `dev-<flavor>` follow the main branch and are for testing.
 | `API_KEY` / `API_KEY_FILE` | empty | Inference key, 16 characters or more. Empty: one is made once and kept in `/data/state/api-key` |
 | `ALLOWED_HOSTS` | empty | Host names or IPs the UI answers to, comma separated (not for `/v1`, which Strata checks). Recommended, see [Security](#security) |
 | `TEST_SYSTEM` | empty | `true` marks this container as a test system: a red TEST on the logo and the tab icon |
+| `TZ` | UTC | Your time zone, e.g. `Europe/Vienna`, for the times in the logs and the download window. Unraid sets it by itself; instead you can mount the host's `/etc/localtime` read-only |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files written to `/config` |
 
 | Path | Content |
 | --- | --- |
 | `/data` | Strata's models, prepared data, state and the API key. Needs lots of room |
-| `/config` | One TOML file per model config in `models/`; the supervisor's own settings in `supervisor-settings/` (the dashboard's groups); `last-seen-version` (the changelog popup after an update) |
+| `/config` | One TOML file per model config in `models/`; the supervisor's own settings in `supervisor-settings/` (the config groups, the Settings page, and `last-seen-version` for the changelog popup after an update) |
 | `/models` | Optional: your own GGUF files, one sub-folder per model. Writable if the Models page should be able to delete there |
 
 `docker stop` must finish within Unraid's "Docker Stop Timeout" (10 s by default). The supervisor stops

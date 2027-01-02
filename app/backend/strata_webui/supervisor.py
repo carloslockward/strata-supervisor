@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import migrations
 from .core.commands import run_command
 from .core.logbuf import log  # printed and kept for the web UI's Logs page
 from .core.messages import supervisor_error, supervisor_info
@@ -59,13 +60,14 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
     """`paths` and `python_bin` are only changed by the local dev run (test/python/dev_run.py)."""
     env = dict(os.environ)
     paths = paths or Paths()
-    report = run_checks(paths, env)
-    print_report(report)
-    print_gpus(report.backend)
     try:
         owner = owner_from_env(env)
     except ValueError:
-        owner = Owner(99, 100)  # already reported by the start checks
+        owner = Owner(99, 100)  # the start checks report it
+    migrations.run(paths.config, owner)   # first of all (user, 2027-01-02)
+    report = run_checks(paths, env)
+    print_report(report)
+    print_gpus(report.backend)
 
     try:   # before anything can load: an update of a model file that a stop of the container cut off (model_files.py)
         for path, result in model_files.settle_all(paths.data / "Strata-data" / "models"):

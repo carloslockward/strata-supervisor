@@ -25,6 +25,11 @@ LABEL org.opencontainers.image.title="Strata Supervisor" \
 COPY app/ /opt/strata-supervisor/
 COPY LICENSE NOTICE.md CHANGELOG.md /opt/strata-supervisor/
 
+# Strata's image has no time zone data, so TZ=Europe/Vienna would count as UTC: the download window (web/settings.py) and
+# the times in the logs need it. Also for a mounted /etc/localtime of the host.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
 # PUID/PGID own the files the supervisor creates in /config (Unraid default nobody:users).
 ENV PUID=99 \
     PGID=100 \

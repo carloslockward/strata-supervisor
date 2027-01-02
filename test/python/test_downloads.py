@@ -41,12 +41,13 @@ class QueueTest(unittest.TestCase):
         self.launcher = FakeLauncher()
         self.blocked: set[str] = set()
         self.full: set[str] = set()
+        self.held_back: str | None = None
         self.discarded: list[str] = []
         self.started: list[str] = []
         self.refuse: dict[str, Exception] = {}
         self.queue = DownloadQueue(self.launcher, self.start, lambda i: "waiting" if i.key in self.blocked else None,
                                    lambda item, run: None, lambda text: f"tagged {text}",
-                                   lambda i: "full" if i.key in self.full else None, lambda i: self.discarded.append(i.key))
+                                   lambda i: "full" if i.key in self.full else None, lambda i: self.discarded.append(i.key), lambda: self.held_back)
 
     def start(self, item: Item) -> None:
         if item.key in self.refuse:
@@ -124,6 +125,20 @@ class QueueTest(unittest.TestCase):
         self.queue.hold(a, False)
         self.assertEqual(self.started, ["a", "b", "c", "a"])
         self.assertEqual(self.queue.finished[0].key, "c")
+
+    def test_held_back_stops_the_running_one_and_goes_on_by_itself(self) -> None:
+        self.add("a", "b")
+        self.held_back, self.blocked = "waiting: later", {"a", "b"}        # the window ends
+        self.queue.tick()
+        deadline = time.monotonic() + 5
+        while self.launcher.run and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.queue.tick()
+        self.assertEqual((self.started, self.keys(), self.queue.running), (["a"], ["a", "b"], None))
+        self.assertEqual([w["held"] for w in self.queue.snapshot()["waiting"]], [False, False])   # waiting, not paused
+        self.held_back, self.blocked = None, set()
+        self.queue.tick()
+        self.assertEqual(self.started, ["a", "a"])
 
     def test_cancel_and_delete(self) -> None:
         a, _, c = self.add("a", "b", "c")

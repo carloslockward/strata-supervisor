@@ -1,11 +1,12 @@
 // The grouped config list, the same on the dashboard and on the Model configs page (user, 2026-12-30): the views
 // "My groups" (the person's own groups, the default) and "By model" (user, 2026-12-15), folding, drag and drop, the
-// search field. Each page draws its own rows. The groups live on the server, the view and what is folded in this
-// browser, so a change on one page shows on the other.
+// search field. Each page draws its own rows. The groups live on the server, and so do the view and what is
+// folded (page-views.js), so a change on one page shows on the other.
 import { state } from "./state.js";
 import { api } from "./api.js";
 import { el, icon, searchField, textMatches } from "./dom.js";
 import { catalogRow, rowTitle, titleOf } from "./catalog.js";
+import { foldedIn, setView, viewOf } from "./page-views.js";
 
 // Kept across the pages, so the other page starts with them instead of waiting for the server.
 let groups = null;        // GET /api/dashboard-groups: [{ name, configs }] in their order
@@ -32,14 +33,13 @@ export function configGroups(box, redraw) {
     redraw();
   }
 
-  const VIEW_KEY = "dashboard-view";
-  // "My groups" always at first, also before there is a group (user, 2026-12-15); "By model" once chosen in this browser
+  // "My groups" always at first, also before there is a group (user, 2026-12-15); "By model" once chosen
   function view() {
     if (!groups) return "model";   // the groups are not read yet
-    try { return localStorage.getItem(VIEW_KEY) === "model" ? "model" : "groups"; } catch (e) { return "groups"; }
+    return viewOf("configs").view;
   }
-  function setView(v) {
-    try { localStorage.setItem(VIEW_KEY, v); } catch (e) { /* private mode */ }
+  function chooseView(v) {
+    setView("configs", { view: v });
     redraw();
   }
 
@@ -47,7 +47,7 @@ export function configGroups(box, redraw) {
     const name = (prompt("Name of the new group:") || "").trim();
     if (!name) return;
     if (groups && groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) { alert(`There is already a group called "${name}".`); return; }
-    try { localStorage.setItem(VIEW_KEY, "groups"); } catch (e) { /* private mode */ }
+    if (view() !== "groups") setView("configs", { view: "groups" });
     saveGroups([...(groups || []), { name, configs: [] }]);
   }
 
@@ -64,6 +64,8 @@ export function configGroups(box, redraw) {
     const g = groups.find((x) => x.name === name);
     const n = g ? g.configs.length : 0;
     if (!confirm(`Delete the group "${name}"?` + (n ? `\n\nIts ${n} config${n === 1 ? "" : "s"} move${n === 1 ? "s" : ""} to "Ungrouped"; no config is deleted.` : ""))) return;
+    const folded = foldedGroups();
+    if (folded.delete(`group:${name}`)) storeFolded(folded);   // a later group of that name starts open
     saveGroups(groups.filter((x) => x.name !== name));
   }
 
@@ -167,11 +169,11 @@ export function configGroups(box, redraw) {
     const map = new Map();
     for (const c of configs) {
       const cfg = c.config;
-      const key = !cfg ? "\u0000invalid" : cfg.model_path ? `own:${cfg.model_path}` : `strata:${cfg.family}/${cfg.model}`;
+      const key = !cfg ? "invalid:" : cfg.model_path ? `own:${cfg.model_path}` : `strata:${cfg.family}/${cfg.model}`;
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(c);
     }
-    const order = [...map.entries()].sort(([a], [b]) => (a.startsWith("\u0000") ? 1 : 0) - (b.startsWith("\u0000") ? 1 : 0));
+    const order = [...map.entries()].sort(([a], [b]) => (a === "invalid:" ? 1 : 0) - (b === "invalid:" ? 1 : 0));
     const folded = query ? new Set() : foldedGroups();
     return order.flatMap(([key, list]) => {
       groupKeys.push(key);
@@ -188,24 +190,16 @@ export function configGroups(box, redraw) {
     });
   }
 
-  // Folded groups, kept per browser (user, 2026-12-15; like the sidebar's config list): all unfolded at first.
-  // "Ungrouped" is folded at first (user, 2026-12-15); once opened it stays open in this browser
-  // (`dashboard-ungrouped-open`), so it is kept apart from the list of folded groups.
+  // Folded groups (user, 2026-12-15; on the server since 2027-01-02): all unfolded at first. "Ungrouped" is folded at
+  // first (user, 2026-12-15) and stays open once opened, so it is kept apart from the list of folded groups.
   const UNGROUPED = "group:";
   function foldedGroups() {
-    let folded;
-    try { folded = new Set(JSON.parse(localStorage.getItem("dashboard-folded") || "[]")); } catch (e) { folded = new Set(); }
-    folded.delete(UNGROUPED);
-    let open = false;
-    try { open = localStorage.getItem("dashboard-ungrouped-open") === "1"; } catch (e) { /* private mode */ }
-    if (!open) folded.add(UNGROUPED);
+    const folded = foldedIn("configs");
+    if (viewOf("configs").ungrouped_folded) folded.add(UNGROUPED);
     return folded;
   }
   function storeFolded(folded) {
-    try {
-      localStorage.setItem("dashboard-ungrouped-open", folded.has(UNGROUPED) ? "" : "1");
-      localStorage.setItem("dashboard-folded", JSON.stringify([...folded].filter((k) => k !== UNGROUPED)));
-    } catch (e) { /* private mode */ }
+    setView("configs", { folded: [...folded].filter((k) => k !== UNGROUPED), ungrouped_folded: folded.has(UNGROUPED) });
   }
   function saveFolded(folded) { storeFolded(folded); redraw(); }
   function toggleGroup(key) {
@@ -239,7 +233,7 @@ export function configGroups(box, redraw) {
     }
     // the view switch, always (user, 2026-12-15)
     const groupTools = groups
-      ? [link("My groups", () => setView("groups"), v === "groups"), dot(), link("By model", () => setView("model"), v === "model")] : [];
+      ? [link("My groups", () => chooseView("groups"), v === "groups"), dot(), link("By model", () => chooseView("model"), v === "model")] : [];
     return {
       rows,
       error: groupsError,
