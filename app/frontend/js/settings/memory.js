@@ -1,5 +1,5 @@
 // Settings form, section 4 "Memory": the VRAM reserve per card and the RAM mode, with an estimate per mode.
-import { state } from "../state.js";
+import { state, backend } from "../state.js";
 import { el, badge, card } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { RAM_MODES } from "../catalog.js";
@@ -7,6 +7,7 @@ import { conversationCapGib, engineOrder, ramEstimates } from "../estimate.js";
 import { input, explained } from "./fields.js";
 
 const whole = (v, lo, hi) => /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
+const each = (engine) => Boolean(engine.reserveEach && engine.reserveEach(backend()));
 const RESERVE_RULE = (v) => v === "" || whole(v, 0, 262144) ? "" : "Empty or a whole number of MiB, 0 to 262144.";
 
 export function memorySection(ctx) {
@@ -63,7 +64,7 @@ export function memorySection(ctx) {
   }
 
   function updateReserveLabels() {
-    if (ctx.engine.reserveEach) {  // NemoChonk: one number for every card it uses (catalog.js, ENGINES)
+    if (each(ctx.engine)) {  // NemoChonk, Muse-Glimmer: one number for every card it uses (catalog.js, ENGINES)
       reserveFirst.textContent = "GPU memory for other apps";
       reserveLater.textContent = "VRAM reserve, later cards";
       return;
@@ -76,14 +77,14 @@ export function memorySection(ctx) {
 
   /**
    * Qwen3.6 and the native families have no RAM modes and no VRAM reserve: their engines place the experts themselves.
-   * NemoChonk-Nano-95B-A7B (Strata 0.2.35) takes one reserve for every card it uses (engine.reserveEach).
+   * NemoChonk-Nano-95B-A7B (Strata 0.2.35) and Muse-Glimmer on NVIDIA (0.2.49) take one reserve for every card it uses (engine.reserveEach).
    */
   function sync(engine) {
     const own = engine.own;
-    const each = Boolean(engine.reserveEach);
-    reserve.disabled = own && !each;
+    const perCard = each(engine);
+    reserve.disabled = own && !perCard;
     reserveLaterInput.disabled = own;
-    reserveFirstExplain.textContent = each ? "MiB kept free on each card it uses, for the desktop or other programs · empty = none"
+    reserveFirstExplain.textContent = perCard ? "MiB kept free on each card it uses, for the desktop or other programs · empty = none"
       : own ? "not used by this model" : "first card in Strata's order · empty = Strata's default";
     reserveLaterExplain.textContent = own ? "not used by this model" : "later cards · empty = Strata's default";
     updateReserveLabels();
@@ -102,7 +103,7 @@ export function memorySection(ctx) {
       return {
         ram_mode: mode && !engine.own ? mode.value : "normal",
         ram_budget_gib: mode && !engine.own && mode.value === "budget" ? Number(budgetInput.value || 0) : 0,
-        vram_reserve_mib: engine.own && !engine.reserveEach ? null : num(reserve.value),
+        vram_reserve_mib: engine.own && !each(engine) ? null : num(reserve.value),
         vram_reserve_later_mib: engine.own ? null : num(reserveLaterInput.value),
       };
     },

@@ -8,6 +8,7 @@ write permission for owner and group. See IMPLEMENTATION.md, "Goals and scope".
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +61,21 @@ def make_dirs(path: Path, owner: Owner, stop_at: Path) -> None:
 def set_file_owner(path: Path, owner: Owner) -> None:
     """Give a file the supervisor wrote the owner and FILE_MODE."""
     _apply(Path(path), owner, FILE_MODE)
+
+
+def write_file(path: Path, text: str, owner: Owner, stop_at: Path) -> None:
+    """Write a file whole or not at all (a temporary file beside it, then a rename), with its folders (make_dirs())."""
+    path = Path(path)
+    make_dirs(path.parent, owner, stop_at)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        set_file_owner(tmp, owner)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _apply(path: Path, owner: Owner, mode: int) -> None:

@@ -24,8 +24,8 @@ from ..core.messages import supervisor_error
 from ..strata import model_config as mc
 from ..strata import scheduler
 from ..strata.launcher import LaunchError, check_model_name
-from . import models_api, proxy
-from .api import AppState
+from . import models_api, proxy, settings
+from .api import GROUPS_FILE, AppState
 
 
 # The page: app/frontend, next to app/backend, in the repo and in the image alike.
@@ -39,12 +39,14 @@ INFERENCE_PATHS = frozenset({"/v1/chat/completions", "/v1/completions", "/v1/mes
 # How long POST /models/unload?wait=1 waits for the model to be gone.
 UNLOAD_WAIT_S = 200.0
 
-NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete|rename))?")
+NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete|rename|toml))?")
 
 DOWNLOAD_ROUTE = re.compile(r"/api/downloads/(add|move|remove|hold|cancel|retry|pause|clear)")
 
 LOG_ROUTE = re.compile(r"/api/logs/([^/]+)")
 # The page's modules (app/frontend/js): lowercase names and folders only, so no "..", no hidden file, nothing but .js.
+SETTINGS_TOML_ROUTE = re.compile(r"/api/settings/toml/(" + "|".join([*settings.FILES, GROUPS_FILE]) + ")")
+
 JS_ROUTE = re.compile(r"/js/((?:[a-z0-9-]+/)*[a-z0-9-]+\.js)")
 
 
@@ -319,6 +321,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, self.app.hardware())
             elif path == "/api/dashboard-groups":
                 self._send_json(200, self.app.dashboard_groups())
+            elif path == "/api/settings":
+                self._send_json(200, self.app.settings_page())
+            elif SETTINGS_TOML_ROUTE.fullmatch(path):
+                self._send_json(200, self.app.settings_toml(SETTINGS_TOML_ROUTE.fullmatch(path).group(1)))
+            elif path.endswith("/toml") and NAME_ROUTE.fullmatch(path):
+                self._send_json(200, self.app.config_toml(NAME_ROUTE.fullmatch(path).group(1)))
             elif path == "/api/live":
                 self._send_json(200, self.app.live())
             elif path == "/api/logs":
@@ -337,6 +345,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
             else:
                 self._error(404, "Not found.")
+        except mc.ConfigError as exc:
+            self._error(400, str(exc))
         except OSError as exc:
             self._error(500, f"Could not read a file: {exc}")
 
@@ -396,6 +406,13 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/dashboard-groups":
                 self._send_json(200, app.save_dashboard_groups(body))
                 return
+            if path == "/api/settings":
+                self._send_json(200, app.save_settings(body))
+                return
+            match = SETTINGS_TOML_ROUTE.fullmatch(path)
+            if match:
+                self._send_json(200, app.save_settings_toml(match.group(1), body))
+                return
             match = NAME_ROUTE.fullmatch(path)
             if not match:
                 self._error(404, "Not found.")
@@ -413,6 +430,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, app.rename(name, body))
             elif action == "plan":
                 self._send_json(200, app.plan(name, body.get("config")))
+            elif action == "toml":
+                self._send_json(200, app.save_config_toml(name, body))
             elif action == "load":
                 self._send_json(202, app.load(name))
         except (mc.ConfigError, LaunchError) as exc:

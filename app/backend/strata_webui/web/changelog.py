@@ -2,7 +2,7 @@
 sections the person has not seen yet.
 
 CHANGELOG.md is shipped in the image next to the backend (Dockerfile), so this works without internet. Which version
-was seen last is kept in one small file in /config (`last-seen-version`), so the popup comes once per installation,
+was seen last is kept in one small file (`/config/supervisor-settings/last-seen-version`), so the popup comes once per installation,
 in whichever browser opens the page first (there are no users to tell apart). Rules:
 
 - `dev` builds: no popup, the file is never written.
@@ -13,12 +13,11 @@ in whichever browser opens the page first (there are no users to tell apart). Ru
 
 from __future__ import annotations
 
-import os
 import re
-import tempfile
 from pathlib import Path
 
-from ..core.ownership import Owner, set_file_owner
+from ..core.ownership import Owner, write_file
+from .dashboard_groups import SETTINGS_DIR
 
 SEEN_FILE = "last-seen-version"
 HEADING = re.compile(r"^## \[v?([0-9]+(?:\.[0-9]+)*)\](?:\s*-\s*(\S+))?\s*$")
@@ -59,9 +58,13 @@ def is_release(version: str) -> bool:
     return bool(VERSION.fullmatch(version or ""))
 
 
+def seen_path(config_dir: Path) -> Path:
+    return Path(config_dir) / SETTINGS_DIR / SEEN_FILE
+
+
 def read_seen(config_dir: Path) -> str | None:
     try:
-        text = (config_dir / SEEN_FILE).read_text(encoding="utf-8").strip()
+        text = seen_path(config_dir).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return None
     return text if is_release(text) else None
@@ -69,20 +72,12 @@ def read_seen(config_dir: Path) -> str | None:
 
 def write_seen(config_dir: Path, version: str, owner: Owner) -> None:
     """Write the file atomically, owned like the model configs (PUID/PGID)."""
-    fd, tmp_name = tempfile.mkstemp(dir=config_dir, prefix=f".{SEEN_FILE}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(version + "\n")
-        set_file_owner(tmp, owner)
-        os.replace(tmp, config_dir / SEEN_FILE)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_file(seen_path(config_dir), version + "\n", owner, stop_at=Path(config_dir))
 
 
 def mark_fresh_install(config_dir: Path, current: str, has_configs: bool, owner: Owner) -> None:
     """At startup: on a fresh install remember the current version, so the first page load shows no popup."""
-    if not is_release(current) or has_configs or (config_dir / SEEN_FILE).exists():
+    if not is_release(current) or has_configs or seen_path(config_dir).exists():
         return
     try:
         write_seen(config_dir, current, owner)

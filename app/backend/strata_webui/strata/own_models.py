@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from ..core.commands import Runner, first_json
 from .gguf import GgufError, read_header
+from .state_fixes import forget_hardware
 
 IDENTIFY_TIMEOUT_S = 60.0  # measured about 1 s for an 85 GB folder (0.2.22); Strata reads headers, not the files
 
@@ -167,6 +168,7 @@ def identify(strata_bin: Path, folder: Path, runner: Runner) -> dict:
     """
     out: dict = {"path": str(folder), "ok": False, "family": None, "model": None, "title": None,
                  "message": None, "code": None}
+    forget_hardware()
     code, stdout = runner([str(strata_bin), "launch", "--plan", "--output", "json", "--yes",
                            "--model-path", str(hy41_first_shard(folder) or folder)], IDENTIFY_TIMEOUT_S)
     data = first_json(stdout)

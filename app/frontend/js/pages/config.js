@@ -1,6 +1,6 @@
 // One config's page: its header with load and progress, and the tabs Overview, Chat, Logs and Settings.
 import { state, backend } from "../state.js";
-import { api } from "../api.js";
+import { api, refreshModels } from "../api.js";
 import { el, badge, banner, card, cardHead, facts, patch, patchElement } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, draftingOf, familyOptionText,
@@ -13,6 +13,7 @@ import { downloadButton } from "./downloads.js";
 import { chatTab } from "./chat.js";
 import { configLogsTab } from "./logs.js";
 import { settingsForm } from "../settings/form.js";
+import { tomlView } from "../toml-view.js";
 
 const TABS = ["overview", "chat", "logs", "settings"];
 
@@ -42,11 +43,12 @@ export function configPage(name, tab) {
     if (prog || own) patch(headProgress, progressBlock(prog, own));
   }
   updateHeader();
-  const inner = tab === "logs" ? configLogsTab(body, name) : tab === "settings" ? settingsForm(body, name, entry)
+  const inner = tab === "logs" ? configLogsTab(body, name) : tab === "settings" ? settingsTab(body, name, entry)
     : tab === "chat" ? chatTab(body, name, entry) : overviewTab(body, name, entry);
   return {
     update() { updateHeader(); if (inner && inner.update) inner.update(); },
     poll() { if (inner && inner.poll) inner.poll(); },
+    unsaved: () => Boolean(inner && inner.unsaved && inner.unsaved()),
   };
 }
 
@@ -58,7 +60,7 @@ const table3 = (cells) => el("div", { class: "table3" }, ...cells);
 function overviewTab(body, name, entry) {
   const cfg = entry.config;
   if (!cfg) {
-    body.append(banner("error", entry.error), el("p", {}, "Fix the file by hand or open ", el("a", { href: `#/configs/${name}/settings` }, "Settings"), "."));
+    body.append(banner("error", entry.error), el("p", {}, "Put the file right under ", el("a", { href: `#/configs/${name}/settings` }, "Settings"), " (TOML View)."));
     return null;
   }
   const row = catalogRow(cfg);
@@ -114,6 +116,21 @@ function overviewTab(body, name, entry) {
   };
 }
 
+/** The form, or with "TOML View" on the config's file as text. A file that cannot be read opens as text. */
+function settingsTab(body, name, entry) {
+  const loaded = state.status && state.status.model.active === name;
+  const view = tomlView({
+    files: [{ url: `/api/models/${name}/toml`, title: "TOML" }],
+    gui: (box) => settingsForm(box, name, configEntry(name)).dirty,
+    hint: loaded ? "This model is loaded. Saved changes apply at its next load." : null,
+    savedText: "Config saved. Changes apply at the next load.",
+    onsaved: () => refreshModels(),
+    open: Boolean(entry.error),
+  });
+  body.append(...view.nodes);
+  return { unsaved: view.unsaved };
+}
+
 /** The saved settings as a list. Qwen3.6 and the native families skip KV format, RAM mode and VRAM reserve. */
 function settingsFacts(cfg, row, name) {
   const engine = engineOf(row);
@@ -140,10 +157,10 @@ function settingsFacts(cfg, row, name) {
     ...(draftingOf(row) ? [["Drafter", familyOptionText(draftingOf(row), cfg.drafting)]] : []),
     ["Parallel requests", cfg.parallel || parallelDefault(row)], ["Cards", roleText()],
     ["RAM mode", engine.own ? unused() : ramModeLabel(cfg)],
-    ["VRAM reserve", engine.reserveEach ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
+    ["VRAM reserve", engine.reserveEach && engine.reserveEach(backend()) ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
       : engine.own ? unused() : reserveText(cfg)],
     // the family's own options (FAMILY_OPTIONS), each with Strata's choice when empty
-    ...(FAMILY_OPTIONS[engine.id] || []).map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
+    ...(FAMILY_OPTIONS[engine.id] || []).filter((o) => !o.cudaOnly || backend() === "cuda").map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
     ["Advanced", cfg.extra_set.length ? mono(cfg.extra_set.join(" ")) : "—"],
   ]);
 }

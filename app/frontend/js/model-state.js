@@ -55,6 +55,8 @@ export function canDownload(name) {
 /** For the question before a download or an update: what it means for the loaded model, or "" (user, 2026-12-30). `waits`:
  * it starts only after that model's unload, so it slows nothing down. */
 export function loadedNote(waits = false) {
+  const held = state.status && state.status.downloads.held_back;   // the Settings page's section Downloads
+  if (held && !waits) return `\n\nIt does not start yet, because of the settings for downloads (${held.replace(/^waiting: /, "")}).`;
   const name = state.status && state.status.model.active;
   if (!name || modelState(name) === "stopped") return "";
   return "\n\n" + (waits ? `${name} is loaded and uses files of the same model family: this starts after you have unloaded it.`

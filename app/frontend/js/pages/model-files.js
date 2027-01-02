@@ -4,6 +4,7 @@ import { api, refreshModels } from "../api.js";
 import { el, icon, badge, cardHead, meter, patch, searchField, textMatches } from "../dom.js";
 import { GIB, gib } from "../units.js";
 import { catalogRow, groupOf, isPictureFile, namesBuild, nativeKind, ownFileNames, rowTitle } from "../catalog.js";
+import { foldedIn, setFolded } from "../page-views.js";
 import { setCrumb, showView, addNote } from "../shell.js";
 import { heldText, loadedNote, offeredBadge, strataDownloads, updateLabel } from "../model-state.js";
 import { parkedRow } from "../parked.js";
@@ -325,7 +326,7 @@ export function modelFilesPage(focus = null) {
     const coming = others.filter((r) => !rest.some((e) => folderRow(e) === r)).map((r) => comingRow(itemOf(r), r));
     if (!grouped) return searched(rest.length || !coming.length ? [...rows(rest, "strata", "Strata has not downloaded a model yet."), ...coming] : coming);
     if (rest.length || coming.length) {
-      out.push(...group("\u0000other", "Other models", null, rest, [...(rest.length ? rows(rest, "strata", "") : []), ...coming], folded, others.map(itemOf)));
+      out.push(...group("other:", "Other models", null, rest, [...(rest.length ? rows(rest, "strata", "") : []), ...coming], folded, others.map(itemOf)));
     }
     return out;
   }
@@ -352,12 +353,10 @@ export function modelFilesPage(focus = null) {
       ...(isFolded ? [] : hits)];
   }
 
-  // Folded groups, kept per browser (user, 2026-12-15; as on the dashboard): all unfolded at first.
-  function foldedGroups() {
-    try { return new Set(JSON.parse(localStorage.getItem("models-folded") || "[]")); } catch (e) { return new Set(); }
-  }
+  // Folded groups (user, 2026-12-15; as on the dashboard): all unfolded at first.
+  const foldedGroups = () => foldedIn("models");
   function saveFolded(folded) {
-    try { localStorage.setItem("models-folded", JSON.stringify([...folded])); } catch (e) { /* private mode */ }
+    setFolded("models", folded);
     render();
   }
   function toggleGroup(key) {
