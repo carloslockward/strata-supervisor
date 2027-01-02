@@ -680,11 +680,11 @@ per second in short answers, one to three each: a rough guide, not a benchmark. 
 | --- | --- | --- | --- | --- | --- |
 | Inkling-2-Mini | `SQ-10` | 112 to 114 (0.2.49) | 68 | 97 to 146 | yes |
 | Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | 100 to 102 (0.2.49) | 72 | 70 to 77 | yes |
-| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 103 to 116 | yes |
-| Qwen4-35B-A3B | `UD-IQ3_XXS` | 170 to 281 (0.2.49) | 88 | 127 to 131 | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 124 to 170 (0.2.49) | yes |
+| Qwen4-35B-A3B | `UD-IQ3_XXS` | 170 to 281 (0.2.49) | 88 | 133 to 219 (0.2.49) | yes |
 | Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 78 to 144 | yes |
 | NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | 140 to 180 (0.2.48) | – | yes |
-| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 85 | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 83 to 113 (0.2.49) | yes |
 | Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 6 to 7 | yes |
 | DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
 | Ling-3.2-Air | `SQ-96` | – | – | 1.7 to 1.8, with "RAM budget" 38 GiB | yes |

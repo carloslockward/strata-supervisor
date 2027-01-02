@@ -142,7 +142,32 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 - The update arrow works: Inkling's older picture reader shows "update available", a click fetched both newer files (1.2 GB), the mark is gone after it.
 - `tp` switched off again: nothing of it in the next start line.
 
-Not run: AMD; tensor parallelism on two equal cards; Muse-Glimmer on three or more cards; the 12 new Qwen4 builds; Flash-Next, Qwen3.6, Hy4.1, DeepSeek and Ling (engines unchanged).
+Not run on NVIDIA: tensor parallelism on two equal cards; Muse-Glimmer on three or more cards; the 12 new Qwen4 builds; Flash-Next, Qwen3.6, Hy4.1, DeepSeek and Ling (engines unchanged).
+
+**AMD, same day:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (Inkling, Qwen4, Muse-Glimmer and NemoChonk on engine 0.1.101, Hy4.1 0.1.100, DeepSeek and
+Ling 0.1.99, Flash-Next 0.1.98), container 45 GB (`--memory-swap -1`), files on a USB SSD, the desktop in use beside it, all through the web UI: load, three sentences,
+`17*23` → `391`, a picture (red square, "4827"), three sentences, unload. 32K, one card. Only engines whose code changed.
+
+| Config | Load | tok/s (text, `17*23`, picture, text) | Notes |
+| --- | --- | --- | --- |
+| Inkling `SQ-10`, pictures off | 73 s, again 10 s | 96, 138, –, – and 116, 117, –, – | writes `ui_vision_enabled: false` into the run config |
+| Inkling `SQ-10`, pictures on again | 77 s | 106, 132, 118, 100 | `--vision` is in the start line, the picture is read right: the workaround works here too |
+| Inkling `UD-IQ1_S` | 65 s | –, 74, 71, 69 | after the update below; before it, with the older reader, 83 s and the picture right as well |
+| Qwen4 `Compact` | 73 s | 125, 170, 145, 124 | 10240 of 10240 experts on the card |
+| Qwen4 `Compact`, pictures off | 28 s | 131, 153, –, – | "hipMemCreate failed", "falling back to contiguous VRAM allocation (#12437)", 10240 of 10240, as with 0.2.48 |
+| Qwen4 `UD-IQ3_XXS` | 107 s, again 105 s | 170, 219, 219, 133 | 10240 of 10240; reads "427" instead of "4827", see below |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 54 s | 82, 105, 93, 101 | picture read on the card in 6.5 s |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | 128 s | 104, 83, 95, 113 | 16.62 GiB of experts on the card, 26.55 GiB of RAM pinned |
+| NemoChonk `Compact`, the same, RAM limit 12 | 139 s | 63, 43, 86, 88 | `--ram-gib 12`, "pinned RAM 12.00 GiB" |
+
+- **Qwen4 misreads digits in pictures.** Eight pictures (four digits or "HELLO" on a coloured square), each in a conversation of its own: `UD-IQ3_XXS` and `Compact` read 4 of 8 right
+  ("4827" → "4027" or "427", "3961" → "3013"), colour and shape were right; Inkling `SQ-10` and Muse-Glimmer read 8 of 8. The reader's sources (`terminal/tools/vision/own`) are the
+  same in 0.2.48. Strata had reports of misread digits before (#9359, #12050). Not compared with 0.2.48 or NVIDIA.
+- **Model list:** 121 models in 15 families before the first load and after every one; Strata itself offers 120 on this card, the other one is the installed `UD-IQ1_S`.
+- **Form:** no "Tensor parallelism" in any family, the VRAM reserve of Muse-Glimmer is disabled. The AMD engine reads `--vram-reserve-mib` and does not use it (read in `glimmer/hip`).
+- The update arrow works: both newer files (1.2 GB) in about 35 s, the mark is gone after it.
+
+Not run on AMD: two cards; the 12 new Qwen4 builds; Flash-Next, Qwen3.6, Hy4.1, DeepSeek and Ling (engines unchanged).
 
 ## Section 15, loads with Strata 0.2.48 (2026-12-31)
 
