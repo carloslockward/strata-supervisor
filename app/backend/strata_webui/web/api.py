@@ -17,6 +17,7 @@ from ..core.ownership import Owner
 from ..host import memory
 from ..host import system_info
 from ..host.cpu import CpuLoad, package_temp
+from ..host.disks import DiskLoad
 from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
@@ -25,7 +26,7 @@ from ..strata import launch_notes, metrics, model_files, own_models, state_fixes
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.placeholder import Placeholder
-from . import changelog, dashboard_groups
+from . import changelog, dashboard_groups, settings
 from .downloads import DownloadQueue, Item
 
 GIB = 1024 ** 3
@@ -147,6 +148,9 @@ def _with_older_shard(files: list[dict], row: dict, folder: Path | None) -> list
     return [{**f, "bytes": size} if f.get("name") == pins["file"] else f for f in files]
 
 
+GROUPS_FILE = "model-config-groups"   # the config groups among the files of the TOML View (settings_toml())
+
+
 @dataclass
 class AppState:
     """Everything the API needs. Built once by the supervisor."""
@@ -167,7 +171,7 @@ class AppState:
     strata_models_dir: Path | None = None         # the models Strata downloaded itself, for their architectures
     runner: Callable[[list[str], float], tuple[int, str]] = commands.run_command
     data_dir: Path | None = None                  # /data: Strata's own files of a config (_rename_strata_files)
-    config_dir: Path | None = None                # /config: holds changelog.SEEN_FILE
+    config_dir: Path | None = None                # /config: models/ and supervisor-settings/
     owner: Owner = Owner(99, 100)                 # PUID/PGID for the files written to /config
     changelog_path: Path = field(default_factory=changelog.default_path)
     unload_result: dict | None = None
@@ -184,6 +188,7 @@ class AppState:
     _live_cache: commands.Cached | None = field(default=None, repr=False)
     _hardware_cache: commands.Cached | None = field(default=None, repr=False)
     _cpu_load: CpuLoad | None = field(default=None, repr=False)
+    disk_load: DiskLoad = field(default_factory=DiskLoad, repr=False)   # the disks chosen on the Settings page
     _identified: dict = field(default_factory=dict, repr=False)     # folder path -> (own_models.folder_key, answer)
     _identify_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -200,7 +205,7 @@ class AppState:
         self._running_mark: dict | None = None   # the update mark of the entry whose update runs (model_files())
         self._catalog_after_launch: float | None = None
         self.downloads = DownloadQueue(self.launcher, self._start_item, self._item_blocked, self._item_ended, supervisor_error, self._no_room,
-                                       self._discard_download)
+                                       self._discard_download, self._downloads_held_back)
         self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
         # Strata's list is read again only on events, no timer (user, 2026-12-13; IMPLEMENTATION.md section 7):
         # container start, after a launch, an update or a delete, and when the page opens the Models page, the config
@@ -446,6 +451,7 @@ class AppState:
         model = dict(self._status_cache.get())
         model["busy"] = self.launcher.busy
         model["launch_running"] = self.launcher.launch_running()
+        own = self.settings()["settings"]   # the defaults when the file cannot be read; the Settings page says why
         return {
             "checks": {"errors": r.errors, "warnings": r.warnings, "notes": r.current_notes(), "backend": r.backend,
                        "can_load": r.can_load, "memory_limit_bytes": r.memory_limit_bytes},
@@ -461,6 +467,8 @@ class AppState:
             "container_memory": memory.container_usage(self.cgroup_dir),
             "cpu_load": self._cpu_load.read(),
             "cpu_temp_c": package_temp(),   # None without a coretemp/k10temp driver on the host
+            "dashboard": {**own["dashboard"]["view"], **own["dashboard"]["model-tiles"]},   # what it shows
+            "disks": self.disk_load.read(own["disks"]["monitor"]["ids"]),
             "ports": {"api": r.port, "ui": r.ui_port},
             "versions": versions(),
         }
@@ -704,6 +712,11 @@ class AppState:
         return [self.strata_models_dir / str(row.get("folder") or "") / str(f["name"]) for f in row.get("files") or []
                 if isinstance(f, dict) and f.get("name")]
 
+    def _option_files(self, row: dict) -> list[Path]:
+        """The files a build fetches only with some options (catalog.py option_files): a drafter, another table."""
+        return [self.strata_models_dir / str(row.get("folder") or "") / str(f["name"]) for f in (row.get("option_files") or {}).values()
+                if isinstance(f, dict) and f.get("name")]
+
     def _own_files(self, row: dict) -> list[Path]:
         """The files only this build has: neither shared in its family nor with another one (picture reader, drafter)."""
         others = {p for r in self._catalog_cache.get().get("rows") or [] if (r["family"], r["model"]) != (row["family"], row["model"])
@@ -751,8 +764,9 @@ class AppState:
         for other in self._catalog_cache.get().get("rows") or []:
             if (other["family"], other["model"]) != (row["family"], row["model"]) and (
                     (other["family"], other["model"]) in wanted or any(p.is_file() for p in self._own_files(other))):
-                used.update(self._build_files(other))
-        return self._delete_entries(lambda e: halves(e) or mine(e) or (Path(e["path"]) in paths and Path(e["path"]) not in used))
+                # with its option files: which of them it runs with is not always in its config, so each of them stays
+                used.update(self._build_files(other), self._option_files(other))
+        return self._delete_entries(lambda e: halves(e) or (Path(e["path"]) not in used and (mine(e) or Path(e["path"]) in paths)))
 
     def _row_of_name(self, name: str) -> dict | None:
         try:
@@ -774,6 +788,7 @@ class AppState:
     def _downloads_state(self) -> dict:
         """The queue for the page, with the running entry's figures and, while there is something to do, the free space."""
         out = self.downloads.snapshot()
+        out["held_back"] = self._downloads_held_back()   # for the question before a download (loadedNote() in js/model-state.js)
         running = out["running"]
         if running:
             running["progress"] = self.launcher.install_state().get("progress")
@@ -840,13 +855,36 @@ class AppState:
         """The families whose builds share files: Flash-Next's editions one group, every other family its own."""
         return family if family in mc.NATIVE_FAMILIES or family in mc.OWN_KV_FORMATS else "flash-next"
 
-    def _item_blocked(self, item: Item) -> str | None:
-        """Why this entry cannot run beside the loaded model, or None. An update replaces files, and builds of a family
-        share some (user, 2026-12-30): it waits while a model of that family is loaded. A download waits for its own build."""
+    def _model_there(self) -> str | None:
+        """The name of the model that is loaded (or about to be), None once it has stopped."""
         active = self.launcher.active
         if active is None:
             return None
         if self._status_cache.get().get("state") == "stopped" and self._status_cache.get(fresh=True).get("state") == "stopped":
+            return None
+        return active
+
+    def _downloads_held_back(self) -> str | None:
+        """Why no download may run now, by the Settings page's section Downloads, or None. Only for the queue: a Load that has
+        to download first is a deliberate click."""
+        try:
+            own = settings.read(self.config_dir, "downloads") if self.config_dir else settings.defaults("downloads")
+        except mc.ConfigError:
+            return None   # the Settings page says what is wrong with the file
+        window = own["window"]
+        if window["enabled"] and not settings.in_window(time.strftime("%H:%M"), window["from"], window["to"]):
+            return f"waiting: downloads run from {window['from']} to {window['to']}"
+        if not own["queue"]["beside_loaded_model"] and (name := self._model_there()):
+            return f"waiting: {name} is loaded"
+        return None
+
+    def _item_blocked(self, item: Item) -> str | None:
+        """Why this entry cannot run beside the loaded model, or None. An update replaces files, and builds of a family
+        share some (user, 2026-12-30): it waits while a model of that family is loaded. A download waits for its own build."""
+        if reason := self._downloads_held_back():
+            return reason
+        active = self._model_there()
+        if active is None:
             return None
         try:
             cfg = self.store.load(active)
@@ -1089,6 +1127,36 @@ class AppState:
         self.store.save(name, cfg)
         return {"saved": name}
 
+    @staticmethod
+    def _text_of(body: dict) -> str:
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise mc.ConfigError("Send the file's text.")
+        return text if text.endswith("\n") or not text else text + "\n"
+
+    @staticmethod
+    def _fault(read: Callable[[], object]) -> str | None:
+        """Why a file cannot be used, for the editor; None when it can."""
+        try:
+            read()
+        except mc.ConfigError as exc:
+            return supervisor_error(str(exc), key="toml-view")
+        return None
+
+    def config_toml(self, name: str) -> dict:
+        """A config's file as text, for the TOML View of its Settings tab."""
+        return {"text": self.store.read_text(name), "file": str(self.store.path_of(name)), "error": self._fault(lambda: self.store.load(name))}
+
+    def save_config_toml(self, name: str, body: dict) -> dict:
+        """Write a config's file as the person typed it, comments too, after the same checks as the form's. For a config
+        that exists; a new one is made in the form."""
+        text = self._text_of(body)
+        if name not in self.store.names():
+            raise mc.ConfigError(f"There are no settings for {name}.")
+        self._check_budget(self.store.parse(text))
+        self.store.write_text(name, text)
+        return {"saved": name}
+
     def rename(self, name: str, body: dict) -> dict:
         """Rename a config, and save the form's settings with it (`config`). Its place in the dashboard's groups stays.
         Not while it is the loaded model: Strata's running profile carries the name. Its logs take the new name, Strata's
@@ -1181,6 +1249,51 @@ class AppState:
         if not self.config_dir:
             raise mc.ConfigError("The config folder is not known.")
         return {"groups": dashboard_groups.write(self.config_dir, body.get("groups"), self.owner)}
+
+    def settings(self) -> dict:
+        """The supervisor's own settings (web/settings.py), one entry per section; a file that cannot be read gives its
+        section's defaults and an error."""
+        out, errors = {}, []
+        for section in settings.FILES:
+            try:
+                out[section] = settings.read(self.config_dir, section) if self.config_dir else settings.defaults(section)
+            except mc.ConfigError as exc:
+                out[section] = settings.defaults(section)
+                errors.append(supervisor_error(str(exc), key=f"settings-{section}"))
+        return {"settings": out, "errors": errors}
+
+    def settings_page(self) -> dict:
+        """The settings and what the page offers to choose from."""
+        return {**self.settings(), "disks": self.disk_load.list(), "clock": {"time": time.strftime("%H:%M"), "zone": time.strftime("%Z")}}
+
+    def save_settings(self, body: dict) -> dict:
+        """The page sends the sections it changed, e.g. {"disks": {"monitor": {"ids": [...]}}}."""
+        if not self.config_dir:
+            raise mc.ConfigError("The config folder is not known.")
+        unknown = [s for s in body if s not in settings.FILES]
+        if unknown:
+            raise mc.ConfigError(f"Unknown settings: {', '.join(unknown)}.")
+        return {"settings": {s: settings.write(self.config_dir, s, body[s], self.owner) for s in body}}
+
+    def settings_toml(self, name: str) -> dict:
+        """A file of the supervisor's settings as text, for the Settings page's TOML View: a section, or the config groups."""
+        if not self.config_dir:
+            raise mc.ConfigError("The config folder is not known.")
+        groups = name == GROUPS_FILE
+        file = dashboard_groups.path_of(self.config_dir) if groups else settings.path_of(self.config_dir, name)
+        text = dashboard_groups.read_text(self.config_dir) if groups else settings.read_text(self.config_dir, name)
+        return {"text": text, "file": str(file),
+                "error": self._fault(lambda: dashboard_groups.read(self.config_dir) if groups else settings.read(self.config_dir, name))}
+
+    def save_settings_toml(self, name: str, body: dict) -> dict:
+        if not self.config_dir:
+            raise mc.ConfigError("The config folder is not known.")
+        text = self._text_of(body)
+        if name == GROUPS_FILE:
+            dashboard_groups.write_text(self.config_dir, text, self.owner)
+        else:
+            settings.write_text(self.config_dir, name, text, self.owner)
+        return {"saved": name}
 
     def plan(self, name: str, body: dict | None = None) -> dict:
         """Strata's plan for saved settings, or for the form's unsaved settings when `body` is given."""

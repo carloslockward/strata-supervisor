@@ -22,12 +22,13 @@ options and building are in the [README](../README.md).
   explanation of what it shows; the x or a click elsewhere closes it. Under it,
   **Load** shows how busy each graphics card and the CPU are, with their temperature and the card's power draw when
   the server reports them (the CPU figure is the whole server, all cores, not only
-  this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
+  this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. **Disks**, when you choose
+  a disk under Settings, shows how fast it reads (R) and writes (W) and how busy it is. Below, every config with its model and whether the model is downloaded yet.
   The list starts with "My groups": your own groups, and the configs that are in none under "Ungrouped".
   "+ New group" (the last line of that list) makes a group; drag a config into a group, or use "Move to…" in its row.
   "By model" (top right) groups the configs by their model instead. The pencil renames a group, the bin deletes it
-  (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it (per browser). The
-  groups are kept in `/config/supervisor-settings/dashboard-model-groups.toml`, the same for every browser.
+  (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it. The
+  groups, the chosen view and what is folded are kept in `/config/supervisor-settings/`, the same for every browser.
   The search field next to "Model configs" shows only the configs whose name or model contains what you type, also those in a
   folded group; several words can stand in any order, Esc empties it. The Model configs page has the same field.
   It also shows the same groups: what you change on one of the two pages (groups, view, folding) is changed on the other.
@@ -36,6 +37,8 @@ options and building are in the [README](../README.md).
   the configs it affects and its progress; a download shows there the same way ("Download model"). The rows of those configs
   show the progress too. A green download arrow in a row downloads that config's model without loading it (section 4).
   A click on a config opens it.
+  What the dashboard shows is chosen under **Settings**, section Dashboard: Load, Memory, Disks and each tile of the
+  loaded model have a switch; "Show all" switches all of them on or off.
 
 ## 2. Install on Unraid
 
@@ -98,7 +101,13 @@ Other Docker hosts: see the `docker run` example in the README.
      its architecture, memory, driver, power limit and PCI address, its temperature, and bars for its load, VRAM in use and power draw. The CPU's temperature needs the
      host's sensor driver (on Unraid often the "Dynamix System Temperature" plugin); its power draw is not shown,
      because Docker hides it from every container. A click
-     on a card's title folds it down to the two bars (kept per browser).
+     on a card's title folds it down to the two bars (the same in every browser).
+   - **Disks** is there once you choose a disk under **Settings** (the gear in the sidebar). Choose the one your models are
+     on; on Unraid the web UI cannot find it by itself when the folder is a user share. "Show on Dashboard" puts it on the
+     dashboard too. The load is the share of time the disk was working; a fast NVMe disk can still do more at 100 %.
+     The bars for read and write are full at the highest speed seen since the container started. The
+     figures are the whole server's, not only Strata's. Changes are saved at once, in
+     `/config/supervisor-settings/disks.toml`.
    - **Engine backend** shows `cuda` (NVIDIA) or `hip` (AMD).
 3. Note the **API key**: the "API key" button in the top bar shows it. Without `API_KEY` in the container
    settings, one is made on the first start and kept in `/data/state/api-key`. It stays the same for every
@@ -107,7 +116,7 @@ Other Docker hosts: see the `docker run` example in the README.
    this web UI, **Supervisor** links to this project's GitHub page. **Strata** links to Strata's GitHub page, the
    **Strata version** to that release's notes there.
    After an update the web UI shows once what is new (in whichever browser opens it first); it remembers the
-   version it showed in `/config/last-seen-version`.
+   version it showed in `/config/supervisor-settings/last-seen-version`.
 
 ## 4. A model from Strata's list (download)
 
@@ -153,6 +162,11 @@ You can also fetch a model now and load it later, while another model is loaded 
   Free some space, then press its green arrow. 5 GB are always kept free.
 - Updates of model files (the green arrow on the Models page) go through the same queue. An update waits while a model of the
   same family is loaded ("waiting: unload … first") and holds up nothing behind it.
+- **Settings**, section Downloads: switch off "Download while a model is loaded", and the queue waits until the model is
+  unloaded. "Download only at certain times" lets it run only between two times, also over midnight. What is running at the end
+  stops and goes on by itself the next time (pieces that were not finished are downloaded again). A model you load is always
+  downloaded at once. The times are in the container's time zone: Unraid passes on the server's; with plain Docker add
+  `-e TZ=Europe/Vienna` (your zone) or `-v /etc/localtime:/etc/localtime:ro`. The section shows the container's clock.
 - While something downloads, no other model can be loaded. Pause it, load, then continue it: both go on together.
 - The queue is empty after a restart of the container; what was downloaded so far stays on the disk.
 - For Qwen4-35B-A3B with the DFlash2 drafter, that drafter is still fetched at the first load.
@@ -607,6 +621,12 @@ Good to know:
 - The API key is hidden in all logs.
 
 ## 10. Editing configs by hand
+
+In the web UI: switch on **TOML View** at the top of a config's **Settings** tab. It shows the config's file as text, with a
+Save button; a mistake is refused with the reason and nothing is written. You can write comments, but the form writes the
+file anew when it saves, and they are gone then. The **Settings** page has the same switch for its own files
+(`/config/supervisor-settings/`: one per section, and the config groups), each with its own Save button. A file with a
+mistake opens there as text, so you can put it right.
 
 Every config is a file `/config/models/<name>.toml` (on Unraid by default
 `/mnt/user/appdata/strata-supervisor/models/`). Edit it on the host and reload the page. A file with a mistake

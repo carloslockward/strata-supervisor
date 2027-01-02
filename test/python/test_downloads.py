@@ -41,12 +41,13 @@ class QueueTest(unittest.TestCase):
         self.launcher = FakeLauncher()
         self.blocked: set[str] = set()
         self.full: set[str] = set()
+        self.held_back: str | None = None
         self.discarded: list[str] = []
         self.started: list[str] = []
         self.refuse: dict[str, Exception] = {}
         self.queue = DownloadQueue(self.launcher, self.start, lambda i: "waiting" if i.key in self.blocked else None,
                                    lambda item, run: None, lambda text: f"tagged {text}",
-                                   lambda i: "full" if i.key in self.full else None, lambda i: self.discarded.append(i.key))
+                                   lambda i: "full" if i.key in self.full else None, lambda i: self.discarded.append(i.key), lambda: self.held_back)
 
     def start(self, item: Item) -> None:
         if item.key in self.refuse:
@@ -124,6 +125,20 @@ class QueueTest(unittest.TestCase):
         self.queue.hold(a, False)
         self.assertEqual(self.started, ["a", "b", "c", "a"])
         self.assertEqual(self.queue.finished[0].key, "c")
+
+    def test_held_back_stops_the_running_one_and_goes_on_by_itself(self) -> None:
+        self.add("a", "b")
+        self.held_back, self.blocked = "waiting: later", {"a", "b"}        # the window ends
+        self.queue.tick()
+        deadline = time.monotonic() + 5
+        while self.launcher.run and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.queue.tick()
+        self.assertEqual((self.started, self.keys(), self.queue.running), (["a"], ["a", "b"], None))
+        self.assertEqual([w["held"] for w in self.queue.snapshot()["waiting"]], [False, False])   # waiting, not paused
+        self.held_back, self.blocked = None, set()
+        self.queue.tick()
+        self.assertEqual(self.started, ["a", "a"])
 
     def test_cancel_and_delete(self) -> None:
         a, _, c = self.add("a", "b", "c")
@@ -351,6 +366,24 @@ class ApiTest(test_web.WebTest):
         (folder / "I-SQ-15.strata").unlink()
         self.call("POST", "/api/models/two", {"model": "SQ-15", "family": "inkling-2-mini", "kv": "fp16", "vision": "on"})
         self.assertEqual(self.cancel(folder, *self.HALF)[0], ["I-Vision.strata", "I-Vision.strata.done"])   # a config wants it
+
+    def test_cancel_leaves_the_option_files_of_other_builds(self) -> None:
+        """A drafter all builds can use, and a table that is a file of the cancelled build itself (Muse-Glimmer, Qwen4)."""
+        folder = self.family_app(("one", "SQ-10"))
+        rows = self.app._catalog_cache.get()["rows"]
+        rows[0]["files"].append({"name": "I-SQ-10-2.strata", "bytes": 30})
+        for row in rows:   # the drafter is no longer among the files, as with Muse-Glimmer
+            row["files"] = [f for f in row["files"] if f["name"] != "dflash2.safetensors"]
+            row["option_files"] = {"dflash": {"name": "dflash2.safetensors", "bytes": 20}}
+        rows[1]["option_files"]["table"] = {"name": "I-SQ-10-2.strata", "bytes": 30}
+        needed = self.app._needed_paths
+        self.app._needed_paths = lambda cfg, row: [*needed(cfg, row), folder / "dflash2.safetensors"]   # the config drafts
+        arrives = (*self.HALF, "dflash2.safetensors", "I-SQ-10-2.strata")
+        self.assertEqual(self.cancel(folder, *arrives)[0], [])                        # nobody else there
+        folder.mkdir(exist_ok=True)
+        (folder / "I-SQ-15.strata").write_bytes(b"x")
+        self.assertEqual(self.cancel(folder, *arrives)[0],
+                         ["I-SQ-10-2.strata", "I-SQ-15.strata", "I-Vision.strata", "I-Vision.strata.done", "dflash2.safetensors"])
 
     def test_cancel_never_deletes_a_model_that_was_there(self) -> None:
         folder = self.family_app(("one", "SQ-10"))

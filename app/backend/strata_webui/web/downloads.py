@@ -13,6 +13,8 @@ A loaded model goes on answering meanwhile. The rules:
   on. There is no pause besides that of the entries, so each shows whether it is paused and can go on alone.
 - An entry the disk has no room for does not start: it is paused, says so, and holds up nothing. The person lets it go on
   (user, 2026-12-30: not by itself once there is room); then the room is looked at again.
+- What the person set for all downloads (Settings page: only in a time window, not beside a loaded model; user, 2027-01-02)
+  keeps every entry waiting, and ends the running one the way a pause does; but it is not paused, so it goes on by itself.
 - Cancelling the running entry pauses the waiting ones, so nothing starts at once and a load can go in between.
 - Kept in memory only: after a container restart the queue is empty. Finished pieces stay on the disk, so the same
   download goes on where it was.
@@ -61,13 +63,15 @@ class DownloadQueue:
     def __init__(self, launcher: Launcher, start: Callable[[Item], None], blocked: Callable[[Item], str | None],
                  finished: Callable[[Item, dict], None], failed: Callable[[str], str],
                  no_room: Callable[[Item], str | None] = lambda item: None,
-                 discard: Callable[[Item], None] = lambda item: None) -> None:
+                 discard: Callable[[Item], None] = lambda item: None,
+                 held_back: Callable[[], str | None] = lambda: None) -> None:
         """`start` begins an entry through the launcher, `blocked` says why it has to wait or None, `finished` hears how
         a run ended (Launcher.install_state()), `failed` tags the reason of an entry that could not start, `no_room` says
-        what the disk lacks for it, or None, `discard` deletes what an entry has downloaded so far."""
+        what the disk lacks for it, or None, `discard` deletes what an entry has downloaded so far, `held_back` says why nothing may download
+        now, or None (`blocked` says it for the waiting ones)."""
         self._launcher, self._start, self._blocked = launcher, start, blocked
         self._finished_hook, self._failed, self._no_room = finished, failed, no_room
-        self._discard = discard
+        self._discard, self._held_back = discard, held_back
         self._lock = threading.RLock()
         self._ids = itertools.count(1)
         self.running: Item | None = None
@@ -196,6 +200,10 @@ class DownloadQueue:
             if self.running is not None:
                 run = self._launcher.install_state()
                 if run["running"]:
+                    if self.running.state == "running" and (reason := self._held_back()):
+                        logbuf.log("[i]", f"Download of {self.running.label} stopped for now, {reason}.")
+                        self.running.state = "pausing"   # not held: back to the top, and on again once it may
+                        threading.Thread(target=self._launcher.cancel_install, daemon=True).start()
                     return
                 item, self.running = self.running, None
                 if item.state == "pausing" and run["cancelled"] and run["exit_code"]:

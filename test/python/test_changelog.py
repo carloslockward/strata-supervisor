@@ -94,10 +94,11 @@ class SeenFileTest(unittest.TestCase):
         other = self.dir / "dev"
         other.mkdir()
         changelog.mark_fresh_install(other, "dev", has_configs=False, owner=self.owner)
-        self.assertFalse((other / changelog.SEEN_FILE).exists())
+        self.assertFalse(changelog.seen_path(other).exists())
 
     def test_garbage_in_the_file_counts_as_none(self) -> None:
-        (self.dir / changelog.SEEN_FILE).write_text("<script>\n")
+        changelog.write_seen(self.dir, "1.0.9", self.owner)
+        changelog.seen_path(self.dir).write_text("<script>\n")
         self.assertIsNone(changelog.read_seen(self.dir))
 
 

@@ -5,6 +5,9 @@ import { api, refreshModels } from "./api.js";
 import { $, ICONS, go } from "./dom.js";
 import { downloadEnded, trackDownload } from "./model-state.js";
 import { navAction, renderShell, prepareOfflineIcon, isTabOffline, setTabOffline, showUnreachable } from "./shell.js";
+import { DISCARD } from "./toml-view.js";
+import { loadViews, onViews, setView, viewOf } from "./page-views.js";
+import { setupTheme } from "./theme.js";
 import { renderVersions } from "./changelog.js";
 import { dashboardPage } from "./pages/dashboard.js";
 import { configsPage } from "./pages/configs.js";
@@ -13,6 +16,7 @@ import { modelFilesPage } from "./pages/model-files.js";
 import { downloadsPage } from "./pages/downloads.js";
 import { logsPage } from "./pages/logs.js";
 import { hardwarePage } from "./pages/hardware.js";
+import { settingsPage } from "./pages/settings.js";
 import { newConfigPage } from "./settings/form.js";
 
 // ---- router and polling
@@ -50,6 +54,7 @@ async function route() {
   else if (parts[0] === "new") state.view = newConfigPage();
   else if (parts[0] === "logs") state.view = logsPage();
   else if (parts[0] === "hardware") state.view = hardwarePage();
+  else if (parts[0] === "settings") state.view = settingsPage(parts[1]);
   else if (parts[0] === "configs") state.view = configsPage();
   else state.view = dashboardPage();
   renderShell();
@@ -98,18 +103,6 @@ onRedraw(() => {
 
 // ---- the frame's controls
 
-function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem("theme", theme); } catch (e) { /* private mode */ }
-}
-
-function setupTheme() {
-  let saved = null;
-  try { saved = localStorage.getItem("theme"); } catch (e) { /* private mode */ }
-  applyTheme(saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-  $("theme").addEventListener("click", (e) => { e.preventDefault(); applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); });
-}
-
 // Sidebar width: drag its right edge (180 to 480 px), double-click for the default 240 px. Kept in this browser only,
 // like the theme (user, 2026-12-04).
 const SIDE_W = { min: 180, max: 480, normal: 240 };
@@ -139,18 +132,22 @@ function setupSidebar() {
   });
 }
 
-// The config list under "Model configs" folds with the caret next to the + (user, 2026-12-05); kept per browser like
-// the theme. The entry itself still opens the config list page.
+// The config list under "Model configs" folds with the caret next to the + (user, 2026-12-05); kept on the
+// server (page-views.js). The entry itself still opens the config list page.
 function setupConfigList() {
-  const fold = navAction("caret", "", () => setFolded(!$("model-nav").classList.contains("folded"), true));
+  const fold = navAction("caret", "", () => {
+    setView("sidebar", { configs_folded: !viewOf("sidebar").configs_folded });
+    show();
+  });
   fold.classList.add("fold");
-  function setFolded(folded, keep) {
+  function show() {
+    const folded = viewOf("sidebar").configs_folded;
     $("model-nav").classList.toggle("folded", folded);
     fold.classList.toggle("folded", folded);
     fold.title = folded ? "Show the configs" : "Hide the configs";
-    if (keep) try { localStorage.setItem("configs-folded", folded ? "1" : ""); } catch (e) { /* private mode */ }
   }
-  try { setFolded(localStorage.getItem("configs-folded") === "1", false); } catch (e) { setFolded(false, false); }
+  show();
+  onViews(show);
   document.querySelector('.nav[data-route="configs"]').append(navAction("plus", "New config", () => go("#/new")), fold);
 }
 
@@ -169,10 +166,17 @@ document.querySelectorAll("[data-icon]").forEach((n) => { n.innerHTML = ICONS[n.
 setupSidebar();
 setupKeyButton();
 setupConfigList();
-window.addEventListener("hashchange", route);
+// Unsaved text in a TOML View (toml-view.js): ask before another page, a reload or a closed tab drops it. "No" puts the
+// address back; the page is still the old one.
+const unsaved = () => Boolean(state.view && state.view.unsaved && state.view.unsaved());
+window.addEventListener("hashchange", (e) => {
+  if (unsaved() && !confirm(DISCARD)) { history.replaceState(null, "", e.oldURL); return; }
+  route();
+});
+window.addEventListener("beforeunload", (e) => { if (unsaved()) e.preventDefault(); });
 
 (async () => {
-  await refreshModels();
+  await Promise.all([refreshModels(), loadViews()]);
   try {
     state.status = await api("/api/status");
     noteIdleVram();

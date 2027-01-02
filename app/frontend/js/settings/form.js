@@ -204,7 +204,10 @@ export function settingsForm(body, name, entry) {
   ctx.memory.renderRam(cfg.ram_mode);
   ctx.cards.render();
   ctx.model.openPicker();
-  return null;
+  // Whether something in the form is not saved yet: the "TOML View" switch asks before it drops the form.
+  const values = () => JSON.stringify([ctx.model.fields.nameInput.value, ctx.formConfig()]);
+  const before = values();
+  return { dirty: () => values() !== before };
 }
 
 export function newConfigPage() {

@@ -1,8 +1,10 @@
-// The Hardware page: the start checks, the system and CPU, the graphics cards and the memory.
+// The Hardware page: the start checks, the system and CPU, the graphics cards, the memory and the chosen disks.
 import { state } from "../state.js";
 import { api } from "../api.js";
 import { el, icon, badge, banner, card, facts, meter, tile, patch } from "../dom.js";
+import { diskName, diskSize, loadText, speedPct, speedText } from "../disks.js";
 import { GIB, fmtGiB } from "../units.js";
+import { foldedIn, setFolded } from "../page-views.js";
 import { setCrumb, showView } from "../shell.js";
 
 export function hardwarePage() {
@@ -15,7 +17,7 @@ export function hardwarePage() {
   function update() {
     const s = state.status;
     if (!s) return;
-    patch(box, checksCard(s), el("div", { class: "grid-two" }, systemCard(s, hw), cpuCard(s, hw)), cardsCard(s, hw, update), memoryCard(s));
+    patch(box, checksCard(s), el("div", { class: "grid-two" }, systemCard(s, hw), cpuCard(s, hw)), cardsCard(s, hw, update), memoryCard(s), disksCard(s));
   }
   api("/api/hardware").then((r) => { hw = r; update(); }).catch(() => { hw = {}; update(); });
   update();
@@ -80,14 +82,12 @@ function cpuCard(s, hw) {
   el("div", { class: "hw-bars" }, bar("Load", typeof load.pct === "number" ? `${Math.round(load.pct)} %` : "…", load.pct, "hw:cpu-load")));
 }
 
-// Folded card tiles show only their bars; kept per browser by PCI address (user, 2026-12-15).
-function foldedCards() {
-  try { return new Set(JSON.parse(localStorage.getItem("hardware-folded") || "[]")); } catch (e) { return new Set(); }
-}
+// Folded card tiles show only their bars; kept by PCI address (user, 2026-12-15).
+const foldedCards = () => foldedIn("hardware");
 function toggleCard(key, redraw) {
   const folded = foldedCards();
   if (folded.has(key)) folded.delete(key); else folded.add(key);
-  try { localStorage.setItem("hardware-folded", JSON.stringify([...folded])); } catch (e) { /* private mode */ }
+  setFolded("hardware", folded);
   redraw();
 }
 
@@ -144,4 +144,17 @@ function memoryCard(s) {
     tile("Swap", [badge(mem.swap_total ? fmtGiB(mem.swap_total) : "none", "plain")],
       mem.swap_total ? `${fmtGiB(mem.swap_total - mem.swap_free)} used` : "No swap on the host.", usage(mem.swap_total - mem.swap_free, mem.swap_total)),
     tile("Container limit", [s.checks.memory_limit_bytes ? badge(fmtGiB(s.checks.memory_limit_bytes), "plain") : badge("none")], limitText, null)));
+}
+
+// The disks chosen on the Settings page (user, 2027-01-02); no card while none is chosen.
+function disksCard(s) {
+  const list = s.disks;
+  if (!list.length) return null;
+  const speed = (d, label, bps) => bar(label, speedText(bps), speedPct(bps, d), `hw:disk-${label}:${d.id}`);
+  return card({ title: "Disks" }, el("div", { class: "tiles gpu-tiles" }, ...list.map((d) => el("div", { class: "tile", "data-key": d.id },
+    el("div", { class: "h" }, el("span", {}, diskName(d)), el("span", { class: "grow" }), d.found ? badge(diskSize(d.size_bytes), "plain") : badge("not found", "warn")),
+    d.found ? el("div", { class: "gpu-facts" }, facts([["Type", d.kind], ["Device", el("span", { class: "mono" }, `/dev/${d.device}`)]]))
+      : el("p", {}, "This disk is not in the server any more. ", el("a", { href: "#/settings/disks" }, "Choose another one")),
+    d.found ? el("div", { class: "hw-bars", title: `Full bar for Read and Write: ${speedText(d.peak_bps)}, the highest speed seen since the container started (at least 100 MB/s)` },
+      bar("Load", loadText(d), d.busy_pct, `hw:disk:${d.id}`), speed(d, "Read", d.read_bps), speed(d, "Write", d.write_bps)) : null))));
 }
