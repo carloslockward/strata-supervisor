@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..core.commands import Runner, first_json, last_json_line
+from .state_fixes import forget_hardware
 
 CATALOG_TIMEOUT_S = 60
 MODELS_TIMEOUT_S = 60
@@ -12,6 +13,7 @@ MODELS_TIMEOUT_S = 60
 
 def installed_models(strata_bin: Path, runner: Runner) -> dict:
     """`strata models list --output json`: {"models": [...], "error": str | None}."""
+    forget_hardware()
     code, stdout = runner([str(strata_bin), "models", "list", "--output", "json"], MODELS_TIMEOUT_S)
     data = first_json(stdout)
     if not isinstance(data, dict) or not isinstance(data.get("models"), list):
@@ -29,7 +31,13 @@ for extra in (terminal, os.path.join(terminal, "lib")):
         sys.path.insert(0, extra)
 from strata_cli.launch.catalog import Catalog
 cat = Catalog()
-hw = cat.hardware()
+# Strata 0.2.49 can read the hardware in a second thread, which imports setup.py; a model list asked for meanwhile has 6 families only
+# (Strata issue #13149). Imported here first, and read fresh, there is no second thread.
+try:
+    cat.strata.setup_module()
+except Exception:
+    pass
+hw = cat.hardware(fresh=True)
 rows = []
 try:
     families = cat.tables()[1]  # family -> {"tag": folder prefix, ...}: Strata's model folder is tag + model (Catalog.model_folder)
@@ -364,8 +372,8 @@ def one_card_fit(kind, model, nfit):
     except Exception:
         return nfit
 def nemochonk_one_card_fit(model, nfit):
-    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards, but on NVIDIA its engine runs on one (Strata 0.2.42) and a new
-    # config starts on one, so the same planner is asked again for the biggest card alone. ram_full_gb: that plan counts
+    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards; the pages show the figures of one, so the same planner is asked
+    # again for the biggest card alone. ram_full_gb: that plan counts
     # only the experts the card does not hold, while the engine keeps a copy of every expert in RAM as far as there is
     # room (log "pinned RAM", 0.2.35 to 0.2.42); with the embeddings and the picture reader on the CPU. In GiB; not set
     # where the card holds all experts and on unified memory. Strata's own row when something fails.
@@ -422,20 +430,6 @@ def nemochonk_drafting(kind, model):
         return default, possible
     except Exception:
         return None, None
-def nemochonk_peer_context(kind, model, contexts):
-    # NemoChonk-Nano-95B-A7B on two or more NVIDIA cards: the longest context up to which Strata plans two of them together
-    # (nemochonk_fit.launch_plan(): --peer-device in the arguments); 0: it plans one. For api._nemochonk_peer(). None elsewhere.
-    nemochonk_drafting(kind, model)   # fills _here
-    if kind != "nemochonk" or not _here:
-        return None
-    try:
-        from strata_control import nemochonk_fit
-        backend, gpus, unified, ram, lead = _here[0]
-        if backend != "cuda" or unified or len(gpus) < 2:
-            return None
-        return max([c for c in contexts if "--peer-device" in nemochonk_fit.launch_plan(model, gpus, ram, backend=backend, ctx=c)["args"]], default=0)
-    except Exception:
-        return None
 def download_files(kind, family, model):
     # Qwen3.8-Flash-Next and its editions, Qwen3.6 and Ornith: the files setup fetches and their pinned sizes (strata_mcp.py
     # expected_files(), and fam_pin() or file_pin() for the shards it names without a size, as files_here() does), for the exact count while
@@ -526,7 +520,6 @@ for fam in cat.strata.model_table(hw):
             "effort_levels": effort_levels(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
-            "peer_context": nemochonk_peer_context(kind, size.get("model"), contexts),
             "gguf_made": gguf_made(kind, size.get("model")),
             "main_made": main_made(kind, size.get("model")),
             "dflash2": qwen4_dflash2(kind, size.get("model"), nfit),
@@ -541,6 +534,7 @@ print(json.dumps({"rows": rows, "contexts": [int(c) for c in cat.contexts()]}))
 
 
 def model_catalog(python_bin: Path, strata_bin: Path, runner: Runner) -> dict:
+    forget_hardware()
     code, stdout = runner([str(python_bin), "-I", "-c", CATALOG_PROBE, str(strata_bin)], CATALOG_TIMEOUT_S)
     data = last_json_line(stdout)
     if not isinstance(data, dict) or not isinstance(data.get("rows"), list):

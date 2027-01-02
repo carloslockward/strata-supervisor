@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from .model_config import HY4
+from .model_config import GLIMMER, HY4
 
 # Warnings of `strata launch` that are wrong for Hy4.1-Flash. Strata 0.2.43 (settings.py): two from Hy4.0. hy4_flash.py config() gives the engine
 # --parallel, and hy4_gguf.CONTEXTS goes up to 1M.
@@ -16,6 +16,12 @@ HY41_LINES = (
     # 0.2.45 (settings.py, check of the Qwen4 options): the new --effort for this model is missing in its exceptions
     ("--effort is for Qwen4-35B-A3B only", "Hy4.1-Flash does take the thinking effort: Strata passes it on. Its message above is wrong."),
     ("is more than Hy4-Flash is set up for (128K)", "Strata offers Hy4.1-Flash up to 1M. Its message above is from the older Hy4.0."),
+)
+
+# Strata 0.2.49 (params.py check_name(), seen): strata-glimmer takes --gpus, but the list in its --help leaves it out. model_config.to_flags() sets it.
+GLIMMER_LINES = (
+    ("This engine does not list --gpus", "You did not type --gpus: the web UI sets it, so that the engine uses the cards you chose. The engine takes it, "
+     "Strata's message above is wrong."),
 )
 
 # Since Strata 0.2.47 (settings.py unknown_set_flag_note()): a --set name the engine's --help does not list is left out, and the
@@ -44,4 +50,6 @@ def explain(line: str, family: str) -> str | None:
     """The supervisor's words for one output line, or None."""
     if family == HY4:   # Hy4.1-Flash only, api.load() leaves Hy4.0's builds out
         return next((text for start, text in HY41_LINES if start in line), None)
+    if family == GLIMMER:
+        return next((text for start, text in GLIMMER_LINES if start in line), None)
     return None

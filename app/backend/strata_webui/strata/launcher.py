@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from ..core.commands import run_command
+from .state_fixes import forget_hardware
 
 # Same character rules as slug() in strata_cli/launch/settings.py (v0.2.9), which keeps such names unchanged.
 MODEL_NAME = re.compile(r"[a-z][a-z0-9_]*(?:-[a-z0-9_]+)*")
@@ -343,6 +344,7 @@ class Launcher:
         env.pop("STRATA_LAUNCH_KEY", None)
         if self._api_key:
             env["STRATA_LAUNCH_KEY"] = self._api_key
+        forget_hardware()
         try:
             done = subprocess.run(args, capture_output=True, text=True, timeout=PLAN_TIMEOUT_S, check=False,
                                   env=env, stdin=subprocess.DEVNULL)
@@ -390,6 +392,7 @@ class Launcher:
             self._output = deque(maxlen=OUTPUT_LINES)
             self._outputs[name] = self._output
             self._output_label = name
+            forget_hardware()
             self._placeholder.release()  # `strata launch` treats a busy port as a conflict
             # SIGINT must reach the launch: it is how it cancels a download cleanly. The child starts with
             # default handlers because exec resets handled signals, and this process never ignores SIGINT.

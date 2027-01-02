@@ -41,6 +41,9 @@ class LaunchNotesTest(unittest.TestCase):
                 "[!] --effort is for Qwen4-35B-A3B only and is not used with this model.", "hy4-flash"))
             self.assertIsNone(launch_notes.explain(line, "ling-3.2-air"))
         self.assertIsNone(launch_notes.explain("Strata is serving.", "hy4-flash"))
+        gpus = "[!] This engine does not list --gpus. Did you mean --tp? It is kept as you typed it; a newer engine may know it"
+        self.assertIn("The engine takes it", launch_notes.explain(gpus, "glimmer"))
+        self.assertIsNone(launch_notes.explain(gpus, "deepseek41"))
 
     def test_note_goes_with_the_launch_error(self) -> None:
         error = LINE

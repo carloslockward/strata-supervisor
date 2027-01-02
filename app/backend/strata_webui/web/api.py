@@ -21,7 +21,7 @@ from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
 from ..strata.engine_report import memory_report
-from ..strata import launch_notes, metrics, model_files, own_models
+from ..strata import launch_notes, metrics, model_files, own_models, state_fixes
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.placeholder import Placeholder
@@ -292,22 +292,6 @@ class AppState:
         whole = bool(files) and all((first.parent / str(f["name"])).is_file()
                                     and not (first.parent / f"{f['name']}.part").exists() for f in files)
         return replace(cfg, model_path=str(first)), None if whole else mc.hy41_setup_flags(cfg)
-
-    def _nemochonk_peer(self, cfg: mc.ModelConfig) -> mc.ModelConfig:
-        """NemoChonk-Nano-95B-A7B on two NVIDIA cards. Works around a Strata bug (0.2.42 to 0.2.47 seen, 0.2.48 read): with card roles setup
-        hands the engine the helper's real number as --peer-device where it wants the one among the visible cards, so it ran on
-        the main card alone. The main card comes first, so the helper is always 1. Only where Strata plans both cards (row
-        `peer_context`): forced on, the engine stops when the model does not fit on them. Not with several requests at once, which
-        run on one card only (Strata 0.2.48)."""
-        if cfg.family != mc.NEMOCHONK or cfg.parallel > 1 or self.report.backend != "cuda" or (cfg.gpu_roles and mc.cards_in_use(cfg.gpu_roles) != 2):
-            return cfg
-        if any(e.partition("=")[0].replace("_", "-") == "peer-device" for e in cfg.extra_set):
-            return cfg
-        row = next((r for r in self._catalog_cache.get().get("rows") or []
-                    if r.get("family") == cfg.family and str(r.get("model", "")).lower() == cfg.model.lower()), None) or {}
-        if mc.context_tokens(cfg.context) > (row.get("peer_context") or 0):
-            return cfg
-        return replace(cfg, extra_set=[*cfg.extra_set, "peer-device=1"])
 
     def _speed_health(self, name: str) -> str | None:
         """Strata's one-line summary for a running Hy4.1-Flash (`strata launch --status`, 0.2.43): where the experts are,
@@ -1209,7 +1193,7 @@ class AppState:
             return {"exit_code": None, "plan": None, "info": supervisor_info(
                 f"Strata plans {cfg.family} {cfg.model} from its files, so its plan works after the download. "
                 f"Still to download: {gb:.1f} GB; Strata's setup also wants about 40 GB of free space to prepare the model.")}
-        code, stdout = self.launcher.plan(name, mc.to_flags(cfg), mc.preset_extra(cfg))
+        code, stdout = self.launcher.plan(name, mc.to_flags(cfg, self.report.backend), mc.preset_extra(cfg))
         data = commands.first_json(stdout)
         if isinstance(data, dict):
             err = data.get("error")
@@ -1228,18 +1212,23 @@ class AppState:
         if not self.report.can_load:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
-        run_cfg, setup_flags = self._hy41_launch(self._nemochonk_peer(cfg))
+        run_cfg, setup_flags = self._hy41_launch(cfg)
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
         maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
-        self.launcher.start(name, mc.to_flags(run_cfg), setup_flags=setup_flags, extra=mc.preset_extra(run_cfg),
-                            pick=launch_notes.dropped_line, before=lambda: self._rotate_engine_log(name),
+        self.launcher.start(name, mc.to_flags(run_cfg, self.report.backend), setup_flags=setup_flags, extra=mc.preset_extra(run_cfg),
+                            pick=launch_notes.dropped_line, before=lambda: self._before_load(name, cfg),
                             explain=lambda line: self._launch_note(line, cfg.family if cfg.family != mc.HY4 or mc.is_hy41(cfg) else ""))
         if setup_flags is not None:
             supervisor_info(f"Strata's setup downloads and prepares {cfg.family} {cfg.model} first, then the model starts.")
         self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}
+
+    def _before_load(self, name: str, cfg: mc.ModelConfig) -> None:
+        self._rotate_engine_log(name)
+        if cfg.family == "inkling-2-mini" and cfg.vision != "off":
+            state_fixes.let_inkling_read_pictures(cfg.model)
 
     def _rotate_engine_log(self, name: str) -> None:
         """Before a load: an engine log over ENGINE_LOG_MAX_BYTES becomes `.1` (an older `.1` goes) and the engine starts

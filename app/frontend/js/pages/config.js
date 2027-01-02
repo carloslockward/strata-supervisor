@@ -140,10 +140,10 @@ function settingsFacts(cfg, row, name) {
     ...(draftingOf(row) ? [["Drafter", familyOptionText(draftingOf(row), cfg.drafting)]] : []),
     ["Parallel requests", cfg.parallel || parallelDefault(row)], ["Cards", roleText()],
     ["RAM mode", engine.own ? unused() : ramModeLabel(cfg)],
-    ["VRAM reserve", engine.reserveEach ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
+    ["VRAM reserve", engine.reserveEach && engine.reserveEach(backend()) ? (cfg.vram_reserve_mib != null ? `${cfg.vram_reserve_mib} MiB on each card` : "none")
       : engine.own ? unused() : reserveText(cfg)],
     // the family's own options (FAMILY_OPTIONS), each with Strata's choice when empty
-    ...(FAMILY_OPTIONS[engine.id] || []).map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
+    ...(FAMILY_OPTIONS[engine.id] || []).filter((o) => !o.cudaOnly || backend() === "cuda").map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
     ["Advanced", cfg.extra_set.length ? mono(cfg.extra_set.join(" ")) : "—"],
   ]);
 }

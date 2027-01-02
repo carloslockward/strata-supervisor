@@ -356,14 +356,13 @@ Mistral 5 NemoChonk-Nano-95B-A7B (95B, 7B active, 512 experts) on an engine prog
   card alone (`nemochonk_one_card_fit()`). **0.2.45** (2026-12-29, same cards, a fresh run config, `0=main,1=helper`): still
   `--peer-device 0` and "not a second visible CUDA device", but `apply_cards()` puts the main card first now, so the 3090 runs
   it alone (140 to 160 tok/s), the 5060 Ti stays empty.
-- **Two cards, the way out (2026-12-30, 0.2.47).** `api._nemochonk_peer()` adds `--set peer-device=1` when two cards are on (or Strata chooses)
-  and Strata plans both (probe field `peer_context`, `nemochonk_fit.launch_plan()`): the main card is always first among the visible ones.
-  `GSQ-RCO-IQ2_XXS`: "PEER EP-2", 8.5 GiB of experts on the 3090 and 14.0 on the 5060 Ti, about 3 GiB of RAM instead of 26. New configs start with
-  both cards on. Two AMD cards: Strata 0.2.47 uses `--peer-pool` there (read, not run). **0.2.48** (read): setup still writes the wrong number, so `_nemochonk_peer()` stays (run);
-  `launch_plan()` now uses both cards from 36 GiB together on, with `--peer-pool` when not every expert fits (3090 + 5060 Ti: always both); Strata counts a VRAM
-  reserve from the main card now (`nemochonk_kind._gpu_indices()`). Two equal NVIDIA cards: the engine's tensor parallelism starts only without `--peer-device` and
-  without a picture reader, and Strata's own launcher passes `--peer-device`. AMD: Strata issue #12785 (nonsense text on two cards, 0.2.47); 0.2.48 tests the way
-  between the cards and goes through RAM when it fails; the form warns (`cardsWarning`, `js/catalog.js`).
+- **Two cards since 0.2.49.** Setup writes the helper's number among the visible cards now, and `runner.apply_nemochonk_peer()` and
+  `serve/nemochonk_kind._peer_pool_args()` put an old `--peer-device` in a saved run config right at every start, so our own correction
+  (`api._nemochonk_peer()`, 0.2.47 and 0.2.48) is gone. From 36 GiB together on Strata uses both cards, with `--peer-pool` when not every
+  expert fits. New configs start with both cards on. Two AMD cards: `--peer-pool` too (read, not run); Strata issue #12785 (nonsense text there)
+  was closed with 0.2.49, so the form's warning is gone.
+- **RAM limit for experts (0.2.49).** `nemochonk_ram_budget_gib` -> `--ram-budget-gib N` -> `nemochonk_ram_budget_gib` in the launch config;
+  `memory_args()` takes the smaller of it and its own `--ram-gib`, so it can only lower the figure.
 - **Several requests (0.2.48).** `PARALLEL_MAX` 4 on one NVIDIA card (`settings.check_parallel()`), with a growing context cache; no drafter, no parking, pictures run
   alone. Probe `parallel_max` (`nemochonk_parallel()`: 1 on AMD). `model_config` refuses it with two cards, `kv_grow` off or a `kv_resident` size. Setup gets
   `--parallel N` too and then leaves the DMTP5 file out; `--mtp on` is not passed then (`drafter_not_used()`), else `nemochonk_layer_needed()` runs setup at every load.
@@ -419,9 +418,9 @@ Meta Muse-Glimmer 1.5 30B, a dense model (52 layers, no experts) in `.gguf` file
   So `to_flags()` always passes `--kv` (`auto` for Strata's choice) and `--parallel` (1 for 0, Strata's
   `DEFAULT_PARALLEL`). The drafter has no word for "Strata's choice": after `off` it stays off until `on`; the same for
   the reader's place after `cpu` or `gpu`. The form's hints say so.
-- **Cards.** The engine takes one or two (`--gpus 1|2`), splits the layers by VRAM and keeps the head and the drafter on
-  the last visible card, which is the main one (helpers come first). With two it refuses `--parallel` above 1, so the
-  form and `_validate()` do too. A new config starts on the main card only (`startOneCard` in `js/catalog.js`).
+- **Cards.** The engine takes one or two (`--gpus 1|2`; the NVIDIA engine up to 8 since 0.2.49), splits the layers by VRAM and keeps the head and the drafter on
+  the last visible card, which is the main one (helpers come first). With two the AMD engine refuses `--parallel` above 1, so the
+  form and `to_flags()` do too; the NVIDIA engine answers them in lanes that share the weights since 0.2.49 (`glimmer_main.cpp`, `n_lanes`). A new config starts on the main card only (`startOneCard` in `js/catalog.js`).
 - **Strata bug worked around (0.2.38).** `--gpus` is written by setup only (`launch_plan`), from the cards of the install;
   `runner.apply_cards()` changes the visible cards but not the argument. Installed on one card and launched on two, the
   engine takes the first visible card, the helper; installed on two and launched on one, it asks for two cards that are
@@ -429,8 +428,9 @@ Meta Muse-Glimmer 1.5 30B, a dense model (52 layers, no experts) in `.gguf` file
   choice). Checked in the image with Strata's own `derive_config()` and `muse_kind.engine_args()`, without a start: the
   argument is absent or wrong without it and right with it. `gpus` is not allowed in the free `--set` list for this family.
 - **Options.** `--effort low|medium|high|xhigh` (default `xhigh`; Strata reads `off` as `low`, so it is not offered),
-  `--mtp on|off` for the drafter, `--vision on|off|gpu|cpu`, contexts 4K to 1M, up to 64 requests. No RAM mode, no VRAM
-  reserve.
+  `--mtp on|off` for the drafter, `--vision on|off|gpu|cpu`, contexts 4K to 1M, up to 64 requests. No RAM mode. VRAM
+  reserve on NVIDIA since 0.2.49 (`--set vram-reserve-mib=N`, `serve/muse_kind.py` `vram_reserve_args()`; the AMD engine reads the flag and does nothing with it).
+  Pictures on the card on every card since 0.2.49 (`VISION_GPU_MIN_GIB` 0).
 - **Drafter tile.** Since 0.2.42 `/metrics` says `dflash2` when the engine got a drafter file (`--draft FILE.gguf`,
   `drafting.engine_info()`), else `off`; the tile shows the word as it is (before, it was always `off`).
 - **Picture reader on AMD.** Since engine 0.1.91 (Strata 0.2.39) the HIP engine honours `--vision-mode` too
@@ -583,7 +583,30 @@ in one block ("falling back to contiguous VRAM allocation") and has all 10240 ex
 still sends `--set kv-grow=off` and `--set STRATA_HIP_VMM=0`: Strata's server puts `--kv-grow` back on AMD (`serve/qwen4_kind.py` `extra_args()`, read in
 0.2.48); the engine then says "--kv-grow is off (HIP VMM unavailable on this platform)" and loads (run on 2026-12-30, 0.2.46 and 0.2.47). Three entries
 for Hy4.1-Flash: Hy4.0's warnings (parallel requests, context over 128K) and, since 0.2.45, "--effort is for Qwen4-35B-A3B only". DeepSeek's wrong "Pictures could not be switched on"
-is gone since 0.2.45 (run on 2026-12-29), and so is our line for it.
+is gone since 0.2.45 (run on 2026-12-29), and so is our line for it. One for Muse-Glimmer since 0.2.49: "This engine does not list
+--gpus": the engine takes the number `to_flags()` sets, its `--help` only leaves it out (`params.check_name()`, seen).
+
+### Strata's own files, put right before a call (Strata 0.2.49, 2027-01-02)
+
+Two Strata bugs sit in files Strata keeps in its install folder (`STRATA_INSTALL_DIR`, `/data/install`); `strata/state_fixes.py` corrects the files.
+
+- **The saved hardware** (`.strata-mcp/hardware-cache.json`, used for 24 h; Strata issue #13149). With the file `strata_mcp.py` `hardware()` answers from it
+  and reads the cards again in a thread, which imports `setup.py`; whoever asks for the models meanwhile gets the built-in table of 6 families. Run in the
+  0.2.49 image without a card: our probe of v1.2.2 failed 4 of 4 times with the file there (no list at all), the one of today gave all models 4 of 4 times;
+  `strata launch --plan` was right 3 of 3 times. `forget_hardware()` deletes the file before every call that lists or starts models (probe, `models list`, own
+  folders, plan, load), and the probe imports `setup.py` first and reads the cards fresh. That also keeps old cards and an old free-RAM figure out.
+- **Inkling-2-Mini's pictures.** Setup without pictures writes `"ui_vision_enabled": false` into the build's run config, `carry_over()` keeps it when setup
+  runs again with pictures (it clears it for Muse-Glimmer and DeepSeek only), and `vision_policy()` then starts the server without the reader (run with
+  Strata's own functions). `let_inkling_read_pictures()` takes the key out before a load with pictures (`api._before_load()`).
+
+### Two NVIDIA cards together: `--tp` (Strata 0.2.49)
+
+`strata launch --tp auto|on|off` for Qwen4, NemoChonk and Muse-Glimmer (`runner._tp_engine_value()`: `2`/`1`, Muse-Glimmer `1`/`0`); our option `tp` (`""`, `on`, `off`), NVIDIA only:
+the form hides it elsewhere and `to_flags()` leaves it out. Without it: Qwen4 on two equal cards with a direct link (`tp2_auto_eligible()`), Muse-Glimmer on two equal
+RTX 50 cards, NemoChonk not (Strata passes `--peer-device`). `on` needs exactly two cards and one request, and no Loop (`_validate()`); Qwen4 then also gets `--parallel 1`,
+because Strata may choose more, and the form lets it have a second card (`ctx.tensorParallel()`, `js/settings/cards.js`). NemoChonk skips it with pictures on or unequal
+cards and uses the second card for experts. A `tp=` line under Advanced from before keeps working and wins. Run on 2027-01-02 on two unequal cards (RTX 3090 + 5060 Ti): Muse-Glimmer ("loaded TP=2 sharded weights across 2 GPUs") and Qwen4 `Compact`
+with `on`; two equal cards are not there. Taken off again, nothing of it stays in the start line.
 
 ### Settings Strata drops (Strata 0.2.47, 2026-12-30)
 
@@ -596,7 +619,7 @@ were lost (run with Strata's own functions and the engines of the image). Engine
 - **Workaround:** only names given with `--set` are checked, those of a preset are not. `model_config.preset_extra()` names these flags,
   `Launcher._write_extra()` writes them to `launch-presets/strata-supervisor-extra-settings.json` (a plan: `…-plan-settings.json`) right
   before the start, `--preset` names the file, and it is removed after the launch. Cannot be written: the load is refused. Saved configs
-  need no change. Run with Strata's own functions: both flags are in the engine's arguments. Not run with a model yet.
+  need no change. Run with Strata's own functions: both flags are in the engine's arguments. 0.2.49: both still missing in the main engine's flag list (`params.flag_list()`, run).
 - **Whatever else Strata drops** (a typing error under Advanced, a flag of a later version) stands as a yellow banner on every page until
   the unload: Strata's sentence, ours, and "Open settings" (`launch_notes.dropped_line()`, `dropped_note()`, status `dropped`, `js/shell.js`).
 
@@ -606,7 +629,7 @@ were lost (run with Strata's own functions and the engines of the image). Engine
 (`js/parked.js`): Hy4.1-Flash `sessions/hy4-flash` (0.2.45) and Qwen4-35B-A3B `conversation-spill/fp-<model>` (0.2.47, `--conversation-spill-persist`;
 one card only, up to 32 GiB or a quarter of the free space, kept across restarts; since 0.2.48 only with
 `conversation_spill_persist`, so what lies there is left over from 0.2.47 and the page says so). Flash-Next's engine uses folders of its own beside them
-(`<pid>-<nonce>`), gone at its next start, so they do not count. Off for Qwen4: `conversation-spill-mib=0` under Advanced, through the preset file.
+(`<pid>-<nonce>`), gone at its next start, so they do not count. Off for Qwen4: `conversation-spill-mib=0` under Advanced (`--set` takes the name since 0.2.49).
 
 ### Live figures from Strata's `/metrics` (2026-12-04)
 
@@ -844,14 +867,16 @@ The UI depends on these places in Strata (written against `v0.2.9`). Check them 
 
 **Read Strata's code from the image, not only from the Git tag** (found 2026-12-05): Strata rebuilt `0.2.27` under the same image tag after a hot fix (Control 0.1.74.4, `/opt/strata/terminal/VERSION`; the Qwen4 engine package 0.1.74.1), and the image's `terminal/` differs from the tag `v0.2.27` (e.g. `runner.py` takes `--drafting off` for Qwen4 only in the image). Copy it out with `docker create` + `docker cp …:/opt/strata/terminal` and diff that. CI builds from the tag name, so it always gets the image as it is at build time.
 
-Last check: `v0.2.48` on 2026-12-31, against `v0.2.47` (sources of the tag compared for the points below; no new model, catalog check: 117 models, all match; new: several requests at once for NemoChonk, its KV format and number of requests kept by setup, both section 6; fixed in Strata: the program of Hy4.1-Flash on NVIDIA (run), the experts' memory of Qwen4 `Compact` on AMD (run); new Strata bug, worked around: several requests for NemoChonk refused with a second card in the computer (section 6); on NVIDIA Flash-Next's engine stays at 0.1.97; update texts unchanged; the 431 files of the image's `terminal/` that the tag has too are identical, Control 0.1.100, engines for Qwen4, NemoChonk and Hy4.1 0.1.100, the others as before; the engine's help still lacks `--resident-budget-gib` and `--expert-vram`; `strata install` still refused in the image; `UD-IQ1_S` still loads; the update arrow downloads the newer files; loads on AMD and on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.48"). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
+Last check: `v0.2.49` on 2027-01-02, against `v0.2.48` (sources of the tag compared for the points below; 12 more Unsloth builds of Qwen4, catalog check: 117 → 129 models, all match; new: `--tp`, NemoChonk's RAM limit, Muse-Glimmer on up to 8 NVIDIA cards with several requests and a VRAM reserve, pictures on the card on every card; fixed in Strata: NemoChonk's second card (run); two new Strata bugs, worked around: the saved hardware file and Inkling's pictures (section 7); on NVIDIA Flash-Next's engine stays at 0.1.97; update texts unchanged; the 435 files of the image's `terminal/` that the tag has too are identical, Control 0.1.101, engines for Qwen4, NemoChonk, Muse-Glimmer and Inkling 0.1.101; the main engine's flag list still lacks `--resident-budget-gib` and `--expert-vram`; `strata install` still refused in the image; `UD-IQ1_S` still loads; the update arrow downloads the newer files; loads on two NVIDIA cards and on one AMD card through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.49"). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
 
+- **Strata's own files** (section 7, "Strata's own files, put right before a call"): does a second reader wait for the import in `strata_mcp.py` `setup_module()` (then `forget_hardware()` and the probe's first lines can go)? Does `setup.py` `carry_over()` clear `ui_vision_enabled` for Inkling (then `let_inkling_read_pictures()` goes)?
+- **Tensor parallelism** (section 7): `runner._tp_engine_value()`, which families take `--tp`, and the engines' own conditions.
 - **Settings Strata drops** (section 7): does the `--help` of the main engine list `--resident-budget-gib` and `--expert-vram` by now (then `preset_extra()` and the preset file go)? Is a preset's `extra` still unchecked (`cmd.py` `settings_from_args()`)? Does the engine list every other name we pass with `--set`?
 - **Catalog probe** (`strata/catalog.py`, `CATALOG_PROBE`): `strata_cli.launch.catalog.Catalog`, `.strata.model_table()` (sizes with `context_fit` for own-path families), `.strata.own_families()` (field `own_path`), `.tables()[1]` (field `tag`), `.contexts()`, `.contexts_for()`. `Catalog.rows()` lists every family of `model_table()` (0.2.16 on); the probe must list the same. Qwen4's `vision_ready`, `parallel_offered` and `PARALLEL_MAX` (probe fields `reads_pictures`, `parallel_max`, 0.2.28), `main_parallel_offered` and `MAIN_PARALLEL_MAX` (0.2.32). Qwen4's `ple_choice_words`, `gguf_ple_role`, `gguf_files` (probe fields `ple_choices`, `option_files`, 0.2.32). Qwen4's `is_gguf_build`, `gguf_trunk_view`, `gguf_mtp_rt_name`, `GGUF_PROFILE_FILE` (probe field `gguf_made`, 0.2.29). Since 0.2.28 `setup.py` also imports from `terminal/tools/` (`download_source`); without it `setup.py` fails, and Strata then quietly drops every family of `setup.py`'s tables.
 - **Own-path engine** (`qwen36`, section 6, "Qwen3.6"): one card, the options it skips (`q36_engine.cu`, `strata::qwen35::run`), `own_path_fit.py`, its log lines.
 - **Native `.strata` families** (`hy4-flash`, `inkling-2-mini`, section 6, "Hy4-Flash and Inkling-2-Mini"): the `hy4`/`inkling` keys of `own_families()` and of the `model_table()` sizes (`placement`, `mode`), `hy4_family`/`inkling_family` `files_of` and `size_of`, the folder `models/<family>`, the flags they refuse (`hy4_kind.py`, `inkling_kind.py`), `--drafting`, the parallel limit (`inkling_fit.MAX_PARALLEL`), the GPU rules in `install_hy4_flash`/`install_inkling2`. `model_config.NATIVE_FAMILIES` names them; a new family of this kind needs an entry there and in the probe's `NATIVE_KINDS`. Since 0.2.25/0.2.26 also `ling32` and `qwen4` (`ling32_family`/`qwen4_family` `files_of`, `qwen4_family.gguf_files_of`, the `qwen4` fit row's `files` and `download_gb`, `PLE_FILES`, `LOOP_FILE`), and their `--mtp auto|on|off` sidecar (`runner.py`, `is_ling32`/`is_qwen4`).
-- **NemoChonk-Nano-95B-A7B** (`nemochonk`, section 6, "NemoChonk-Nano-95B-A7B", 0.2.35, 0.2.36): `nemochonk_family.FILES`, `DMTP5_FILE`, `TOKENIZER_DIR`, `SERVE_TOKENIZER_DIR`, `files_of()` (probe `files`, `option_files`, `shared_dirs`); `SHIPPED_BACKENDS` and the feed's `strata-nemochonk` rows for our flavors; `GSQRCO_BUILDS` and `GSQRCO_MODEL_FILES` (0.2.42); `runner.apply_nemochonk_choices` (does a `.strata` build still drop `--kv` and `--tier`, so the form offers neither?); `MAX_GPUS` and `asymmetric_pair()` and when `launch_plan` passes `--peer-device` (card limit 2, note under the cards; does the launcher use `--peer-pool` yet? Does a start on two cards use both now, then `startOneCard`, the note and `nemochonk_one_card_fit()` go); `default_dmtp5`, `draft_arch`, `nemochonk_fit.default_drafting` and `drafts_here` (probe `dmtp5_default`, `dmtp5_possible`), `DRAFT_NOT_DOWNLOADED_WORDS`; `VISION_GPU_MIN_GIB` (the picture hint); `PARALLEL_MAX`; `serve/nemochonk_kind.memory_args` and `person_vram_reserve_mib` (does `--set vram-reserve-mib=N` still become `--vram-gib`?); the `[ncx] experts: POOL …` line (`engine_report`); `REASONING_ALIASES` (xhigh = max).
-- **Muse-Glimmer 1.5 30B** (`glimmer`, section 6, "Muse-Glimmer 1.5 30B", 0.2.38): `glimmer_family.files_of()`, `build_file()`, `size_of()`, `DFLASH_FILE` (probe `files`, `build_files`, `option_files`), `KV_FORMATS`, `REASONING_LEVELS`, `PARALLEL_MAX`; `glimmer_fit.fit_row()` and its keys `cards`, `mode`, `feasible`, `dflash` (does Strata's row follow the chosen cards now? Then `one_card_fit()` can go); does `runner.apply_cards()` set `--gpus` for `muse-glimmer` now (then `--set gpus=N` in `to_flags()` goes)? Does the engine take several requests on two cards, or more than two cards?
+- **NemoChonk-Nano-95B-A7B** (`nemochonk`, section 6, "NemoChonk-Nano-95B-A7B", 0.2.35, 0.2.36): `nemochonk_family.FILES`, `DMTP5_FILE`, `TOKENIZER_DIR`, `SERVE_TOKENIZER_DIR`, `files_of()` (probe `files`, `option_files`, `shared_dirs`); `SHIPPED_BACKENDS` and the feed's `strata-nemochonk` rows for our flavors; `GSQRCO_BUILDS` and `GSQRCO_MODEL_FILES` (0.2.42); `runner.apply_nemochonk_choices` (does a `.strata` build still drop `--kv` and `--tier`, so the form offers neither?); `MAX_GPUS` and `asymmetric_pair()` and when `launch_plan` passes `--peer-device` (card limit 2, note under the cards); `default_dmtp5`, `draft_arch`, `nemochonk_fit.default_drafting` and `drafts_here` (probe `dmtp5_default`, `dmtp5_possible`), `DRAFT_NOT_DOWNLOADED_WORDS`; `VISION_GPU_MIN_GIB` (the picture hint); `PARALLEL_MAX`; `serve/nemochonk_kind.memory_args` and `person_vram_reserve_mib` (does `--set vram-reserve-mib=N` still become `--vram-gib`?); the `[ncx] experts: POOL …` line (`engine_report`); `REASONING_ALIASES` (xhigh = max).
+- **Muse-Glimmer 1.5 30B** (`glimmer`, section 6, "Muse-Glimmer 1.5 30B", 0.2.38): `glimmer_family.files_of()`, `build_file()`, `size_of()`, `DFLASH_FILE` (probe `files`, `build_files`, `option_files`), `KV_FORMATS`, `REASONING_LEVELS`, `PARALLEL_MAX`; `glimmer_fit.fit_row()` and its keys `cards`, `mode`, `feasible`, `dflash` (does Strata's row follow the chosen cards now? Then `one_card_fit()` can go); does `runner.apply_cards()` set `--gpus` for `muse-glimmer` now (then `--set gpus=N` in `to_flags()` goes)? Does the AMD engine take several requests on two cards, more than two cards, or the VRAM reserve by now?
 - **DeepSeek-V4.1-Flash-1214** (`dsv41`, section 6, "DeepSeek-V4.1-Flash-1214", 0.2.39): `dsv41_family.files_of()`, `shards_of()`, `size_of()`; `dsv41_fit.fit_row()` (`mode`, `feasible`, `placement`). Does `runner.py` name the family among the native ones now: `setup_args()` with `--effort`, `--mtp`, `--parallel` (then offer them, and the drafter's file follows the choice); `apply_cards()` with `--gpus` (then the `--set` in `to_flags()` goes)? Does a load with pictures on still say "Pictures could not be switched on" (else the entry in `launch_notes.py` goes)?
 - **The drafter by name** (`model_config.DRAFTING_MODES`, `DRAFTING` in `js/catalog.js`): `drafting.NAMED_ONLY_FAMILIES`, `AUTO_DFLASH2_NAMED`, `SUPPORTED_FAMILIES` and `settings.DRAFTING_MODES`. A family that gains a drafter menu in Strata's app gets an entry.
 - **Options of one family** (`model_config.FAMILY_OPTIONS`, `FAMILY_OPTIONS` in `js/catalog.js`): the `strata launch` flags in `strata_cli/launch/cmd.py` and `settings.py` (`TIER_MODES`, `EFFORT_MODES`, `PLE_MODES`, `LOOP_MODES`, `THINKING_MODES`, `--expert-skip`, `--cpu-coexec`, the budgets). A new flag a family brings goes into the form (user, 2026-12-05: common ones visible, expert ones under Advanced).
