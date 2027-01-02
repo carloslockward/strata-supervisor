@@ -548,25 +548,59 @@ class GlimmerTest(unittest.TestCase):
                                 vram_reserve_mib=512))
         self.assertEqual(flags, ["--model", "GSQ-RCO-IQ3_S", "--family", "glimmer", "--context", "128k", "--kv", "auto",
                                  "--vision", "cpu", "--mtp", "on", "--parallel", "1", "--gpu-roles", "0=main,1=off",
-                                 "--set", "gpus=1", "--effort", "medium"])
+                                 "--set", "vram-reserve-mib=512", "--set", "gpus=1", "--effort", "medium"])
         plain = mc.to_flags(cfg(model="Q8_0", family="glimmer", kv="q5_0", parallel=8))
         self.assertEqual((self.flag(plain, "--kv"), self.flag(plain, "--parallel")), ("q5_0", "8"))
         for name in ("--mtp", "--effort", "--drafting", "--set"):
             self.assertNotIn(name, plain)
 
     def test_cards(self) -> None:
-        def gpus(roles):
-            return self.flag(mc.to_flags(cfg(model="Q8_0", family="glimmer", gpu_roles=roles)), "--set")
+        def gpus(roles, backend="cuda"):
+            return self.flag(mc.to_flags(cfg(model="Q8_0", family="glimmer", gpu_roles=roles), backend), "--set")
         self.assertEqual(gpus("0=main,1=helper"), "gpus=2")
         self.assertEqual(gpus("0=off,1=main"), "gpus=1")
-        self.assertEqual(gpus("0=main,1=helper,2=helper"), "gpus=2")   # the engine takes two at most
+        self.assertEqual(gpus("0=main,1=helper,2=helper"), "gpus=3")          # up to 8 on NVIDIA since Strata 0.2.49
+        self.assertEqual(gpus("0=main,1=helper,2=helper", "hip"), "gpus=2")   # the AMD engine takes two at most
         self.assertIsNone(gpus(""))                                    # Strata chooses the cards
+        two = cfg(model="Q8_0", family="glimmer", gpu_roles="0=main,1=helper", parallel=2)
+        self.assertEqual(self.flag(mc.to_flags(two), "--parallel"), "2")
         with self.assertRaises(mc.ConfigError) as caught:
-            cfg(model="Q8_0", family="glimmer", gpu_roles="0=main,1=helper", parallel=2)
+            mc.to_flags(two, "hip")
         self.assertTrue(str(caught.exception).startswith("parallel"))  # the form marks the field by this word
         cfg(model="Q8_0", family="glimmer", gpu_roles="0=main,1=off", parallel=64)
         with self.assertRaises(mc.ConfigError):
             cfg(model="Q8_0", family="glimmer", parallel=65)
+
+    def test_vram_reserve(self) -> None:   # Strata 0.2.49, NVIDIA only
+        c = cfg(model="Q8_0", family="glimmer", vram_reserve_mib=1024)
+        self.assertEqual(self.flag(mc.to_flags(c), "--set"), "vram-reserve-mib=1024")
+        self.assertNotIn("--set", mc.to_flags(c, "hip"))
+
+    def test_tensor_parallelism(self) -> None:   # Strata 0.2.49
+        q4 = {"model": "Compact", "family": "qwen4-35b-a3b"}
+        for values in (q4, {"model": "Ultra", "family": "nemochonk"}, {"model": "Q8_0", "family": "glimmer"}):
+            on = cfg(**values, tp="on", gpu_roles="0=main,1=helper")
+            self.assertEqual((self.flag(mc.to_flags(on), "--tp"), self.flag(mc.to_flags(on), "--parallel")), ("on", "1"))
+            self.assertNotIn("--tp", mc.to_flags(on, "hip"))
+            self.assertNotIn("--tp", mc.to_flags(cfg(**values)))
+            for bad, word in (({"parallel": 2}, "parallel"), ({"gpu_roles": "0=main,1=off"}, "tp "), ({"gpu_roles": "0=main,1=helper,2=helper"}, "tp ")):
+                with self.assertRaises(mc.ConfigError) as caught:
+                    cfg(**{**values, "tp": "on", **bad})
+                self.assertTrue(str(caught.exception).startswith(word), caught.exception)
+            self.assertEqual(self.flag(mc.to_flags(cfg(**values, tp="off", gpu_roles="0=main,1=off")), "--tp"), "off")
+        self.assertNotIn("--parallel", mc.to_flags(cfg(**q4, tp="off")))
+        with self.assertRaises(mc.ConfigError):
+            cfg(**q4, tp="on", loop="on")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-10", family="inkling-2-mini", tp="on")
+        self.assertEqual(cfg(**q4, extra_set=["tp=2"]).extra_set, ["tp=2"])   # a line from before the field keeps working
+
+    def test_nemochonk_ram_budget(self) -> None:   # Strata 0.2.49
+        flags = mc.to_flags(cfg(model="Ultra", family="nemochonk", nemochonk_ram_budget_gib=20))
+        self.assertEqual(self.flag(flags, "--ram-budget-gib"), "20")
+        self.assertNotIn("--ram-budget-gib", mc.to_flags(cfg(model="Ultra", family="nemochonk")))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q8_0", family="glimmer", nemochonk_ram_budget_gib=20)
 
     def test_values(self) -> None:
         with self.assertRaises(mc.ConfigError):
@@ -695,7 +729,7 @@ class _Computer:
     ram_gb = 64.0
 class Catalog:
     strata = _Strata()
-    def hardware(self):
+    def hardware(self, fresh=False):
         return {}
     def computer(self, fresh=False):
         return _Computer()

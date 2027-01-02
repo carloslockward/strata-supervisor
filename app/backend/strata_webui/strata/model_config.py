@@ -90,8 +90,8 @@ READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
 # from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
 # up to 4 since Strata 0.2.48 (nemochonk_family.PARALLEL_MAX), on one NVIDIA card with a growing context cache only
-# (settings.py check_parallel(); the catalog row's parallel_max says 1 elsewhere); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
-# only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one:
+# (settings.py check_parallel(); the catalog row's parallel_max says 1 elsewhere); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX),
+# on AMD only on one card (to_flags()); DeepSeek-V4.1-Flash-1214 one:
 # its engine takes up to 8 since Strata 0.2.41 (dsv41_family.PARALLEL_MAX), but setup still plans the memory for one
 # (runner.py setup_args), so the form offers none; the others up to 8.
 # Hy4.1-Flash up to 16 (hy4_gguf.MAX_PARALLEL), one by default.
@@ -119,14 +119,17 @@ EFFORT_MODES = ("", "off", "low", "high", "xhigh")
 KV_RESIDENT_MODES = ("", "off", "16k", "32k", "48k", "64k", "128k")
 KV_GROW_MODES = ("", "on", "off")
 MAX_VISION_TOKENS = 16384
+# Strata 0.2.49 --tp: two NVIDIA cards compute every layer together (tensor parallelism). "" = the engine's own rule: it does so by
+# itself on two equal cards only, and NemoChonk not at all, because Strata starts it with the second card as helper.
+TP_MODES = ("", "on", "off")
 GLIMMER_EFFORT_MODES = ("", "low", "medium", "high", "xhigh")
 PLE_MODES = ("", "q4", "q8", "default", "bf16")
 LOOP_MODES = ("", "on", "off")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
-    QWEN4: ("effort", "ple", "loop", "kv_resident", "kv_grow"),
-    NEMOCHONK: ("effort", "kv_resident", "kv_grow"),
-    GLIMMER: ("effort",),
+    QWEN4: ("effort", "ple", "loop", "kv_resident", "kv_grow", "tp"),
+    NEMOCHONK: ("effort", "kv_resident", "kv_grow", "tp", "nemochonk_ram_budget_gib"),   # the budget: Strata 0.2.49
+    GLIMMER: ("effort", "tp"),
     # Hy4.1-Flash (0.2.43): --resident-experts / --no-resident-experts, --expert-vram, --draft-tokens; 0.2.45: --effort
     # (hy4_flash.reasoning_level: off and high for every build, low and max for AngelSlim's only), --kv-resident
     # 0.2.47: --engram-quant, the Engram table of the GSQ-RCO builds
@@ -152,6 +155,8 @@ CONTEXT = re.compile(r"[0-9]{1,8}|[0-9]{1,5}[kKmM]")
 SET_ENTRY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(=[^\s\x00-\x1f\x7f]*)?")
 MAX_SET_ENTRIES = 32
 MAX_NOTES = 2000
+
+ONE_CARD_REQUESTS = "parallel must be 0 or 1 with two cards: this model's engine takes several requests at once on one card only."
 
 # Settings the form or the launcher set themselves. In the free --set list they would undo the single
 # RAM-mode choice, or fight the host, port and parallel overrides Strata writes into the profile
@@ -201,6 +206,10 @@ class ModelConfig:
     hy4_expert_vram_gib: int = 0
     hy4_draft_tokens: int = 0
     hy4_engram: str = ""   # its GSQ-RCO builds only
+    # Two NVIDIA cards together: Qwen4, NemoChonk, Muse-Glimmer
+    tp: str = ""
+    # NemoChonk-Nano-95B-A7B only
+    nemochonk_ram_budget_gib: int = 0
     # The models with a separate picture reader (takes_vision_tokens); 0: Strata's choice
     vision_tokens: int = 0
 
@@ -231,13 +240,13 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
                  "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop", "hy4_resident_experts",
-                 "kv_resident", "kv_grow", "hy4_engram"):
+                 "kv_resident", "kv_grow", "hy4_engram", "tp"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
         setattr(cfg, name, value.strip() if name != "notes" else value)
     for name in ("parallel", "ram_budget_gib", "ling_vram_budget_gib", "ling_ram_budget_gib", "cpu_coexec",
-                 "hy4_expert_vram_gib", "hy4_draft_tokens", "vision_tokens"):
+                 "hy4_expert_vram_gib", "hy4_draft_tokens", "vision_tokens", "nemochonk_ram_budget_gib"):
         if not _is_int(getattr(cfg, name)):
             raise ConfigError(f"{name} must be a whole number.")
     for name in ("vram_reserve_mib", "vram_reserve_later_mib"):
@@ -276,8 +285,15 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         if value is not None and not 0 <= value <= 262144:
             raise ConfigError(f"{name} must be 0 to 262144 MiB.")
     cfg.gpu_roles = normalize_roles(cfg.gpu_roles)
-    if cfg.family in (GLIMMER, NEMOCHONK) and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1:
-        raise ConfigError("parallel must be 0 or 1 with two cards: this model's engine takes several requests at once on one card only.")
+    if cfg.family == NEMOCHONK and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1:
+        raise ConfigError(ONE_CARD_REQUESTS)   # Muse-Glimmer: on AMD only, to_flags()
+    if cfg.tp == "on":
+        if cfg.parallel > 1:
+            raise ConfigError("parallel must be 0 or 1 with tensor parallelism: the two cards then work on one request together.")
+        if cfg.gpu_roles and cards_in_use(cfg.gpu_roles) != 2:
+            raise ConfigError("tp needs exactly two cards: switch on two in the section Cards, or set Tensor parallelism to Strata's choice.")
+        if cfg.loop == "on":
+            raise ConfigError("tp does not go together with Loop: set one of the two to Strata's choice.")
     if cfg.family == NEMOCHONK and cfg.parallel > 1 and (cfg.kv_grow == "off" or cfg.kv_resident not in ("", "off")):
         raise ConfigError("parallel must be 0 or 1 with these settings: for several requests at once this model needs the growing context "
                           "cache on the card. Under Advanced leave 'Growing context cache' on Strata's choice or on, and 'Context cache on the card' empty.")
@@ -320,7 +336,8 @@ def _family_options(cfg: ModelConfig) -> None:
     if cfg.vision_tokens and not takes_vision_tokens(cfg):
         raise ConfigError("vision_tokens is not for this model: its engine has its own picture reader; leave it 0.")
     _one_of("loop", cfg.loop, LOOP_MODES)
-    for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
+    _one_of("tp", cfg.tp, TP_MODES)
+    for name in ("ling_vram_budget_gib", "ling_ram_budget_gib", "nemochonk_ram_budget_gib"):
         if not 0 <= getattr(cfg, name) <= 4096:
             raise ConfigError(f"{name} must be 0 (Strata's choice) or 1 to 4096 GiB.")
     _one_of("hy4_resident_experts", cfg.hy4_resident_experts, ("", "on", "off"))
@@ -499,8 +516,10 @@ def cards_in_use(roles: str) -> int:
     return sum(1 for part in roles.split(",") if part and not part.endswith("=off"))
 
 
-def to_flags(cfg: ModelConfig) -> list[str]:
+def to_flags(cfg: ModelConfig, backend: str = "cuda") -> list[str]:
     """`strata launch` flags for this config. The fixed flags (port, access, preset) come from the launcher."""
+    if cfg.family == GLIMMER and cfg.parallel > 1 and cards_in_use(cfg.gpu_roles) > 1 and backend != "cuda":
+        raise ConfigError(ONE_CARD_REQUESTS)   # since Strata 0.2.49 the NVIDIA engine takes them on several cards, too
     flags: list[str] = []
     if cfg.model:
         flags += ["--model", cfg.model]
@@ -537,7 +556,7 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--mtp", cfg.mtp]
     if cfg.parallel:
         flags += ["--parallel", str(cfg.parallel)]
-    elif cfg.family in (GLIMMER, NEMOCHONK):
+    elif cfg.family in (GLIMMER, NEMOCHONK) or (cfg.tp == "on" and backend == "cuda"):   # Qwen4: Strata may choose more than one, and then no tp
         flags += ["--parallel", "1"]  # Strata's default (DEFAULT_PARALLEL); without the flag the last number stays, as with --kv
     elif cfg.family == DSV41:
         # without the flag `strata launch` fills in a number by the card's VRAM (settings.py fit_parallel: 3 on 24 GB),
@@ -565,17 +584,23 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): kept free on each card the
         # engine uses (--vram-gib, --vram-gib1); without it the engine fills the card up to its own small margin
         flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
-    elif cfg.family == GLIMMER and cfg.gpu_roles:
+    elif cfg.family == GLIMMER:
+        # Strata 0.2.49 (serve/muse_kind.py vram_reserve_args()); its AMD engine reads the number and does nothing with it
+        if cfg.vram_reserve_mib is not None and backend == "cuda":
+            flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
         # Works around a Strata bug (0.2.38, read in its source): only setup writes the engine's --gpus, from the cards
         # of the install; a launch with other cards leaves it (runner.py apply_cards). One card then fails with "Requested
-        # --gpus 2", two run on the helper alone. The engine takes two at most (IMPLEMENTATION.md, section 6).
-        flags += ["--set", f"gpus={min(cards_in_use(cfg.gpu_roles), 2)}"]
+        # --gpus 2", two run on the helper alone. The engine takes up to 8 on NVIDIA since 0.2.49, else two (IMPLEMENTATION.md, section 6).
+        if cfg.gpu_roles:
+            flags += ["--set", f"gpus={min(cards_in_use(cfg.gpu_roles), 8 if backend == 'cuda' else 2)}"]
     elif cfg.family == DSV41:
         # Works around a Strata bug (0.2.40, read in its source): --gpus stays as setup wrote it, like Muse-Glimmer's; here
         # it is a list of the visible cards, counted from 0 (IMPLEMENTATION.md, section 6).
         if cfg.gpu_roles:
             flags += ["--set", "gpus=" + ",".join(str(i) for i in range(cards_in_use(cfg.gpu_roles)))]
     flags += _family_flags(cfg)
+    if cfg.tp and backend == "cuda":
+        flags += ["--tp", cfg.tp]
     past_set = _past_set(cfg)
     for entry in cfg.extra_set:
         if entry not in past_set:
@@ -590,7 +615,7 @@ OWN_PATH_FAMILIES = frozenset({"qwen36", "ornith"})   # their engine is started 
 
 def _past_set(cfg: ModelConfig) -> dict[str, str]:
     """The Advanced lines of this config that `--set` would drop, with the engine's flag."""
-    names = {"expert-vram"} if cfg.family in OWN_PATH_FAMILIES else {"conversation-spill-mib"} if cfg.family == QWEN4 else set()
+    names = {"expert-vram"} if cfg.family in OWN_PATH_FAMILIES else set()
     named = {e: e.partition("=")[0].replace("_", "-") for e in cfg.extra_set}
     return {e: f"--{name}" for e, name in named.items() if name in names}
 
@@ -650,6 +675,8 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.family in (NEMOCHONK, GLIMMER):
         if cfg.effort:
             flags += ["--effort", cfg.effort]
+        if cfg.nemochonk_ram_budget_gib:   # NemoChonk only: an upper limit for the RAM its experts may take
+            flags += ["--ram-budget-gib", str(cfg.nemochonk_ram_budget_gib)]
     elif is_hy41(cfg):
         if cfg.effort:
             flags += ["--effort", cfg.effort]

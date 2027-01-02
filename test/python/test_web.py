@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from collections import deque
 from pathlib import Path
 
@@ -537,20 +538,23 @@ class WebTest(unittest.TestCase):
         flags = model_config.to_flags(run)
         self.assertEqual(flags[flags.index("--gpu") + 1], "1,0")
 
-    def test_nemochonk_second_card_number(self) -> None:
-        rows = [{"family": "nemochonk", "model": "Compact", "native": "nemochonk", "peer_context": 65536}]
-        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
-        two = {"model": "Compact", "family": "nemochonk", "context": "32k", "gpu_roles": "0=main,1=helper"}
-        run = lambda **v: self.app._nemochonk_peer(model_config.from_dict({**two, **v}, (Path("/models"),))).extra_set  # noqa: E731
-        self.app.report.backend = "cuda"
-        self.assertEqual(run(), ["peer-device=1"])
-        self.assertEqual(run(gpu_roles=""), ["peer-device=1"])                  # Strata's choice sets roles by itself
-        self.assertEqual(run(gpu_roles="0=main,1=off"), [])
-        self.assertEqual(run(gpu_roles="", parallel=2), [])                    # several requests: one card (0.2.48)
-        self.assertEqual(run(context="128k"), [])                               # Strata plans one card there
-        self.assertEqual(run(extra_set=["peer_device=0"]), ["peer_device=0"])   # the person's own word
-        self.app.report.backend = "hip"
-        self.assertEqual(run(), [])
+    def test_before_a_load_inkling_gets_its_pictures_back(self) -> None:
+        # Strata 0.2.49: setup without pictures leaves "ui_vision_enabled": false behind, and its server then reads none
+        make = lambda **v: model_config.from_dict({"model": "SQ-10", "family": "inkling-2-mini", **v}, (Path("/models"),))  # noqa: E731
+        folder = Path(self._tmp.name) / "install"
+        folder.mkdir()
+        path = folder / "strata-inkling-2-mini-sq-10.json"
+        with mock.patch.dict(os.environ, {"STRATA_INSTALL_DIR": str(folder)}):
+            for vision, kept in (("off", True), ("on", False)):
+                path.write_text('{"args": ["--native", "x"], "ui_vision_enabled": false}', encoding="utf-8")
+                self.app._before_load("m", make(vision=vision))
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                                 {"args": ["--native", "x"], **({"ui_vision_enabled": False} if kept else {})})
+            self.assertEqual([p.name for p in folder.iterdir()], [path.name])
+            path.write_text("broken", encoding="utf-8")
+            self.app._before_load("m", make(vision="on"))           # left for Strata's setup
+            path.unlink()
+            self.app._before_load("m", make(vision="on"))           # not installed yet
 
     def test_hy41_small_engram_table(self) -> None:
         folder = self.hy41_app()

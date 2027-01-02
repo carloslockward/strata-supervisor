@@ -5,6 +5,8 @@ import { byBackend } from "../catalog.js";
 import { parseRoles, defaultRoles } from "../estimate.js";
 
 const AUTO_TEXT = "Strata's choice: Strata picks the cards and their roles when the model loads. Pick a role on a card to set them yourself.";
+const TP_TEXT = "Tensor parallelism is on (under Advanced): both cards work on every layer together, one request at a time. It is made for two "
+  + "equal cards; we could test it only with an RTX 3090 and an RTX 5060 Ti.";
 const CARDS_HINT = "Strata's choice, or exactly one card main. The numbers are the ones --gpu-roles expects; engine logs (CUDA0, "
   + "CUDA1) and plan texts (GPU 1, GPU 2) count differently.";
 
@@ -14,15 +16,17 @@ export function cardsSection(ctx) {
   // No roles saved (gpu_roles ""): Strata picks the cards at load time (no --gpu-roles). Kept until a role is picked.
   let autoRoles = gpus().length > 0 && !ctx.cfg.gpu_roles;
   let syncedEngine = null;  // the engine of the last sync(), null before the first
-  const oneCard = () => byBackend(ctx.engine.oneCard, backend());
-  const engineNote = () => byBackend(ctx.engine.cardsNote, backend());
+  // Qwen4 takes a second card with a role only for tensor parallelism
+  const oneCard = () => byBackend(ctx.engine.oneCard, backend()) && !ctx.tensorParallel();
+  const engineNote = () => (ctx.tensorParallel() ? TP_TEXT : byBackend(ctx.engine.cardsNote, backend()));
 
   const quick = el("div");
   const gpuTiles = el("div", { class: "tiles" });
   const cardsNote = el("div", { class: "banner note hidden" });
   const cardLimitWarn = el("div", { class: "banner warn hidden" });  // more cards on than Strata uses for this model
-  const engineWarn = el("div", { class: "banner warn hidden" });  // a Strata bug with several cards (engine.cardsWarning)
-  const node = card({ num: 3, title: "Cards", hint: "which GPU does what" }, engineWarn, cardLimitWarn, cardsNote, quick, gpuTiles,
+  const tpWarn = el("div", { class: "banner warn hidden" }, "Strata Supervisor warning: Tensor parallelism is on and needs exactly two cards. "
+    + "Switch on two cards here, or set Tensor parallelism under Advanced to Strata's choice.");
+  const node = card({ num: 3, title: "Cards", hint: "which GPU does what" }, tpWarn, cardLimitWarn, cardsNote, quick, gpuTiles,
     el("div", { class: "hint" }, gpus().length ? CARDS_HINT : "No cards found. Strata chooses."));
 
   function rolesText() {
@@ -49,12 +53,10 @@ export function cardsSection(ctx) {
     cardsNote.classList.toggle("hidden", !autoRoles && (!engineNote() || list.length < 2));
     // Hy4-Flash and Inkling-2-Mini use only so many cards; Strata drops the last ones, and the main card is last.
     const inUse = autoRoles ? 0 : cardsOn();
-    const limit = ctx.engine.cardLimit(backend());
+    const limit = ctx.tensorParallel() ? Math.max(2, ctx.engine.cardLimit(backend())) : ctx.engine.cardLimit(backend());
     cardLimitWarn.textContent = `Strata uses at most ${limit} cards for this model on this backend. Set the others to Off, or the main card may be left out.`;
     cardLimitWarn.classList.toggle("hidden", inUse <= limit);
-    const warning = byBackend(ctx.engine.cardsWarning, backend()) || "";
-    engineWarn.textContent = warning;
-    engineWarn.classList.toggle("hidden", !warning || (autoRoles ? list.length : cardsOn()) < 2);
+    tpWarn.classList.toggle("hidden", !ctx.tensorParallel() || (autoRoles ? list.length >= 2 : inUse === 2));
     ctx.run.updateRequestsWarn();
     ctx.memory.updateReserveLabels();
     ctx.memory.updateEstimates();

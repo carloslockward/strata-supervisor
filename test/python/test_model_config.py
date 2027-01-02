@@ -52,8 +52,8 @@ class ValidateTest(unittest.TestCase):
         self.assertNotIn("expert-vram=12", mc.to_flags(own))
         self.assertIn("prefill=65536", mc.to_flags(own))
         q4 = cfg(model="Compact", family="qwen4-35b-a3b", extra_set=["conversation_spill_mib=0"])
-        self.assertEqual(mc.preset_extra(q4), {"--conversation-spill-mib": "0"})
-        self.assertNotIn("--set", mc.to_flags(q4))
+        self.assertEqual(mc.preset_extra(q4), {})                  # Strata 0.2.49 knows the name
+        self.assertIn("conversation_spill_mib=0", mc.to_flags(q4))
         flash = cfg(family="qwen", extra_set=["expert-vram=12"])   # that engine does not have it: Strata's warning is right
         self.assertEqual(mc.preset_extra(flash), {})
         self.assertIn("expert-vram=12", mc.to_flags(flash))

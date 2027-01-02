@@ -215,9 +215,9 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   test. Their own settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
 - NemoChonk-Nano-95B-A7B (Strata 0.2.35) runs on an engine of its own. Strata offers it on NVIDIA and on AMD
   RX 7000 / RX 6000, since Strata 0.2.42 also on RX 9000 and Strix Halo (not tested). It runs on
-  one card plus RAM: in our test with two NVIDIA cards Strata 0.2.45 did not use the second one.
-- Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
-  it answers one request at a time.
+  one card plus RAM, or on two cards, which then need less RAM.
+- Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over several: up to 8 NVIDIA
+  or 2 AMD cards. Two AMD cards answer one request at a time.
 - DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and
   Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata
   does not pass the effort on for this model and plans its memory for one request. It runs slowly on the cards tested here.
