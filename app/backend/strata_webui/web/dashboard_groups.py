@@ -1,6 +1,6 @@
-"""The dashboard's own config groups (user, 2026-12-15): named groups the person makes and fills by drag and drop.
+"""The config groups of the dashboard and the Model configs page (user, 2026-12-15): named groups the person makes and fills by drag and drop.
 
-Kept in /config/supervisor-settings/dashboard-model-groups.toml, apart from the model configs in /config/models/ (user:
+Kept in /config/supervisor-settings/model-config-groups.toml, apart from the model configs in /config/models/ (user:
 the supervisor's settings never mix with the model configs). One file for every browser. Rules:
 
 - Groups have a name (1 to 64 characters, no control characters) and keep their order; names are unique, compared
@@ -18,27 +18,47 @@ The file:
 
 from __future__ import annotations
 
-import os
-import tempfile
 import threading
 import tomllib
 from pathlib import Path
 
-from ..core.ownership import Owner, make_dirs, set_file_owner
+from ..core.ownership import Owner, write_file
 from ..strata.launcher import LaunchError, check_model_name
-from ..strata.model_config import ConfigError, _toml_string
+from ..strata.model_config import ConfigError, _toml_string, parse_toml
 
 SETTINGS_DIR = "supervisor-settings"
-FILE_NAME = "dashboard-model-groups.toml"
+FILE_NAME = "model-config-groups.toml"
 NAME_MAX = 64
-HEADER = ("# Strata Supervisor: the dashboard's own groups of model configs. Written by the dashboard; you can edit it "
-          "by hand.\n# Each [[group]] has a name and the names of its configs; a config is in at most one group.\n")
+HEADER = ("# Strata Supervisor: the groups of model configs. Written by the dashboard and the Model configs page; you can "
+          "edit it by hand.\n# Each [[group]] has a name and the names of its configs; a config is in at most one group.\n")
 
 _lock = threading.Lock()
 
 
 def path_of(config_dir: Path) -> Path:
     return Path(config_dir) / SETTINGS_DIR / FILE_NAME
+
+
+def read_text(config_dir: Path) -> str:
+    """The file as it is, for the Settings page's TOML View; without a file an empty one with its explanation."""
+    try:
+        return path_of(config_dir).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return HEADER
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{SETTINGS_DIR}/{FILE_NAME} cannot be read: {exc}") from None
+
+
+def write_text(config_dir: Path, text: str, owner: Owner) -> None:
+    """Save the text from the TOML View as it is, comments too, when it is valid."""
+    data = parse_toml(text)
+    groups = data.get("group", [])
+    clean(groups)
+    unknown = [k for k in data if k != "group"] + [f"group.{k}" for g in groups for k in g if k not in ("name", "configs")]
+    if unknown:
+        raise ConfigError(f"Unknown settings: {', '.join(dict.fromkeys(unknown))}.")
+    with _lock:
+        write_file(path_of(config_dir), text, owner, stop_at=Path(config_dir))
 
 
 def read(config_dir: Path) -> list[dict]:
@@ -111,18 +131,8 @@ def write(config_dir: Path, groups: object, owner: Owner) -> list[dict]:
     groups = clean(groups)
     text = dumps(groups)
     tomllib.loads(text)  # the writer must always produce valid TOML
-    path = path_of(config_dir)
     with _lock:
-        make_dirs(path.parent, owner, stop_at=Path(config_dir))
-        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{FILE_NAME}.", suffix=".tmp")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            set_file_owner(tmp, owner)
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        write_file(path_of(config_dir), text, owner, stop_at=Path(config_dir))
     return groups
 
 

@@ -22,12 +22,13 @@ options and building are in the [README](../README.md).
   explanation of what it shows; the x or a click elsewhere closes it. Under it,
   **Load** shows how busy each graphics card and the CPU are, with their temperature and the card's power draw when
   the server reports them (the CPU figure is the whole server, all cores, not only
-  this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
+  this container), and **Memory** the VRAM, RAM and swap in use, card for card in the same columns. **Disks**, when you choose
+  a disk under Settings, shows how fast it reads (R) and writes (W) and how busy it is. Below, every config with its model and whether the model is downloaded yet.
   The list starts with "My groups": your own groups, and the configs that are in none under "Ungrouped".
   "+ New group" (the last line of that list) makes a group; drag a config into a group, or use "Move to…" in its row.
   "By model" (top right) groups the configs by their model instead. The pencil renames a group, the bin deletes it
-  (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it (per browser). The
-  groups are kept in `/config/supervisor-settings/dashboard-model-groups.toml`, the same for every browser.
+  (its configs stay, under "Ungrouped"); a group stays when it becomes empty. A click on a heading folds it; "Ungrouped" starts folded and stays open once you open it. The
+  groups, the chosen view and what is folded are kept in `/config/supervisor-settings/`, the same for every browser.
   The search field next to "Model configs" shows only the configs whose name or model contains what you type, also those in a
   folded group; several words can stand in any order, Esc empties it. The Model configs page has the same field.
   It also shows the same groups: what you change on one of the two pages (groups, view, folding) is changed on the other.
@@ -36,6 +37,8 @@ options and building are in the [README](../README.md).
   the configs it affects and its progress; a download shows there the same way ("Download model"). The rows of those configs
   show the progress too. A green download arrow in a row downloads that config's model without loading it (section 4).
   A click on a config opens it.
+  What the dashboard shows is chosen under **Settings**, section Dashboard: Load, Memory, Disks and each tile of the
+  loaded model have a switch; "Show all" switches all of them on or off.
 
 ## 2. Install on Unraid
 
@@ -98,7 +101,13 @@ Other Docker hosts: see the `docker run` example in the README.
      its architecture, memory, driver, power limit and PCI address, its temperature, and bars for its load, VRAM in use and power draw. The CPU's temperature needs the
      host's sensor driver (on Unraid often the "Dynamix System Temperature" plugin); its power draw is not shown,
      because Docker hides it from every container. A click
-     on a card's title folds it down to the two bars (kept per browser).
+     on a card's title folds it down to the two bars (the same in every browser).
+   - **Disks** is there once you choose a disk under **Settings** (the gear in the sidebar). Choose the one your models are
+     on; on Unraid the web UI cannot find it by itself when the folder is a user share. "Show on Dashboard" puts it on the
+     dashboard too. The load is the share of time the disk was working; a fast NVMe disk can still do more at 100 %.
+     The bars for read and write are full at the highest speed seen since the container started. The
+     figures are the whole server's, not only Strata's. Changes are saved at once, in
+     `/config/supervisor-settings/disks.toml`.
    - **Engine backend** shows `cuda` (NVIDIA) or `hip` (AMD).
 3. Note the **API key**: the "API key" button in the top bar shows it. Without `API_KEY` in the container
    settings, one is made on the first start and kept in `/data/state/api-key`. It stays the same for every
@@ -107,7 +116,7 @@ Other Docker hosts: see the `docker run` example in the README.
    this web UI, **Supervisor** links to this project's GitHub page. **Strata** links to Strata's GitHub page, the
    **Strata version** to that release's notes there.
    After an update the web UI shows once what is new (in whichever browser opens it first); it remembers the
-   version it showed in `/config/last-seen-version`.
+   version it showed in `/config/supervisor-settings/last-seen-version`.
 
 ## 4. A model from Strata's list (download)
 
@@ -153,6 +162,11 @@ You can also fetch a model now and load it later, while another model is loaded 
   Free some space, then press its green arrow. 5 GB are always kept free.
 - Updates of model files (the green arrow on the Models page) go through the same queue. An update waits while a model of the
   same family is loaded ("waiting: unload … first") and holds up nothing behind it.
+- **Settings**, section Downloads: switch off "Download while a model is loaded", and the queue waits until the model is
+  unloaded. "Download only at certain times" lets it run only between two times, also over midnight. What is running at the end
+  stops and goes on by itself the next time (pieces that were not finished are downloaded again). A model you load is always
+  downloaded at once. The times are in the container's time zone: Unraid passes on the server's; with plain Docker add
+  `-e TZ=Europe/Vienna` (your zone) or `-v /etc/localtime:/etc/localtime:ro`. The section shows the container's clock.
 - While something downloads, no other model can be loaded. Pause it, load, then continue it: both go on together.
 - The queue is empty after a restart of the container; what was downloaded so far stays on the disk.
 - For Qwen4-35B-A3B with the DFlash2 drafter, that drafter is still fetched at the first load.
@@ -359,13 +373,20 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
     in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
     60 differs), **CPU threads for experts**.
-  - Qwen4-35B-A3B: the **PLE table** and **Loop** (the model goes over its reasoning twice: slower, off by default; one request at a time).
+  - Qwen4-35B-A3B: **Tensor parallelism** (see "Two NVIDIA cards together" below), the **PLE table** and **Loop** (the model goes over its reasoning twice: slower, off by default; one request at a time).
     The PLE table depends on the build: Strata's own builds take `q4` (11.5 GB) or `q8` (21.8 GB, more exact; Strata
     takes `q8` when your RAM holds it). ISTA-DASLab's K-quant builds and `GSQ-RCO-IQ3_S` take their own table (`Q8_0`,
     21.8 GB) or the **full-precision** one (BF16, 41 GB, about 19 GB more to download; slightly closer to the original
     model on the larger builds). Strata keeps the last choice for later starts, and reads the BF16 table from the disk
     when your RAM does not hold it (replies then start a little slower). The other GGUF builds have no choice, and the
     field is hidden for them.
+- **Two NVIDIA cards together** (Tensor parallelism, under **Advanced**; Strata 0.2.49; Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and
+  Muse-Glimmer 1.5 30B): both cards work on every layer at the same time, instead of one after the other. It is made for two equal
+  cards, needs exactly two and answers one request at a time; the form warns when that does not fit. With Strata's choice Qwen4 does
+  it by itself on two equal cards when Strata chooses the cards, Muse-Glimmer on two equal RTX 50 cards, and NemoChonk does not. For
+  Qwen4 **on** also lets you switch on a second card in section 3, and it does not go together with Loop. NemoChonk does it only with
+  pictures off; else, and with unequal cards, the second card holds part of the experts as before. We have no two equal cards: with an
+  RTX 3090 and an RTX 5060 Ti **on** worked for Qwen4 and Muse-Glimmer, without being clearly faster; equal cards are not tested.
 - **Ling-3.2-Air** (`SQ-96`, about 89 GB download) answers one request at a time. With less RAM than the model, part of
   it is read from the SSD (tier C), which is slow: on a 24 GB card with 45 GB for the container and a USB SSD it gave
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
@@ -377,6 +398,8 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
   scaling, also after a change from the CPU to the card.
 - **Qwen4-35B-A3B** (pictures on or off): Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
   Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_M`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`,
+  since Strata 0.2.49 also `UD-IQ2_XS`, `UD-IQ2_S`, `UD-IQ2_M`, `UD-Q2_K_XL`, `UD-IQ3_S`, `UD-Q3_K_XL`, `UD-IQ4_NL`, `UD-Q4_K_S`, `UD-Q5_K_S`,
+  `UD-Q5_K_M`, `UD-Q6_K` and `Q8_0` (model files from 13.0 to 38.2 GB),
   ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-Q2_K_XL`, `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S`
   (16.6 GB; NVIDIA and AMD only, with the draft layer inside the model file), their K-quant builds `GSQ-RCO-Q3_K_XXS`
   (14.5 GB, for 16 GB cards), `GSQ-RCO-Q3_K` (16.6 GB), `GSQ-RCO-Q3_K_XL` (18.8 GB, 24 GB cards) and `GSQ-RCO-Q4_K_S`
@@ -459,15 +482,16 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
 - **Cards:** the strongest card as main. A second NVIDIA card as **helper** holds part of the experts. When both together hold
   all of them, the model needs much less RAM: `GSQ-RCO-IQ2_XXS` on an RTX 3090 and an RTX 5060 Ti about 3 GB instead of 26.
-  Because of a bug, Strata itself leaves the second card out (up to 0.2.48 at least); Strata Supervisor
-  corrects that at the load, also for configs you already have with both cards on. Two at most. With two AMD cards Strata uses the second one
-  since 0.2.47; not tested by us, and a user of Strata reported nonsense words there. If you see that, set the second card to off.
+  Two at most. With two AMD cards Strata uses the second one since 0.2.47; not tested by us. Users of Strata reported nonsense words
+  there up to 0.2.48; Strata says 0.2.49 fixes it. If you still see that, set the second card to off.
+- **RAM limit for experts** (under **Advanced**, since Strata 0.2.49): the most RAM in GiB the experts may take. It only lowers what
+  Strata would take; what then fits neither on the cards nor in RAM is read from the SSD.
 
 ### Meta Muse-Glimmer 1.5 30B
 
 A model on an engine program of its own (Strata 0.2.38). Unlike the others it is not made of experts: all of it belongs
 on the card, and what does not fit there is computed by the CPU from RAM, which is slower. So it needs little RAM when
-it fits, and there are no RAM modes and no VRAM reserve. All its builds are in one folder
+it fits, and there are no RAM modes. All its builds are in one folder
 (`/data/Strata-data/models/glimmer`).
 
 - **Builds:** ISTA-DASLab's `GSQ-RCO-IQ2_XS` (11.0 GB), `-IQ2_S` (11.8 GB), `-IQ3_XXS` (12.6 GB) and `-IQ3_S` (13.4 GB);
@@ -483,16 +507,17 @@ it fits, and there are no RAM modes and no VRAM reserve. All its builds are in o
 - **Drafter (DFlash-2):** a small model that drafts several words per step; the answer stays the same. Strata turns it
   on from about 15 GB of VRAM, on 12 GB cards only with `GSQ-RCO-IQ2_XS`. For a downloaded model Strata keeps the last
   choice: after **off**, choose **on** to get it back.
-- **Pictures:** with **on** Strata reads them on the card from 24 GB of VRAM, else on the CPU; **on, reader on the card**
-  and **on, reader on the CPU** choose yourself. The reader takes about 2 GB
-  there. On AMD cards this works since Strata 0.2.39; before, pictures were always read on the CPU.
+- **Pictures:** with **on** Strata reads them on the card, since Strata 0.2.49 on cards of every size; **on, reader on the card**
+  and **on, reader on the CPU** choose yourself. On the card the reader stays in VRAM after the first picture when there is room (about 4 GB), else it takes VRAM only while it reads one;
+  on the CPU it takes about 2 GB of RAM. On AMD cards this works since Strata 0.2.39; before, pictures were always read on the CPU.
 - **Thinking effort** (section 2): low, medium, high or xhigh; xhigh by default. It cannot be switched off. A request to
   the API can still ask for another level.
-- **Parallel requests:** up to 64 on one card, one at a time by default. Each one needs room for its own context.
+- **GPU memory for other apps** (section 4, NVIDIA only, since Strata 0.2.49): MiB kept free on each card the model uses.
+- **Parallel requests:** up to 64, one at a time by default; on NVIDIA since Strata 0.2.49 also with several cards, on AMD with one. Each one needs room for its own context.
 - **Cards:** a new config starts on the main card only. A second card as helper splits the model over both by their
   memory, for the bigger builds; a build that fits on one card is faster there (`GSQ-RCO-IQ3_S`: 143 tokens per second on an
-  RTX 3090, 104 with an RTX 5060 Ti as helper). The main card holds the last part and the drafter. With two cards it answers one
-  request at a time. Two at most. Strata's figures in the list and on the model page are for one card.
+  RTX 3090, 104 with an RTX 5060 Ti as helper). The main card holds the last part and the drafter. Up to 8 NVIDIA cards
+  since Strata 0.2.49 (tested with two), two AMD cards. Strata's figures in the list and on the model page are for one card.
 
 ### DeepSeek-V4.1-Flash-1214
 
@@ -637,6 +662,12 @@ loaded, and it keeps a model in use while it sends requests there.
 
 ## 10. Editing configs by hand
 
+In the web UI: switch on **TOML View** at the top of a config's **Settings** tab. It shows the config's file as text, with a
+Save button; a mistake is refused with the reason and nothing is written. You can write comments, but the form writes the
+file anew when it saves, and they are gone then. The **Settings** page has the same switch for its own files
+(`/config/supervisor-settings/`: one per section, and the config groups), each with its own Save button. A file with a
+mistake opens there as text, so you can put it right.
+
 Every config is a file `/config/models/<name>.toml` (on Unraid by default
 `/mnt/user/appdata/strata-supervisor/models/`). Edit it on the host and reload the page. A file with a mistake
 is listed with the error and cannot be loaded until it is fixed. A new file with a valid lowercase name appears
@@ -701,19 +732,19 @@ Loaded through the web UI and asked for a text answer, most of them also for a p
 per second in short answers, one to three each: a rough guide, not a benchmark. "–" means not tested.
 
 - **NVIDIA:** Unraid server, image `cuda13`, RTX 3090 (24 GB) and RTX 5060 Ti (16 GB), 30 GB of RAM for the container, Strata
-  0.2.45 where no other version is given.
+  0.2.45 where no other version is given. Inkling and `UD-IQ3_XXS` with 0.2.49: both cards were on, Strata used the RTX 3090 alone.
 - **AMD:** Linux PC, image `rocm-gfx110x`, RX 7900 XTX (24 GB), 45 GB of RAM for the container, files on a
   USB SSD, Strata 0.2.45 where no other version is given in brackets.
 
 | Model | Build | RTX 3090 alone | RTX 3090 + RTX 5060 Ti | RX 7900 XTX | Pictures |
 | --- | --- | --- | --- | --- | --- |
-| Inkling-2-Mini | `SQ-10` | – | 68 | 97 to 146 | yes |
-| Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | – | 72 | 70 to 77 | yes |
-| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 103 to 116 | yes |
-| Qwen4-35B-A3B | `UD-IQ3_XXS` | – | 88 | 127 to 131 | yes |
+| Inkling-2-Mini | `SQ-10` | 112 to 114 (0.2.49) | 68 | 97 to 146 | yes |
+| Inkling-2-Mini | `UD-IQ1_S` (no longer offered) | 100 to 102 (0.2.49) | 72 | 70 to 77 | yes |
+| Qwen4-35B-A3B | `Compact` | 117 to 142 | 110 to 115 (0.2.48) | 124 to 170 (0.2.49) | yes |
+| Qwen4-35B-A3B | `UD-IQ3_XXS` | 170 to 281 (0.2.49) | 88 | 133 to 219 (0.2.49) | yes |
 | Muse-Glimmer 1.5 30B | `GSQ-RCO-IQ3_S` | 136 to 143 | 104 to 109 | 78 to 144 | yes |
 | NemoChonk-Nano-95B-A7B | `GSQ-RCO-IQ2_XXS` | 136 to 156 | 140 to 180 (0.2.48) | – | yes |
-| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 85 | yes |
+| NemoChonk-Nano-95B-A7B | `Compact` | – | 108 to 133 (0.2.48) | 83 to 113 (0.2.49) | yes |
 | Hy4.1-Flash | `IQ2_CH` | 2 to 6 | 23 to 31 | 6 to 7 | yes |
 | DeepSeek-V4.1-Flash-1214 | `GSQ-RCO-IQ1_S` | – | 1 to 1.5 | 0.5 to 1.7 (0.2.41) | yes |
 | Ling-3.2-Air | `SQ-96` | – | – | 1.7 to 1.8, with "RAM budget" 38 GiB | yes |

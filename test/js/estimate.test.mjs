@@ -229,15 +229,14 @@ test("NemoChonk-Nano-95B-A7B: two cards or several requests, the DMTP5 drafter b
     option_files: { dmtp5: { name: "NemoChonk-Nano-95B-A7B-DMTP5.strata", bytes: 1e9 } } };
   const engine = engineOf(nc);
   assert.equal(engine.id, "nemochonk");
-  assert.equal(engine.startOneCard, undefined);  // both cards since the second card's number is right (api._nemochonk_peer())
+  assert.equal(engine.startOneCard, undefined);  // both cards
   assert.equal(engine.oneCard, false);
   assert.equal(engine.cardLimit("cuda"), 2);
   assert.equal(maxParallel({ ...nc, parallel_max: 1 }), 1);   // AMD
   assert.equal(maxParallel({ ...nc, parallel_max: 4 }), 4);   // NVIDIA, Strata 0.2.48
   assert.equal(parallelDefault({ ...nc, parallel_max: 4 }), "one at a time");
-  assert.equal(engine.splitOneRequest, true);
-  assert.match(byBackend(engine.cardsWarning, "hip"), /bug in Strata/);
-  assert.equal(byBackend(engine.cardsWarning, "cuda"), "");
+  assert.equal(engine.splitOneRequest("cuda"), true);
+  assert.equal(engine.reserveEach("hip"), true);
   assert.deepEqual(kvChoices(nc, "cuda").map(([v]) => v), ["", "bf16", "q8_0", "fp8", "q4_0"]);   // Strata 0.2.47
   assert.match(byBackend(engine.cardsNote, "cuda"), /second NVIDIA card as helper/);
   assert.match(byBackend(engine.cardsNote, "hip"), /second AMD card/);
@@ -288,7 +287,10 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   const gl = row("GSQ-RCO-IQ3_S");
   const engine = engineOf(gl);
   assert.equal(engine.id, "glimmer");
-  assert.equal(engine.cardLimit("cuda"), 2);
+  // Strata 0.2.49: up to 8 NVIDIA cards, several requests on them, a VRAM reserve; AMD as before
+  assert.deepEqual(["cuda", "hip"].map((b) => [engine.cardLimit(b), engine.splitOneRequest(b), engine.reserveEach(b)]), [[8, false, true], [2, true, false]]);
+  assert.match(byBackend(engine.cardsNote, "hip"), /one request at a time/);
+  assert.equal(parallelDefault(gl), "one at a time");
   assert.equal(engine.startOneCard, true);
   assert.equal(maxParallel(gl), 64);
   assert.deepEqual(kvChoices(gl, "cuda").map(([v]) => v), ["", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"]);

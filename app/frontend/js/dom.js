@@ -27,6 +27,7 @@ export const ICONS = {
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>',
   disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.8" fill="currentColor"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10.5 5.6L10.6 2.8L13.4 2.8L13.5 5.6L15.5 6.4L17.5 4.5L19.5 6.5L17.6 8.5L18.4 10.5L21.2 10.6L21.2 13.4L18.4 13.5L17.6 15.5L19.5 17.5L17.5 19.5L15.5 17.6L13.5 18.4L13.4 21.2L10.6 21.2L10.5 18.4L8.5 17.6L6.5 19.5L4.5 17.5L6.4 15.5L5.6 13.5L2.8 13.4L2.8 10.6L5.6 10.5L6.4 8.5L4.5 6.5L6.5 4.5L8.5 6.4z"/><circle cx="12" cy="12" r="2.8"/></svg>',
   caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };

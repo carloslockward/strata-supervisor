@@ -10,13 +10,16 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
+from unittest import mock
 from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app" / "backend"))
 
 from strata_webui.strata import model_config  # noqa: E402
+from strata_webui.web import settings  # noqa: E402
 from strata_webui.web import api, server  # noqa: E402
 from strata_webui.strata.launcher import Launcher  # noqa: E402
 from strata_webui.core.ownership import Owner  # noqa: E402
@@ -266,7 +269,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual([e["version"] for e in data["entries"]], ["1.0.5", "1.0.4"])
         origin = {"Origin": f"http://127.0.0.1:{self.report.ui_port}"}
         self.assertEqual(self.call("POST", "/api/changelog/seen", {}, origin), (200, {"seen": "1.0.5"}))
-        self.assertEqual((root / "config" / "last-seen-version").read_text(), "1.0.5\n")
+        self.assertEqual((root / "config" / "supervisor-settings" / "last-seen-version").read_text(), "1.0.5\n")
         self.assertEqual(self.call("GET", "/api/changelog")[1]["unseen"], [])
         self.assertEqual(self.call("POST", "/api/changelog/seen", {}, {"Origin": "http://evil.example"})[0], 403)
 
@@ -280,9 +283,163 @@ class WebTest(unittest.TestCase):
         groups = [{"name": "Coding", "configs": ["m1"]}, {"name": "Empty", "configs": []}]
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": groups}, origin), (200, {"groups": groups}))
         self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], groups)
-        self.assertTrue((root / "config" / "supervisor-settings" / "dashboard-model-groups.toml").is_file())
+        self.assertTrue((root / "config" / "supervisor-settings" / "model-config-groups.toml").is_file())
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": [{"name": "A", "configs": ["m1"]}, {"name": "a"}]}, origin)[0], 400)
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": []}, {"Origin": "http://evil.example"})[0], 403)
+
+    def _own_config_dir(self) -> Path:
+        self.app.config_dir = Path(self._tmp.name) / "config"
+        self.app.config_dir.mkdir(exist_ok=True)
+        self.app.owner = Owner(os.getuid(), os.getgid())
+        return self.app.config_dir / "supervisor-settings"
+
+    def test_settings_route(self) -> None:
+        folder = self._own_config_dir()
+        origin = {"Origin": f"http://127.0.0.1:{self.report.ui_port}"}
+        default = {s: settings.defaults(s) for s in settings.FILES}
+        status, data = self.call("GET", "/api/settings")
+        self.assertEqual((status, data["settings"], data["errors"]), (200, default, []))
+        self.assertFalse(folder.exists())                                  # looking writes nothing
+        now = self.call("GET", "/api/status")[1]
+        self.assertEqual(now["disks"], [])
+        self.assertEqual(now["dashboard"], dict.fromkeys(("load", "memory", "disks", "phase", "speed", "queue", "context", "drafter", "experts"), True))
+        chosen = {"disks": {"monitor": {"ids": ["naa.gone"]}}}
+        self.assertEqual(self.call("POST", "/api/settings", chosen, origin), (200, {"settings": chosen}))
+        self.assertEqual([p.name for p in folder.iterdir()], ["disks.toml"])   # only the file that changed
+        self.assertEqual(self.call("GET", "/api/status")[1]["disks"], [{"id": "naa.gone", "found": False}])
+        self.assertEqual(self.call("POST", "/api/settings", {"dashboard": {"model-tiles": {"speed": False}}}, origin)[0], 200)
+        self.assertEqual([k for k, v in self.call("GET", "/api/status")[1]["dashboard"].items() if not v], ["speed"])
+        self.assertEqual(self.call("GET", "/api/settings")[1]["settings"]["disks"], chosen["disks"])
+        for bad in ({"disks": {"monitor": {"ids": "sda"}}}, {"disks": {"monitor": {"ids": [""]}}}, {"disks": {"monitor": []}}, {"disks": []},
+                    {"dashboard": {"view": {"load": "no"}}}, {"other": {}}):
+            self.assertEqual(self.call("POST", "/api/settings", bad, origin)[0], 400, bad)
+        self.assertEqual(self.call("POST", "/api/settings", chosen, {"Origin": "http://evil.example"})[0], 403)
+        (folder / "disks.toml").write_text("[monitor\n")                   # broken by hand: shown, never overwritten, only this section
+        data = self.call("GET", "/api/settings")[1]
+        self.assertEqual(len(data["errors"]), 1)
+        self.assertIn("disks.toml cannot be read", data["errors"][0])
+        self.assertFalse(data["settings"]["dashboard"]["model-tiles"]["speed"])
+        self.assertEqual(self.call("GET", "/api/status")[1]["disks"], [])
+        self.assertEqual(self.call("POST", "/api/settings", chosen, origin)[0], 400)
+        self.assertEqual((folder / "disks.toml").read_text(), "[monitor\n")
+        self.assertEqual(self.call("POST", "/api/settings", {"dashboard": {}}, origin)[0], 200)
+
+    def test_page_views(self) -> None:
+        folder = self._own_config_dir()
+        def views() -> dict:
+            return self.call("GET", "/api/settings")[1]["settings"]["page-views"]
+        self.assertEqual(views()["configs"], {"view": "groups", "folded": [], "ungrouped_folded": True})
+        for change in ({"configs": {"view": "model"}}, {"models": {"folded": ["qwen4-35b-a3b", "other:"]}},
+                       {"configs": {"folded": ["group:Ä \"1\"", "own:/models/a b"]}}):
+            self.assertEqual(self.call("POST", "/api/settings", {"page-views": change})[0], 200)   # the other names stay
+        self.assertEqual(views()["configs"], {"view": "model", "folded": ["group:Ä \"1\"", "own:/models/a b"], "ungrouped_folded": True})
+        self.assertEqual(views()["models"]["folded"], ["qwen4-35b-a3b", "other:"])
+        before = (folder / "page-views.toml").read_text()
+        for bad in ({"configs": {"view": "list"}}, {"configs": {"view": ["model"]}}, {"models": {"folded": "a"}}, {"sidebar": {"configs_folded": 1}}):
+            self.assertEqual(self.call("POST", "/api/settings", {"page-views": bad})[0], 400, bad)
+        self.assertEqual((folder / "page-views.toml").read_text(), before)
+
+    def test_download_settings(self) -> None:
+        folder = self._own_config_dir()
+        held = self.app._downloads_held_back
+        self.assertIsNone(held())                                          # the defaults: as before
+        def save(**tables: dict) -> int:
+            return self.call("POST", "/api/settings", {"downloads": tables})[0]
+        with mock.patch.object(api.time, "strftime", side_effect=lambda f, *a: {"%H:%M": self.clock}.get(f, "x")):
+            self.assertEqual(save(window={"enabled": True}), 200)          # 22:00 to 06:00
+            for self.clock, free in (("21:59", False), ("22:00", True), ("00:00", True), ("05:59", True), ("06:00", False)):
+                self.assertEqual(held() is None, free, self.clock)
+            self.assertEqual(held(), "waiting: downloads run from 22:00 to 06:00")
+            self.assertEqual(save(window={"from": "09:00", "to": "17:30"}), 200)
+            for self.clock, free in (("08:59", False), ("09:00", True), ("17:29", True), ("17:30", False)):
+                self.assertEqual(held() is None, free, self.clock)
+            self.assertEqual(save(window={"to": "09:00"}), 200)             # two equal times: the whole day
+            for self.clock in ("08:59", "09:00", "23:00"):
+                self.assertIsNone(held())
+            self.assertEqual(save(window={"enabled": False}), 200)
+            self.assertIsNone(held())
+        for bad in ({"from": "24:00"}, {"from": "9:00"}, {"to": 6}, {"enabled": "yes"}):
+            self.assertEqual(save(window=bad), 400, bad)
+        self.assertEqual(save(queue={"beside_loaded_model": False}), 200)
+        self.assertIsNone(held())
+        with mock.patch.object(api.AppState, "_model_there", return_value="m1"):
+            self.assertEqual(held(), "waiting: m1 is loaded")
+            self.assertEqual(self.call("GET", "/api/status")[1]["downloads"]["held_back"], held())   # for the question before a download
+            self.assertEqual(save(queue={"beside_loaded_model": True}), 200)
+            self.assertIsNone(held())
+        (folder / "downloads.toml").write_text("[window\n")
+        self.assertIsNone(held())
+        self.assertRegex(self.call("GET", "/api/settings")[1]["clock"]["time"], r"^\d\d:\d\d$")
+
+    def test_settings_toml(self) -> None:
+        folder = self._own_config_dir()
+        url, path = "/api/settings/toml/dashboard", folder / "dashboard.toml"
+        status, data = self.call("GET", url)
+        self.assertEqual((status, data["file"], data["error"]), (200, str(path), None))
+        self.assertEqual(tomllib.loads(data["text"]), settings.defaults("dashboard"))     # no file yet: the defaults
+        text = "# mine\n[view]\nload = false  # not needed\n"
+        self.assertEqual(self.call("POST", url, {"text": text}), (200, {"saved": "dashboard"}))
+        self.assertEqual(path.read_text(), text)                           # as typed, comments too
+        self.assertFalse(self.call("GET", "/api/status")[1]["dashboard"]["load"])
+        shown = self.call("GET", url)[1]["text"]                            # every setting, also those not in the file
+        self.assertTrue(shown.startswith("# mine\n[view]\nmemory = true\ndisks = true\nload = false  # not needed\n"), shown)
+        self.assertIn("\n[model-tiles]\n", shown)
+        self.assertEqual(settings.completed("dashboard", shown), shown)
+        self.assertEqual(path.read_text(), text)                           # looking writes nothing
+        odd = "view = {load = false}\n"                                     # written another way: never made invalid
+        self.assertFalse(settings.clean("dashboard", tomllib.loads(settings.completed("dashboard", odd)))["view"]["load"])
+        for bad, why in (("[view\n", "line 1"), ("[view]\nlaod = true\n", "view.laod"), ("[vew]\n", "Unknown settings: vew"),
+                         ("[view]\nload = 1\n", "true or false"), (None, "text")):
+            status, data = self.call("POST", url, {"text": bad})
+            self.assertEqual(status, 400)
+            self.assertIn(why, data["error"])
+        self.assertEqual(path.read_text(), text)
+        path.write_text("[view\n")                                         # a broken file opens and can be put right
+        data = self.call("GET", url)[1]
+        self.assertEqual(data["text"], "[view\n")
+        self.assertIn("cannot be read", data["error"])
+        self.assertEqual(self.call("POST", url, {"text": text})[0], 200)
+        self.assertEqual(self.call("GET", "/api/settings")[1]["errors"], [])
+        self.assertEqual(self.call("GET", "/api/settings/toml/other")[0], 404)
+
+    def test_config_groups_toml(self) -> None:
+        folder = self._own_config_dir()
+        url = "/api/settings/toml/model-config-groups"
+        self.assertEqual(tomllib.loads(self.call("GET", url)[1]["text"]), {})
+        text = '# mine\n[[group]]\nname = "Coding"\nconfigs = ["m1"]\n'
+        self.assertEqual(self.call("POST", url, {"text": text})[0], 200)
+        self.assertEqual((folder / "model-config-groups.toml").read_text(), text)
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], [{"name": "Coding", "configs": ["m1"]}])
+        for bad, why in (('[[group]]\nname = "A"\nconfig = []\n', "group.config"), ("[groups]\n", "Unknown settings: groups"),
+                         ("[[group]]\n", "needs a name"), ("[[group]\n", "line 1"), ("group = 1\n", "must be a list")):
+            status, data = self.call("POST", url, {"text": bad})
+            self.assertEqual(status, 400)
+            self.assertIn(why, data["error"])
+        self.assertEqual((folder / "model-config-groups.toml").read_text(), text)
+
+    def test_config_toml(self) -> None:
+        self.assertEqual(self.call("POST", "/api/models/t1", {"model": "Q2_0"})[0], 200)
+        status, data = self.call("GET", "/api/models/t1/toml")
+        self.assertEqual(status, 200)
+        path = Path(data["file"])
+        self.assertEqual(data["text"], path.read_text())
+        text = '# mine\nmodel = "Q2_0"\ncontext = "64k"  # enough'
+        self.assertEqual(self.call("POST", "/api/models/t1/toml", {"text": text}), (200, {"saved": "t1"}))
+        self.assertEqual(path.read_text(), text + "\n")
+        config = next(c for c in self.call("GET", "/api/models")[1]["configs"] if c["name"] == "t1")["config"]
+        self.assertEqual(config["context"], "64k")
+        for bad, why in (('model = "Q2_0', "line 1"), ('model = "Q2_0"\ncontxt = "64k"', "Unknown settings: contxt"),
+                         ('model = "Q2_0"\ncontext = "much"', "not a context size"), ("", "Set a version")):
+            status, data = self.call("POST", "/api/models/t1/toml", {"text": bad})
+            self.assertEqual(status, 400)
+            self.assertIn(why, data["error"])
+        self.assertEqual(path.read_text(), text + "\n")
+        path.write_text("model = \n")                                      # broken by hand: opens, and can be put right
+        self.assertEqual(self.call("GET", "/api/models/t1/toml")[1]["text"], "model = \n")
+        self.assertEqual(self.call("POST", "/api/models/t1/toml", {"text": text})[0], 200)
+        for method, body in (("GET", None), ("POST", {"text": text})):
+            self.assertEqual(self.call(method, "/api/models/nobody/toml", body)[0], 400)   # no new config this way
+            self.assertEqual(self.call(method, "/api/models/..%2Fx/toml", body)[0], 400)
 
     def test_rename(self) -> None:
         root = Path(self._tmp.name)
@@ -537,20 +694,23 @@ class WebTest(unittest.TestCase):
         flags = model_config.to_flags(run)
         self.assertEqual(flags[flags.index("--gpu") + 1], "1,0")
 
-    def test_nemochonk_second_card_number(self) -> None:
-        rows = [{"family": "nemochonk", "model": "Compact", "native": "nemochonk", "peer_context": 65536}]
-        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
-        two = {"model": "Compact", "family": "nemochonk", "context": "32k", "gpu_roles": "0=main,1=helper"}
-        run = lambda **v: self.app._nemochonk_peer(model_config.from_dict({**two, **v}, (Path("/models"),))).extra_set  # noqa: E731
-        self.app.report.backend = "cuda"
-        self.assertEqual(run(), ["peer-device=1"])
-        self.assertEqual(run(gpu_roles=""), ["peer-device=1"])                  # Strata's choice sets roles by itself
-        self.assertEqual(run(gpu_roles="0=main,1=off"), [])
-        self.assertEqual(run(gpu_roles="", parallel=2), [])                    # several requests: one card (0.2.48)
-        self.assertEqual(run(context="128k"), [])                               # Strata plans one card there
-        self.assertEqual(run(extra_set=["peer_device=0"]), ["peer_device=0"])   # the person's own word
-        self.app.report.backend = "hip"
-        self.assertEqual(run(), [])
+    def test_before_a_load_inkling_gets_its_pictures_back(self) -> None:
+        # Strata 0.2.49: setup without pictures leaves "ui_vision_enabled": false behind, and its server then reads none
+        make = lambda **v: model_config.from_dict({"model": "SQ-10", "family": "inkling-2-mini", **v}, (Path("/models"),))  # noqa: E731
+        folder = Path(self._tmp.name) / "install"
+        folder.mkdir()
+        path = folder / "strata-inkling-2-mini-sq-10.json"
+        with mock.patch.dict(os.environ, {"STRATA_INSTALL_DIR": str(folder)}):
+            for vision, kept in (("off", True), ("on", False)):
+                path.write_text('{"args": ["--native", "x"], "ui_vision_enabled": false}', encoding="utf-8")
+                self.app._before_load("m", make(vision=vision))
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                                 {"args": ["--native", "x"], **({"ui_vision_enabled": False} if kept else {})})
+            self.assertEqual([p.name for p in folder.iterdir()], [path.name])
+            path.write_text("broken", encoding="utf-8")
+            self.app._before_load("m", make(vision="on"))           # left for Strata's setup
+            path.unlink()
+            self.app._before_load("m", make(vision="on"))           # not installed yet
 
     def test_hy41_small_engram_table(self) -> None:
         folder = self.hy41_app()

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state } from "../../app/frontend/js/state.js";
-import { progressOf, trackDownload, ownDownload, stateText, taggedLine } from "../../app/frontend/js/model-state.js";
+import { progressOf, trackDownload, ownDownload, stateText, taggedLine, loadedNote } from "../../app/frontend/js/model-state.js";
 
 const poll = (bytes, total, lines) => {
   state.status = { model: { download: bytes === null ? null : { bytes, total_bytes: total } } };
@@ -76,4 +76,17 @@ test("the badge says downloading between two of Strata's 5 s piece lists", () =>
   poll(17.1e9, 17.1e9, ["Starting the engine"]);
   poll(17.1e9, 17.1e9, ["Starting the engine"]);
   assert.equal(stateText("loading"), "loading");
+});
+
+test("the question before a download says when the settings hold it back", () => {
+  const ask = (held_back, active, waits) => {
+    state.status = { model: { active, state: active ? "ready" : "stopped" }, downloads: { held_back } };
+    return loadedNote(waits);
+  };
+  assert.equal(ask(null, null), "");
+  assert.match(ask(null, "m1"), /m1 is loaded and keeps running/);
+  assert.equal(ask("waiting: downloads run from 22:00 to 06:00", null),
+    "\n\nIt does not start yet, because of the settings for downloads (downloads run from 22:00 to 06:00).");
+  assert.doesNotMatch(ask("waiting: m1 is loaded", "m1"), /answer more slowly/);
+  assert.match(ask("waiting: m1 is loaded", "m1", true), /after you have unloaded it/);
 });

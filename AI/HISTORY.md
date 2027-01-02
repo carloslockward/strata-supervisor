@@ -118,6 +118,57 @@ Checked on 2026-12-10: the old `app.js` and the modules rendered headless agains
 
 - **Banner after a failed launch** shows Strata's status error ("status output has no state") instead of the last launch line; the real message is only under Logs → Launch. Proposed to the user, not built.
 
+## Section 15, loads with Strata 0.2.49 (2027-01-02)
+
+**NVIDIA:** server with RTX 3090 (card 0) and RTX 5060 Ti (card 1), image `cuda13`, container 30 GB, all through the web UI: load, one question ("Vienna"), a picture
+(red circle) where a figure stands for it, unload. 32K. Only engines whose code changed (Inkling, Qwen4, Muse-Glimmer and NemoChonk, all 0.1.101). All answers right.
+
+| Config | Cards | Ready and answered after | tok/s (text, picture) | Notes |
+| --- | --- | --- | --- | --- |
+| Inkling `SQ-10`, pictures off | both on, Strata took the 3090 | 105 s | 114, – | writes `ui_vision_enabled: false` into the run config |
+| Inkling `SQ-10`, pictures on again | the same | 37 s | 114, 112 | key taken out before the load, `--vision` is in the start line |
+| Inkling `UD-IQ1_S` | the same | 66 s | 102, 100 | after the update below |
+| Qwen4 `Compact` | both | 106 s | 72, 122 | VRAM 16.5 and 10.9 GB |
+| Qwen4 `UD-IQ3_XXS` | both on, Strata took the 3090 | 86 s | 170, 281 | |
+| Qwen4 `Compact`, `tp` on | both | 99 s | 94, 109 | "engine=native-tp2", 5120 experts on each card, 11.3 GiB in RAM |
+| Muse-Glimmer `GSQ-RCO-IQ3_S`, 2 requests, VRAM reserve 1024 | both | 53 to 75 s | 80 to 84, 98 to 105 | two requests at the same time answered in 4.1 and 5.2 s (two lanes); reader stays on the card (3.7 GB) |
+| Muse-Glimmer, `tp` on | both | 61 s | 71, – | "loaded TP=2 sharded weights across 2 GPUs" |
+| NemoChonk `GSQ-RCO-IQ2_XXS` | both | 112 s | 136, 149 | Strata passes `--peer-device 1` itself, also with a run config of 0.2.42; all experts on the cards, `--ram-gib 0` |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | both | 126 s | 116, 125 | `--ram-gib 2.79` by Strata's choice (0.2.48: 27.63); the RAM limit of 12 did not bind |
+| NemoChonk `Compact`, RAM limit 2 | both | 121 s | 114, 120 | `--ram-gib 2`, "pinned RAM 2.00 GiB" |
+| NemoChonk `GSQ-RCO-IQ2_XXS`, 2 requests | 3090 | 89 s | 124, 151 | one card only by Strata's rule; two requests at the same time in 1.6 and 2.1 s; 7.5 GB of the server's RAM free |
+
+- **Saved hardware file** (image, no card): see section 7, "Strata's own files, put right before a call".
+- The update arrow works: Inkling's older picture reader shows "update available", a click fetched both newer files (1.2 GB), the mark is gone after it.
+- `tp` switched off again: nothing of it in the next start line.
+
+Not run on NVIDIA: tensor parallelism on two equal cards; Muse-Glimmer on three or more cards; the 12 new Qwen4 builds; Flash-Next, Qwen3.6, Hy4.1, DeepSeek and Ling (engines unchanged).
+
+**AMD, same day:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (Inkling, Qwen4, Muse-Glimmer and NemoChonk on engine 0.1.101, Hy4.1 0.1.100, DeepSeek and
+Ling 0.1.99, Flash-Next 0.1.98), container 45 GB (`--memory-swap -1`), files on a USB SSD, the desktop in use beside it, all through the web UI: load, three sentences,
+`17*23` → `391`, a picture (red square, "4827"), three sentences, unload. 32K, one card. Only engines whose code changed.
+
+| Config | Load | tok/s (text, `17*23`, picture, text) | Notes |
+| --- | --- | --- | --- |
+| Inkling `SQ-10`, pictures off | 73 s, again 10 s | 96, 138, –, – and 116, 117, –, – | writes `ui_vision_enabled: false` into the run config |
+| Inkling `SQ-10`, pictures on again | 77 s | 106, 132, 118, 100 | `--vision` is in the start line, the picture is read right: the workaround works here too |
+| Inkling `UD-IQ1_S` | 65 s | –, 74, 71, 69 | after the update below; before it, with the older reader, 83 s and the picture right as well |
+| Qwen4 `Compact` | 73 s | 125, 170, 145, 124 | 10240 of 10240 experts on the card |
+| Qwen4 `Compact`, pictures off | 28 s | 131, 153, –, – | "hipMemCreate failed", "falling back to contiguous VRAM allocation (#12437)", 10240 of 10240, as with 0.2.48 |
+| Qwen4 `UD-IQ3_XXS` | 107 s, again 105 s | 170, 219, 219, 133 | 10240 of 10240; reads "427" instead of "4827", see below |
+| Muse-Glimmer `GSQ-RCO-IQ3_S` | 54 s | 82, 105, 93, 101 | picture read on the card in 6.5 s |
+| NemoChonk `Compact`, `vram_reserve_mib = 2048` | 128 s | 104, 83, 95, 113 | 16.62 GiB of experts on the card, 26.55 GiB of RAM pinned |
+| NemoChonk `Compact`, the same, RAM limit 12 | 139 s | 63, 43, 86, 88 | `--ram-gib 12`, "pinned RAM 12.00 GiB" |
+
+- **Qwen4 misreads digits in pictures.** Eight pictures (four digits or "HELLO" on a coloured square), each in a conversation of its own: `UD-IQ3_XXS` and `Compact` read 4 of 8 right
+  ("4827" → "4027" or "427", "3961" → "3013"), colour and shape were right; Inkling `SQ-10` and Muse-Glimmer read 8 of 8. The reader's sources (`terminal/tools/vision/own`) are the
+  same in 0.2.48. Strata had reports of misread digits before (#9359, #12050). Not compared with 0.2.48 or NVIDIA.
+- **Model list:** 121 models in 15 families before the first load and after every one; Strata itself offers 120 on this card, the other one is the installed `UD-IQ1_S`.
+- **Form:** no "Tensor parallelism" in any family, the VRAM reserve of Muse-Glimmer is disabled. The AMD engine reads `--vram-reserve-mib` and does not use it (read in `glimmer/hip`).
+- The update arrow works: both newer files (1.2 GB) in about 35 s, the mark is gone after it.
+
+Not run on AMD: two cards; the 12 new Qwen4 builds; Flash-Next, Qwen3.6, Hy4.1, DeepSeek and Ling (engines unchanged).
+
 ## Section 15, loads with Strata 0.2.48 (2026-12-31)
 
 **AMD:** Linux PC with RX 7900 XTX, image `rocm-gfx110x` (Qwen4, NemoChonk and Hy4.1 on engine 0.1.100, the others unchanged), container 45 GB (`--memory-swap -1`),
@@ -312,6 +363,8 @@ readers and drafters were on the disk already.
 Not run: the server (30 GB container), an update beside a loaded model, a model that reads its experts from the SSD meanwhile.
 
 ## Section 15, earlier "Last check" entries
+
+ Before that `v0.2.48` on 2026-12-31, against `v0.2.47` (sources of the tag compared for the points below; no new model, catalog check: 117 models, all match; new: several requests at once for NemoChonk, its KV format and number of requests kept by setup, both section 6; fixed in Strata: the program of Hy4.1-Flash on NVIDIA (run), the experts' memory of Qwen4 `Compact` on AMD (run); new Strata bug, worked around: several requests for NemoChonk refused with a second card in the computer (section 6); on NVIDIA Flash-Next's engine stays at 0.1.97; update texts unchanged; the 431 files of the image's `terminal/` that the tag has too are identical, Control 0.1.100, engines for Qwen4, NemoChonk and Hy4.1 0.1.100, the others as before; the engine's help still lacks `--resident-budget-gib` and `--expert-vram`; `strata install` still refused in the image; `UD-IQ1_S` still loads; the update arrow downloads the newer files; loads on AMD and on two NVIDIA cards through the web UI: `AI/HISTORY.md`, "Section 15, loads with Strata 0.2.48").
 
  Before that `v0.2.43` on 2026-12-26, against `v0.2.42` (sources of the tag compared for the points below; Hy4-Flash's builds replaced by Hy4.1-Flash GGUF builds, supported, section 6; retired builds that are installed load again (`own_size_names()` counts `legacy_models`); the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; catalog check: 109 → 106 models without a card (the three `SQ-*` builds gone), on NVIDIA 108 with the three Hy4.1 builds (`UkisAI-GSQ-RCO-Q2_K_XL` is hidden there by Strata, no kernels), names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.95; `strata install` still refused in the image; loads on two NVIDIA cards through the web UI: Inkling `SQ-10` and the retired `UD-IQ1_S`, Qwen4 `UD-IQ3_XXS`, Muse-Glimmer `GSQ-RCO-IQ3_S` (one card) and NemoChonk `GSQ-RCO-IQ2_XXS`, each with chat, picture and unload; the update arrow works; no Hy4.1 build was downloaded or run).
 

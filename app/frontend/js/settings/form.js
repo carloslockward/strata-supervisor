@@ -7,7 +7,7 @@
 //   familyControls          engine kind -> family option name -> its input (fields.js, familyFields)
 //   model, run, cards, memory, advanced, checks   the sections
 //   sync(), formConfig()    below
-import { state } from "../state.js";
+import { state, backend } from "../state.js";
 import { api, refreshModels } from "../api.js";
 import { el, go, cardHead } from "../dom.js";
 import { DEFAULTS, EFFORT_HINT, ENGINES, FAMILY_OPTIONS, PLE_BF16_HINT, PLE_HINT, configEntry, engineOf } from "../catalog.js";
@@ -32,6 +32,9 @@ export function settingsForm(body, name, entry) {
     cat: state.models ? state.models.catalog : { rows: [], contexts: [], error: null },
     row: null, engine: ENGINES.flash, familyControls: {},
   };
+  /** Is tensor parallelism chosen for this version (an option of three families, NVIDIA only)? */
+  const tpControl = () => backend() === "cuda" && (ctx.familyControls[ctx.engine.id] || {}).tp;
+  ctx.tensorParallel = () => Boolean(tpControl()) && tpControl().value === "on";
   let syncedKey = null;  // what sync() last set the form up for
 
   ctx.model = modelSection(ctx);
@@ -82,6 +85,9 @@ export function settingsForm(body, name, entry) {
     ctx.memory.sync(engine);
     // The family's own options: only those of the chosen family are shown and sent (formConfig).
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== engine.id);
+    for (const o of (FAMILY_OPTIONS[engine.id] || []).filter((x) => x.cudaOnly && backend() !== "cuda")) {
+      ctx.familyControls[engine.id][o.name].closest("label").classList.add("hidden");
+    }
     syncPle(row);
     syncEffort(row);
     syncEngram(row);
@@ -187,6 +193,9 @@ export function settingsForm(body, name, entry) {
   const pleControl = (ctx.familyControls.qwen4 || {}).ple;
   if (pleControl) pleControl.addEventListener("change", () => syncPle(ctx.row));
   ctx.familyControls.hy41.effort.addEventListener("change", () => syncEffort(ctx.row));
+  for (const controls of Object.values(ctx.familyControls)) {
+    if (controls.tp) controls.tp.addEventListener("change", () => { ctx.cards.render(); ctx.checks.check(ctx.run.fields.parallel); });
+  }
   ctx.memory.wire();
   form.addEventListener("change", () => ctx.model.renderChosen());   // the download size follows every choice (pictures, drafter, tables)
   for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
@@ -195,7 +204,10 @@ export function settingsForm(body, name, entry) {
   ctx.memory.renderRam(cfg.ram_mode);
   ctx.cards.render();
   ctx.model.openPicker();
-  return null;
+  // Whether something in the form is not saved yet: the "TOML View" switch asks before it drops the form.
+  const values = () => JSON.stringify([ctx.model.fields.nameInput.value, ctx.formConfig()]);
+  const before = values();
+  return { dirty: () => values() !== before };
 }
 
 export function newConfigPage() {

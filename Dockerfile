@@ -3,7 +3,7 @@
 # only here; CI builds every flavor from it (.github/workflows/build.yml, matrix "flavor").
 #   NVIDIA RTX (default): docker build -t strata-supervisor .
 #   AMD RX 7000:          docker build --build-arg STRATA_FLAVOR=rocm-gfx110x -t strata-supervisor:rocm .
-ARG STRATA_VERSION=0.2.48
+ARG STRATA_VERSION=0.2.49
 ARG STRATA_FLAVOR=cuda13
 FROM ghcr.io/niko1221/strata:${STRATA_VERSION}-${STRATA_FLAVOR}
 
@@ -24,6 +24,11 @@ LABEL org.opencontainers.image.title="Strata Supervisor" \
 # backend/ (Python) and frontend/ (the page) side by side, as in the repo. The license texts travel with the image.
 COPY app/ /opt/strata-supervisor/
 COPY LICENSE NOTICE.md CHANGELOG.md /opt/strata-supervisor/
+
+# Strata's image has no time zone data, so TZ=Europe/Vienna would count as UTC: the download window (web/settings.py) and
+# the times in the logs need it. Also for a mounted /etc/localtime of the host.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
 
 # PUID/PGID own the files the supervisor creates in /config (Unraid default nobody:users).
 ENV PUID=99 \

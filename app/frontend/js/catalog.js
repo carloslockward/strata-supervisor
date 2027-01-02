@@ -21,7 +21,7 @@ export const DEFAULTS = { model: "", family: "", model_path: "", context: "32k",
   gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "",
   thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
   effort: "", drafting: "", ple: "", loop: "", hy4_resident_experts: "", hy4_expert_vram_gib: 0, hy4_draft_tokens: 0,
-  kv_resident: "", kv_grow: "", vision_tokens: 0 };
+  kv_resident: "", kv_grow: "", vision_tokens: 0, tp: "", nemochonk_ram_budget_gib: 0 };
 
 export const PLE_HINT = "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it";
 export const PLE_BF16_HINT = "the n-gram table the model reads beside its weights. BF16 is slightly closer to the original model on "
@@ -63,6 +63,11 @@ const KV_GROW = { name: "kv_grow", label: "Growing context cache",
 const VISION_TOKENS = { name: "vision_tokens", label: "Tokens per picture", number: [0, 16384], unit: "tokens",
   hint: "the most tokens one picture becomes, e.g. 1024 for small print; more is more exact and slower · 0 = Strata's choice" };
 
+// Strata 0.2.49 `--tp`, NVIDIA only (form.js hides it elsewhere). Needs two cards, one request at a time (model_config.py).
+const tensorParallel = (auto, hint) => ({ name: "tp", label: "Tensor parallelism", cudaOnly: true,
+  choices: [["", `Strata's choice (${auto})`], ["on", "on"], ["off", "off"]],
+  hint: `two NVIDIA cards work on every layer together, made for two equal cards · one request at a time${hint}` });
+
 export const ENGRAM_HINT = "a table every GSQ-RCO build shares, downloaded once · IQ4_NL: 91 GB less to download and to read from the "
   + "SSD, a little less exact";
 
@@ -99,6 +104,7 @@ export const FAMILY_OPTIONS = {
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
       hint: "the model goes over its reasoning a second time; one request at a time" },
     KV_RESIDENT, KV_GROW, VISION_TOKENS,
+    tensorParallel("on with two equal cards", " · on lets you switch on a second card in section 3; not together with Loop"),
   ],
   // NemoChonk-Nano-95B-A7B (Strata 0.2.35): the model card's levels low, high and max (Strata takes xhigh for max,
   // nemochonk_family.REASONING_ALIASES); off answers without the reasoning block.
@@ -107,12 +113,16 @@ export const FAMILY_OPTIONS = {
       choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "max"]],
       hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
     KV_RESIDENT, KV_GROW,
+    { name: "nemochonk_ram_budget_gib", label: "RAM limit for experts", number: [0, 4096], unit: "GiB",
+      hint: "the most RAM the experts may take; Strata can take less, what fits nowhere is read from the SSD · 0 = Strata's choice, by the free RAM" },
+    tensorParallel("the second card holds experts", " · only with pictures off; else, and with unequal cards, the second card holds experts as before"),
   ],
   // Muse-Glimmer 1.5 30B (Strata 0.2.38, glimmer_family.REASONING_LEVELS); it always thinks: Strata reads "off" as low.
   glimmer: [
     { name: "effort", label: "Thinking effort", basic: true,
       choices: [["", "Strata's choice (xhigh)"], ["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"]],
       hint: "how hard it thinks before it answers; it cannot be switched off. A request can still ask for another level." },
+    tensorParallel("on with two equal RTX 50 cards", ""),
   ],
   // Hy4.1-Flash (Strata 0.2.43): `strata launch` --resident-experts, --expert-vram and --draft-tokens; since 0.2.45 also
   // --effort (the form shows only the levels of the chosen build, probe field effort_levels) and --kv-resident.
@@ -164,14 +174,14 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 to 0.2.47, read in 0.2.48 (3090 + 5060 Ti): the engine gets the wrong
-// number for the second card; the supervisor gives the right one at the load (api._nemochonk_peer()). Up to 4 requests
+// (nemochonk_fit.launch_plan) and says so. Up to 0.2.48 the engine got the wrong
+// number for the second card (3090 + 5060 Ti); right since 0.2.49. Up to 4 requests
 // at once on one NVIDIA card since 0.2.48 (probe field parallel_max), without the drafter. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // builds plan the memory tiers themselves, so no tier; the KV format since 0.2.47. On two AMD cards since 0.2.47 --peer-pool.
 //
-// Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model in .gguf files on strata-glimmer. One card, or two at most, split
-// by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
+// Muse-Glimmer 1.5 30B (Strata 0.2.38): a dense model in .gguf files on strata-glimmer. Split over the cards by
+// their memory: up to 8 on NVIDIA since 0.2.49, with several requests at once; two on AMD, one request at a time. The supervisor tells the engine the number of cards
 // itself (model_config.to_flags), and a new config starts on the main card only (startOneCard).
 //
 // DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): .gguf files on strata-dsv41, split over every card that is on. Strata's launch
@@ -191,25 +201,18 @@ const NEMOCHONK_RAM_TEXT = "This model runs on its own engine program with its o
   + "are no RAM modes. \"GPU memory for other apps\" keeps that much free on each card it uses; empty lets it fill the "
   + "card. The memory figures on the model page are Strata's own.";
 const GLIMMER_RAM_TEXT = "This model runs on its own engine program and is not made of experts: all of it belongs on the "
-  + "card. What does not fit there is kept in RAM and computed by the CPU, which is slower. There are no RAM modes and no "
-  + "VRAM reserve. The memory figures on the model page are Strata's own.";
-const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card as helper splits the model over both by "
-  + "their memory, for the bigger versions. Two cards answer one request at a time and are slower when the "
-  + "model fits on one.";
+  + "card. What does not fit there is kept in RAM and computed by the CPU, which is slower. There are no RAM modes. "
+  + "The memory figures on the model page are Strata's own.";
+const GLIMMER_CARD_TEXT = (backend) => "One card is enough for most versions. A second card as helper splits the model over both by "
+  + "their memory, for the bigger versions. They are slower when the model fits on one. "
+  + (isCuda(backend) ? "Up to 8 NVIDIA cards." : "Two cards at most, and they answer one request at a time.");
 const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
   + "figures count every card as big as the biggest one.";
 const NEMOCHONK_CARD_TEXT = (backend) => (backend === "hip"
   ? "One card is enough. Since Strata 0.2.47 a second AMD card as helper holds more of the experts, which can help when they do "
-    + "not fit on the main card. Two AMD cards are not tested; the memory figures on this page are for one card."
+    + "not fit on the main card. We have not tested two AMD cards; the memory figures on this page are for one card."
   : "The main card runs this model. A second NVIDIA card as helper holds part of the experts: when both together hold all of "
     + "them, the model needs much less RAM. Two cards at most. The memory figures on this page are for one card.");
-
-// Strata issue #12785, reported for 0.2.47 on two RX 9000 / R9700 cards; 0.2.48 checks the way between the cards at the start and
-// goes through RAM when it fails, but nobody has confirmed that this cures it. Not testable here.
-const NEMOCHONK_CARD_WARNING = (backend) => (backend === "hip"
-  ? "Two AMD cards can give wrong text with this model (nonsense words). That is a bug in Strata, reported for version 0.2.47, and not "
-    + "in your settings; whether 0.2.48 fixes it is not known. If you see it, set the second card to Off."
-  : "");
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -319,10 +322,9 @@ export const ENGINES = {
   nemochonk: {
     // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
-    ...NATIVE, id: "nemochonk", parallelMax: 4, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
-    cardsWarning: NEMOCHONK_CARD_WARNING,
+    ...NATIVE, id: "nemochonk", parallelMax: 4, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: () => true,
     // Strata 0.2.48 (settings.py check_parallel(), docs/NEMOCHONK.md): text only, pictures run alone
-    splitOneRequest: true,
+    splitOneRequest: () => true,
     parallelHint: (top) => `0 = one at a time (Strata's default) · up to ${top} on one card; the drafter is then off, a picture waits `
       + "until the others are done, and each request needs room for its own context",
     // runner.py apply_nemochonk_choices() (Strata 0.2.47; before, it dropped --kv for these builds)
@@ -348,9 +350,11 @@ export const ENGINES = {
 };
 
 ENGINES.glimmer = {
-  ...NATIVE, id: "glimmer", parallelMax: 64, cardLimit: () => 2, cardsNote: GLIMMER_CARD_TEXT, ramNote: GLIMMER_RAM_TEXT,
-  startOneCard: true, splitOneRequest: true,
-  parallelHint: (top) => `0 = one at a time (Strata's default) · up to ${top} on one card; each one needs room for its own context`,
+  ...NATIVE, id: "glimmer", parallelMax: 64, cardLimit: (backend) => (isCuda(backend) ? 8 : 2), cardsNote: GLIMMER_CARD_TEXT, ramNote: GLIMMER_RAM_TEXT,
+  startOneCard: true, splitOneRequest: (backend) => !isCuda(backend),
+  // the VRAM reserve: Strata 0.2.49; the AMD engine takes the number and does nothing with it
+  reserveEach: (backend) => isCuda(backend),
+  parallelHint: (top) => `0 = one at a time (Strata's default) · up to ${top}; each one needs room for its own context`,
   // glimmer_family.KV_FORMATS; auto (glimmer_fit.plan): by the card's memory and the context
   kv: () => [["", "Strata's choice (auto, by the card)"], ["fp16", "fp16"], ["q8_0", "q8_0 (about half of fp16)"], ["q5_0", "q5_0"],
     ["q4_1", "q4_1"], ["nvfp4", "nvfp4"], ["q4_0", "q4_0 (the smallest)"]],
@@ -360,9 +364,9 @@ ENGINES.glimmer = {
     hint: "a small model that drafts several words per step; the answer stays the same · fetched once (1.6 GB) when it is "
       + "on · Strata keeps the last choice for a downloaded model: after off, choose on to get it back" },
   readerChoice: true,
-  // the AMD engine honours the place too since Strata 0.2.39 (glimmer_hip_engine.cu; before: always RAM)
-  pictureHint: () => "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
-    + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
+  // on the card on every card since Strata 0.2.49 (glimmer_family.VISION_GPU_MIN_GIB 0; before: from 24 GB)
+  pictureHint: () => "on downloads the picture reader file with the model (2.1 GB) and reads pictures on the card · "
+    + "on the card: fast; where VRAM is free it keeps about 4 GB of it after the first picture, else it takes VRAM only while it reads one · on the CPU: slower, about 2 GB of "
     + "RAM · Strata keeps the last place for a downloaded model",
 };
 

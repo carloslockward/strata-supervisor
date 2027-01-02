@@ -3,6 +3,31 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.3.0] - 2027-01-02
+
+Built on Strata `0.2.49`.
+
+- [BUG] Fixed an issue where the container ignored TZ for log times and download window times.
+- [BUG] Fixed an issue where the model list could show only some model families or stale card and RAM information.
+- [BUG] Fixed an issue where Inkling-2-Mini could run without its picture reader even when pictures were on.
+- [BUG] Fixed an issue where deleting model files could remove option files still needed by another build.
+- [BUG] Fixed an issue where Muse-Glimmer showed a wrong --gpus warning without saying it was set by the web UI.
+- [NEW] A Settings page lets you choose dashboard lines and tiles, a disk to monitor, and download queue rules.
+- [NEW] The Settings page and each config's Settings tab can show and edit the underlying TOML files.
+- [NEW] The TOML View warns before leaving with unsaved changes.
+- [NEW] The Theme control now offers System, Light, and Dark.
+- [NEW] The config list view and folded groups are saved on the server, so they are the same in every browser.
+- [NEW] You can choose a disk to monitor, and its load and read/write speed appear on the Dashboard and Hardware page.
+- [NEW] Downloads can be limited to a time window and can wait while a model is loaded.
+- [NEW] Dashboard lines and loaded-model tiles can be switched off.
+- [NEW] Qwen4, NemoChonk, and Muse-Glimmer can use tensor parallelism on two NVIDIA cards, with one request at a time.
+- [NEW] NemoChonk has a RAM limit for its experts.
+- [NEW] Muse-Glimmer can use up to 8 NVIDIA cards and several requests at once; AMD still uses two cards and one request at a time.
+- [NEW] Muse-Glimmer on NVIDIA can keep VRAM free for other apps.
+- [NEW] Muse-Glimmer picture reader can now run on the card on any card, and the hint says it uses VRAM only while reading a picture when VRAM is tight.
+- [NEW] The warning that NemoChonk on two AMD cards can produce nonsense text is no longer shown.
+- [NEW] The model config groups file moved to supervisor-settings/model-config-groups.toml, and old files are moved automatically.
+
 ## [v1.2.2.1] - 2027-01-02
 
 Built on Strata `0.2.48`. Fork build of upstream v1.2.2 with on-demand loading.

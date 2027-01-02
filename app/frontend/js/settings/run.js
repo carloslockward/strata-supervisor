@@ -34,7 +34,7 @@ export function runSection(ctx) {
   // stays until the user sets the requests back or switches cards off (user, 2026-12-31).
   const requestsWarn = el("div", { class: "banner warn hidden" }, "Strata Supervisor warning: This model takes several requests at once on one "
     + "card only, that is a limit of Strata's engine. Set “Parallel requests” to 0 or 1, or leave only one card on in section 3.");
-  const tooManyCards = () => ctx.engine.splitOneRequest && Number(parallel.value) > 1 && whole(parallel.value, 0, maxParallel(ctx.row))
+  const tooManyCards = () => ctx.engine.splitOneRequest && ctx.engine.splitOneRequest(backend()) && Number(parallel.value) > 1 && whole(parallel.value, 0, maxParallel(ctx.row))
     && ctx.cards.inUse() > 1;
   const updateRequestsWarn = () => requestsWarn.classList.toggle("hidden", !tooManyCards());
   // The drafter by name (catalog.js, DRAFTING): Qwen4-35B-A3B and the Coder; hidden for every other version.
@@ -146,6 +146,7 @@ export function runSection(ctx) {
         if (tooManyCards()) {
           return "0 or 1 with several cards: this model takes several requests at once on one card only. Choose one card in section 3.";
         }
+        if (ctx.tensorParallel() && Number(v) > 1) return "0 or 1 with tensor parallelism: the two cards then work on one request together.";
         return v === "" || whole(v, 0, top) ? "" : top === 1 ? "0 or 1: this model answers one request at a time." : `0 (${parallelDefault(ctx.row)}) or 1 to ${top}.`;
       }],
     ],
