@@ -712,6 +712,11 @@ class AppState:
         return [self.strata_models_dir / str(row.get("folder") or "") / str(f["name"]) for f in row.get("files") or []
                 if isinstance(f, dict) and f.get("name")]
 
+    def _option_files(self, row: dict) -> list[Path]:
+        """The files a build fetches only with some options (catalog.py option_files): a drafter, another table."""
+        return [self.strata_models_dir / str(row.get("folder") or "") / str(f["name"]) for f in (row.get("option_files") or {}).values()
+                if isinstance(f, dict) and f.get("name")]
+
     def _own_files(self, row: dict) -> list[Path]:
         """The files only this build has: neither shared in its family nor with another one (picture reader, drafter)."""
         others = {p for r in self._catalog_cache.get().get("rows") or [] if (r["family"], r["model"]) != (row["family"], row["model"])
@@ -759,8 +764,9 @@ class AppState:
         for other in self._catalog_cache.get().get("rows") or []:
             if (other["family"], other["model"]) != (row["family"], row["model"]) and (
                     (other["family"], other["model"]) in wanted or any(p.is_file() for p in self._own_files(other))):
-                used.update(self._build_files(other))
-        return self._delete_entries(lambda e: halves(e) or mine(e) or (Path(e["path"]) in paths and Path(e["path"]) not in used))
+                # with its option files: which of them it runs with is not always in its config, so each of them stays
+                used.update(self._build_files(other), self._option_files(other))
+        return self._delete_entries(lambda e: halves(e) or (Path(e["path"]) not in used and (mine(e) or Path(e["path"]) in paths)))
 
     def _row_of_name(self, name: str) -> dict | None:
         try:
@@ -782,6 +788,7 @@ class AppState:
     def _downloads_state(self) -> dict:
         """The queue for the page, with the running entry's figures and, while there is something to do, the free space."""
         out = self.downloads.snapshot()
+        out["held_back"] = self._downloads_held_back()   # for the question before a download (loadedNote() in js/model-state.js)
         running = out["running"]
         if running:
             running["progress"] = self.launcher.install_state().get("progress")

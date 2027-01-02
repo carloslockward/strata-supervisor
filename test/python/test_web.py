@@ -364,6 +364,7 @@ class WebTest(unittest.TestCase):
         self.assertIsNone(held())
         with mock.patch.object(api.AppState, "_model_there", return_value="m1"):
             self.assertEqual(held(), "waiting: m1 is loaded")
+            self.assertEqual(self.call("GET", "/api/status")[1]["downloads"]["held_back"], held())   # for the question before a download
             self.assertEqual(save(queue={"beside_loaded_model": True}), 200)
             self.assertIsNone(held())
         (folder / "downloads.toml").write_text("[window\n")

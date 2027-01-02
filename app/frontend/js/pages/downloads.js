@@ -160,7 +160,7 @@ async function addDownload(name) {
   if (!entry || !entry.download) { await refresh(); return; }
   const size = entry.download.bytes ? `, ${gb(entry.download.bytes)}` : "";
   const d = state.status && state.status.downloads;
-  const queued = d && (d.running || d.waiting.some((i) => !i.blocked && !i.held) || state.status.model.launch_running || state.status.model.busy);
+  const queued = d && (d.held_back || d.running || d.waiting.some((i) => !i.blocked && !i.held) || state.status.model.launch_running || state.status.model.busy);
   const when = queued ? "It goes to the end of the download queue." : "It starts at once.";
   const row = rowOf(entry.config);
   if (!confirm(`Download ${row ? rowTitle(row) : name}${size}?\n\n${entry.download.no_room

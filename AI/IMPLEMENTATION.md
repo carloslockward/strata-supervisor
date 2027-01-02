@@ -672,7 +672,7 @@ Models fetched without a start, and the updates of model files, one after the ot
 - **Pause:** a flag on the entry (`held`), nothing else: the running one is ended by `cancel_install()` (SIGINT to its group, then SIGTERM, SIGKILL) and goes to place 1. "Pause queue" sets it on all.
 - **Room:** `_no_room()`: what is missing plus `DOWNLOAD_RESERVE`, for Hy4.1 also `HY41_PREPARE`; looked at when it is added, before its start and when it is continued. Unknown for an old file of Inkling-2-Mini or Hy4.1; `setup.py` `disk_room_problem()` looks itself.
 - **What is missing:** `_to_download()`, by the files being there whole, not by sizes (an older file of the same name does its job). In `/api/models` per config (`download`).
-- **Delete on cancel:** `_discard_build()`: half files the config needs; whole ones only when the build was not complete before (`data["complete"]`) and no other build uses them (one a config wants, or with a file of its own on the disk). Through `model_files.delete()`. For an update only the half new file.
+- **Delete on cancel:** `_discard_build()`: half files the config needs; whole ones only when the build was not complete before (`data["complete"]`) and no other build uses them (one a config wants, or with a file of its own on the disk); the files such a build takes only with an option (`option_files`: a drafter, a table) count as used. Through `model_files.delete()`. For an update only the half new file.
 - **State:** `downloads` in `/api/status`; `POST /api/downloads/add|move|remove|hold|cancel|retry|pause|clear`. In memory only.
 - **Tests:** `test/python/test_downloads.py`, `test/js/build-files.test.mjs`.
 

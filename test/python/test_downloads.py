@@ -367,6 +367,24 @@ class ApiTest(test_web.WebTest):
         self.call("POST", "/api/models/two", {"model": "SQ-15", "family": "inkling-2-mini", "kv": "fp16", "vision": "on"})
         self.assertEqual(self.cancel(folder, *self.HALF)[0], ["I-Vision.strata", "I-Vision.strata.done"])   # a config wants it
 
+    def test_cancel_leaves_the_option_files_of_other_builds(self) -> None:
+        """A drafter all builds can use, and a table that is a file of the cancelled build itself (Muse-Glimmer, Qwen4)."""
+        folder = self.family_app(("one", "SQ-10"))
+        rows = self.app._catalog_cache.get()["rows"]
+        rows[0]["files"].append({"name": "I-SQ-10-2.strata", "bytes": 30})
+        for row in rows:   # the drafter is no longer among the files, as with Muse-Glimmer
+            row["files"] = [f for f in row["files"] if f["name"] != "dflash2.safetensors"]
+            row["option_files"] = {"dflash": {"name": "dflash2.safetensors", "bytes": 20}}
+        rows[1]["option_files"]["table"] = {"name": "I-SQ-10-2.strata", "bytes": 30}
+        needed = self.app._needed_paths
+        self.app._needed_paths = lambda cfg, row: [*needed(cfg, row), folder / "dflash2.safetensors"]   # the config drafts
+        arrives = (*self.HALF, "dflash2.safetensors", "I-SQ-10-2.strata")
+        self.assertEqual(self.cancel(folder, *arrives)[0], [])                        # nobody else there
+        folder.mkdir(exist_ok=True)
+        (folder / "I-SQ-15.strata").write_bytes(b"x")
+        self.assertEqual(self.cancel(folder, *arrives)[0],
+                         ["I-SQ-10-2.strata", "I-SQ-15.strata", "I-Vision.strata", "I-Vision.strata.done", "dflash2.safetensors"])
+
     def test_cancel_never_deletes_a_model_that_was_there(self) -> None:
         folder = self.family_app(("one", "SQ-10"))
         (folder / "I-SQ-10.strata").write_bytes(b"x")                       # only the picture reader and the drafter are missing
